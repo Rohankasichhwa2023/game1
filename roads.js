@@ -20,12 +20,25 @@ import { inKathmandu, generateKathmanduRoads } from "./kathmandu.js";
 export const PARIS = { x: -560, z: 0, R: 340 };
 export const CITY = { x0: -114, x1: 720, z0: -560, z1: 560 };
 export const SHORE_X = -960;
-export const WORLD = { x0: -1000, x1: 1600, z0: -600, z1: 1880 };
+export const WORLD = { x0: -1480, x1: 1600, z0: -600, z1: 1880 };
+// Saint-Clair airport: its own island just off Saint-Clair's west shore
+// (water.js has the same box), reached by a bridge off the outer boulevard.
+// The runway runs north-south (18 / 36); planes.js builds the rest.
+export const AIRPORT = {
+  x0: -1440, x1: -990, z0: -585, z1: 585,          // the island
+  rwX: -1350, rwZ0: -500, rwZ1: 500, rwW: 45,      // runway
+  twX: -1288, twW: 20,                             // parallel taxiway
+  apX0: -1278, apX1: -1150, apZ0: -235, apZ1: 235, // apron
+  term: { x0: -1146, x1: -1102, z0: -120, z1: 120, h: 13 },
+  roadX: -1088,                                    // the terminal's forecourt road
+};
+export const inAirport = (x, z) => x > AIRPORT.x0 - 12 && x < AIRPORT.x1 + 10 && z > AIRPORT.z0 - 12 && z < AIRPORT.z1 + 12;
 
 export function districtAt(x, z) {
   if (Math.hypot(x - SWAY.x, z - SWAY.z) < SWAY.RW + 2) return "swayambhu";
   if (inKathmandu(x, z)) return "kathmandu";
   if (Math.hypot(x - PARIS.x, z - PARIS.z) <= PARIS.R + 6) return "paris";
+  if (inAirport(x, z)) return "airport";
   if (x >= LONDON.x0 - 10 && inLondon(x, z)) return riverDist(x, z) < RW + 3 ? "river" : "london";
   if (x >= CITY.x0 && z > CITY.z0 && z < CITY.z1) return "city";
   if (x < SHORE_X + 55) return "beach";
@@ -205,6 +218,20 @@ export function generateRoads() {
     parisNode: N[2][Rs.length - 1],
   });
 
+  // ---------- Saint-Clair airport: west off the outer boulevard, over the water ----------
+  // (added last, so none of the roads above change)
+  {
+    const A = AIRPORT, from = N[4][Rs.length - 1];           // the outer ring, due west of the plaza
+    const f1 = node(A.roadX + 14, 0);
+    edge(from, f1, linePts(from.x, from.z, f1.x, f1.z), 11, 3, "airport", "airport");
+    // the forecourt: a loop in front of the terminal
+    const s = node(A.roadX, -100), n = node(A.roadX, 100);
+    edge(f1, s, catmull([[f1.x, f1.z], [A.roadX + 8, -55], [s.x, s.z]]), 10, 3, "airport", "airport");
+    edge(s, n, linePts(s.x, s.z, n.x, n.z), 10, 3, "airport", "airport");
+    edge(n, f1, catmull([[n.x, n.z], [A.roadX + 8, 55], [f1.x, f1.z]]), 10, 3, "airport", "airport");
+    landmarks.airport = { x: (A.x0 + A.x1) / 2, z: 0 };
+  }
+
   indexRoads();
   placeLondonLandmarks(roadDist, reserved, landmarks);
 }
@@ -381,6 +408,7 @@ export function buildLamps() {
   const pools = [];
   for (const e of edges) {
     if (e.kind === "galli") continue;                         // Kathmandu lanes: no street lamps
+    if (e.district === "airport") continue;                   // (planes.js lights the airport itself)
     const paris = e.district === "paris" || e.district === "london";
     const spacing = paris ? 26 : 34;
     let side = rand() < 0.5 ? 1 : -1;

@@ -167,6 +167,21 @@ import {
 } from "./people.js";
 import * as sfx from "./sound.js";
 import {
+  buildAirport,
+  airportMap,
+  spawnPlanes,
+  flyPlane,
+  updatePlanes,
+  wreckPlane,
+  forgetPlane,
+  planeBoard,
+  planeParked,
+  planeAxes,
+  planeGround,
+  AIRPORT_RESPAWN,
+} from "./planes.js";
+import { perfBegin, perfEnd, togglePerfOverlay } from "./perf.js";
+import {
   initMelee,
   updateMelee,
   poseMelee,
@@ -375,6 +390,9 @@ mapBuildings.push(...buildSwayambhu().map);
 await loadStep(73, "The sea and the islands");
 buildCoast();
 buildBridgeStructures();
+// Saint-Clair airport, on its island off Saint-Clair's west shore (planes.js)
+buildAirport();
+mapBuildings.push(...airportMap);
 const MOORINGS = buildDocks([
   { x: KTM.x0 - 45, z: 830 },    // Kathmandu's west shore (nearest the start)
   { x: PARIS.x, z: PARIS.z + 368 }, // Saint-Clair's north shore
@@ -389,6 +407,7 @@ await loadStep(86, "Cars and traffic");
 initVehicleTemplates();
 spawnParked(START);
 spawnBoats(MOORINGS);
+spawnPlanes();
 spawnTraffic();
 await loadStep(91, "People");
 spawnPeds(300);
@@ -937,8 +956,10 @@ function applyTimeOfDay() {
   sky = lerpC(sky, SUNSET, warmth * 0.75 * (0.35 + 0.65 * f));
   scene.clearColor = new BABYLON.Color4(sky.r, sky.g, sky.b, 1);
   scene.fogColor = sky;
-  scene.fogStart = 90 + 230 * f;
-  scene.fogEnd = 700 + 700 * f;
+  // (state.viewK < 1: perf.js has pulled the view in to hold the frame rate)
+  const vk = state.viewK ?? 1;
+  scene.fogStart = (90 + 230 * f) * vk;
+  scene.fogEnd = (700 + 700 * f) * vk;
 
   hemi.intensity = 0.3 + 0.48 * f;
   hemi.diffuse = lerpC(
@@ -998,7 +1019,13 @@ function applyTimeOfDay() {
 
   const hh = Math.floor(tod),
     mm = Math.floor((tod - hh) * 60);
-  clockEl.innerHTML = `${state.night ? "☾" : "☀"} ${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}`;
+  const ct = `${state.night ? "☾" : "☀"} ${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}`;
+  // (only touch the DOM when the minute changes: rewriting it every 0.15 s
+  // re-laid-out the HUD for nothing)
+  if (clockEl.__t !== ct) {
+    clockEl.__t = ct;
+    clockEl.textContent = ct;
+  }
 }
 const clockEl = document.getElementById("clock");
 let todTimer = 0;
@@ -1041,6 +1068,12 @@ window.addEventListener("keydown", (e) => {
   if (e.code === "Tab") {
     e.preventDefault();
     document.getElementById("controls").classList.toggle("show");
+  }
+  // F3: frame-rate / performance overlay
+  if (e.code === "F3") {
+    e.preventDefault();
+    if (!e.repeat) togglePerfOverlay();
+    return;
   }
   if (e.code === "Space") e.preventDefault();
   // in a fist fight Space dodges (flip / cartwheel) instead of jumping
@@ -1183,7 +1216,9 @@ document.addEventListener("pointermove", (e) => {
   yaw += e.movementX * sens;
   pitch = clamp(pitch + e.movementY * sens * 0.8, -1.45, 1.25); // -1.45 ≈ looking almost straight up
   if (Math.abs(e.movementX) > 1) lastMouseAt = performance.now();
+  if (Math.abs(e.movementY) > 1) lastMouseYAt = performance.now();
 });
+let lastMouseYAt = 0;
 canvas.addEventListener(
   "wheel",
   (e) => {
@@ -2920,6 +2955,7 @@ function updatePlayer(dt) {
     onGround = false;
   }
   vy = Math.max(-45, vy - GRAV * dt);
+  updateChute(dt);
   const gh = supportHeight(pos.x, pos.z, pos.y);
   let ny = pos.y + vy * dt;
   if (vy > 0) {
@@ -3211,7 +3247,8 @@ function enterVehicle(v) {
   airVel.x = airVel.z = 0;
   vehicle = v;
   sfx.door();
-  sfx.engineStart(specOf(v).name);
+  // (a plane's engine spools up with the throttle instead of a starter rev)
+  if (v.kind !== "plane") sfx.engineStart(specOf(v).name);
   v.solid.off = true;
   // (a vehicle that's still rolling keeps its speed: you take it over on the move)
   if (v.kind === "boat") v.speed = 0;
@@ -3221,6 +3258,17 @@ function enterVehicle(v) {
     v.lean = 0;
   }
   v.mesh.unfreezeWorldMatrix();
+  if (v.kind === "plane") {
+    planeBoard(v);
+    pcInit = false;
+    camera.minZ = 0.8; // (the camera stays well back: depth precision for the ground far below)
+    const jet = !!v.spec.boostK;
+    toast(
+      `${v.spec.name.toUpperCase()}<small><kbd>W</kbd>/<kbd>S</kbd> throttle · <kbd>A</kbd>/<kbd>D</kbd> steer, then bank ·
+       <kbd>↑</kbd>/<kbd>↓</kbd> nose up / down — full throttle down the runway, <kbd>↑</kbd> past ${Math.round(v.spec.vRot * 3.6)} km/h to lift off${jet ? " · <kbd>Shift</kbd> afterburner" : ""}</small>`,
+      7000,
+    );
+  }
   firing = false;
   aiming = false;
   aimTimer = 0;
@@ -3229,7 +3277,7 @@ function enterVehicle(v) {
   gun.setEnabled(false);
   yaw = v.heading;
   lastMouseAt = 0;
-  if (v.kind === "car") player.setEnabled(false);
+  if (v.kind === "car" || v.kind === "plane") player.setEnabled(false);
   else {
     player.parent = v.mesh;
     // (rider origin sits ~0.82 m below the seat top, as on the bikes)
@@ -3252,7 +3300,11 @@ function enterVehicle(v) {
 function exitVehicle(carry = false) {
   const v = vehicle,
     c = specOf(v);
-  const sp = carry && v.kind !== "boat" ? v.speed : 0,
+  if (v.kind === "plane") {
+    planeParked(v);
+    camera.minZ = realm ? 0.2 : 0.12;
+  }
+  const sp = carry && v.kind !== "boat" && v.kind !== "plane" ? v.speed : 0,
     dirT = v.travel ?? v.heading;
   v.speed = sp;
   sfx.door();
@@ -3470,6 +3522,21 @@ function nearestUsable() {
     bestD = Infinity;
   for (const v of vehicles) {
     if (v.wrecked || v.locked) continue;
+    if (v.kind === "plane") {
+      const S = v.spec,
+        fx = Math.sin(v.heading),
+        fz = Math.cos(v.heading),
+        q = v.mesh.position;
+      const dx = pos.x - q.x,
+        dz = pos.z - q.z,
+        along = clamp(dx * fx + dz * fz, -S.hd, S.hd);
+      const d = Math.hypot(dx - fx * along, dz - fz * along);
+      if (d < S.hw + 2.4 && d < bestD && Math.abs(pos.y - q.y) < 3) {
+        best = v;
+        bestD = d;
+      }
+      continue;
+    }
     const d =
       v.kind === "boat"
         ? Math.hypot(v.mesh.position.x - pos.x, v.mesh.position.z - pos.z)
@@ -3493,6 +3560,10 @@ function nearestUsable() {
 let steepToastAt = 0;
 function updateVehicle(dt) {
   const v = vehicle;
+  if (v.kind === "plane") {
+    updatePlane(dt);
+    return;
+  }
   const boat = v.kind === "boat";
   const res = boat
     ? driveBoat(v, dt, keys)
@@ -3550,6 +3621,490 @@ function updateVehicle(dt) {
     );
     beam.rotation.y = v.heading;
   } else beam.setEnabled(false);
+}
+
+// ---------------------------------------------------------------- flying (planes.js)
+// While you fly, the plane is `vehicle`. Crashing blows it up (or sinks it),
+// and a moment later you're "taken down" — back on your feet at the airport
+// (or at base camp, in the Himalayas). Flying near the range switches it on
+// and the town off (behind a loading screen the first time); flying away
+// switches back. Far out over the empty ocean you're turned round.
+const SKY_POS = new V3(0, -1e4, 1e7);
+let crashRespawn = null,
+  planeRealmBusy = false,
+  farToastAt = 0;
+const cloudEl = document.createElement("div");
+cloudEl.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:13;opacity:0;background:#eef1f5;transition:opacity .35s";
+document.body.appendChild(cloudEl);
+function updatePlane(dt) {
+  const v = vehicle;
+  beam.setEnabled(false);
+  if (v.crashT !== undefined) {
+    // the wreck burns for a moment; then the screen goes dark
+    v.crashT -= dt;
+    if (v.crashT <= 0) {
+      v.crashT = undefined;
+      planeDead(v);
+    }
+    return;
+  }
+  const res = flyPlane(v, dt, keys, realm);
+  pos.copyFrom(v.mesh.position);
+  if (res.crash) {
+    crashPlane(v, res);
+    return;
+  }
+  v.stall = res.stall && !v.onGround;
+  if (res.touchdown) {
+    const k = res.touchdown / v.spec.maxSink;
+    shake = Math.max(shake, 0.04 + k * 0.25);
+    if (k > 0.3) sfx.bump(3 + k * 6, "wall");
+  }
+  if (res.bump > 1) {
+    shake = Math.max(shake, 0.15);
+    sfx.bump(res.bump + 2, "vehicle");
+  }
+  // the Himalayas: close enough to the range, it's switched on
+  const L = Math.max(Math.abs(pos.x - HIM.x), Math.abs(pos.z - HIM.z));
+  if (!planeRealmBusy) {
+    // flying north over the pass (the top of the map, anywhere across it): the
+    // loading screen, and you come out flying up the Khumbu valley to Everest
+    if (!realm && pos.z > WORLD.z1 - 20) planeWarp(true);
+    // (or the long way round, over the sea to the range itself)
+    else if (!realm && L < 9000) planeRealm(true);
+    // out of the mountains: back over the pass, heading home
+    else if (realm && L > 9300) planeWarp(false);
+  }
+  // nothing but ocean out past here: swing it back round toward the islands
+  if (!realm && Math.hypot(pos.x - 300, pos.z - 600) > 14000) {
+    if (performance.now() > farToastAt) {
+      farToastAt = performance.now() + 9000;
+      toast("TURNING BACK<small>Nothing but ocean out there — the Himalayas lie to the north-west</small>", 3200);
+    }
+    const d = angDiff(Math.atan2(300 - pos.x, 600 - pos.z), v.heading);
+    BABYLON.Quaternion.RotationAxis(BABYLON.Axis.Y, clamp(d, -1, 1) * 0.6 * dt).multiplyToRef(v.q, v.q);
+  }
+}
+// E in a plane: only once it's stopped on the ground (and somewhere you can walk from)
+function leavePlane() {
+  const v = vehicle;
+  if (v.crashT !== undefined) return;
+  if (!v.onGround) {
+    ejectFrom(v);
+    return;
+  }
+  if (Math.abs(v.speed) > 3) {
+    toast("STOP FIRST<small>Brake to a stop (<kbd>Space</kbd>), then press <kbd>E</kbd></small>", 2200);
+    return;
+  }
+  const p = v.mesh.position;
+  const out = realm
+    ? Math.max(Math.abs(p.x - HIM.x), Math.abs(p.z - HIM.z)) > HIM.walk - 20
+    : p.x < WORLD.x0 + 4 || p.x > WORLD.x1 - 4 || p.z < WORLD.z0 + 4 || p.z > WORLD.z1 - 4;
+  if (out) {
+    toast("NOWHERE TO GO<small>Too far out to walk anywhere from here — fly on</small>", 2400);
+    return;
+  }
+  v.speed = 0;
+  exitVehicle();
+}
+function crashPlane(v, res) {
+  const S = v.spec,
+    p = v.mesh.position,
+    sp = v.speed;
+  shake = Math.max(shake, 0.75);
+  v.crashAt = new V3(res.x, res.y + 1, res.z);
+  v.throttle = 0;
+  if (res.water) {
+    sfx.splash(Math.min(14, 6 + sp * 0.2));
+    lastSplashAt = performance.now();
+    forgetPlane(v);
+    sinkMesh(v.mesh, Math.sin(v.heading) * sp * 0.25, Math.cos(v.heading) * sp * 0.25);
+    v.speed = 0;
+    if (res.ditch) {
+      // rolled slowly off the edge into the sea: you swim clear as it goes down
+      vehicle = null;
+      player.parent = null;
+      player.setEnabled(true);
+      blob.setEnabled(true);
+      gun.setEnabled(weapon === "gun");
+      camera.minZ = realm ? 0.2 : 0.12;
+      pos.set(p.x - Math.cos(v.heading) * (S.hw + 1.5), 0, p.z + Math.sin(v.heading) * (S.hw + 1.5));
+      vy = 0;
+      onGround = true;
+      facing = v.heading;
+      return;
+    }
+    v.crashT = 1.8;
+    return;
+  }
+  // it blows up; the burnt-out wreck comes to rest where the plane was
+  explode(v.crashAt, S.boom);
+  crashFX(v.crashAt, 30, "vehicle");
+  scare(res.x, res.z, 80);
+  const g = planeGround(p.x, p.z, realm);
+  if (g.water) {
+    forgetPlane(v);
+    sinkMesh(v.mesh, 0, 0);
+  } else {
+    wreckPlane(v, p.x, g.y, p.z);
+    try {
+      v.smokePS = missionSmoke(v.mesh);
+    } catch {
+      /* no smoke */
+    }
+  }
+  v.crashT = 1.8;
+}
+function planeDead(v) {
+  // (nobody walks away from that)
+  vehicle = null;
+  player.parent = null;
+  player.setEnabled(false);
+  blob.setEnabled(false);
+  camera.minZ = realm ? 0.2 : 0.12;
+  if (v.crashAt) pos.set(v.crashAt.x, v.crashAt.y, v.crashAt.z);
+  if (!realm) crashRespawn = AIRPORT_RESPAWN;
+  die();
+}
+// Flying through the pass: a loading screen, the range switched on (or off),
+// and the plane put back in the air at the other end, still flying — up the
+// Khumbu valley toward Everest, or south over the pass toward the town.
+const EVEREST_L = { u: 150, v: 2350 }; // (himalaya.js PEAKS[0])
+const VALLEY_IN = { u: 0, v: -3000 }; // where a plane comes in: down the valley, south of base camp
+async function planeWarp(entering) {
+  planeRealmBusy = true;
+  const v = vehicle;
+  homeBusy = true;
+  for (const k in keys) keys[k] = false;
+  fadeEl.classList.add("on");
+  await wait(380);
+  if (entering) {
+    showRealmLoading("THE HIMALAYAS", himalayaBuilt() ? "Sagarmatha · flying in over the pass" : "Sagarmatha · flying in over the pass · building the range");
+    await wait(60);
+    await buildHimalaya((pr, label) => setRealmProgress(pr * 0.9, label));
+  } else {
+    showRealmLoading("KATHMANDU", "Out of the mountains, back over the pass");
+    setRealmProgress(0.5, "");
+    await wait(60);
+  }
+  if (bigMapOpen) toggleBigMap(false);
+  if (entering) enterHimalaya();
+  else leaveHimalaya();
+  sleepCity(entering);
+  realm = entering;
+  REALM.on = entering;
+  himMap = entering ? himMapData() : null;
+  toMap = entering ? himMap.toMap : toMapCity;
+  mapImg = entering ? himMap.canvas : baked;
+  camera.maxZ = entering ? 9000 : 3200;
+  if (v && vehicle === v) {
+    if (entering) {
+      const x = HIM.x + VALLEY_IN.u,
+        z = HIM.z + VALLEY_IN.v;
+      warpPlane(v, x, z, Math.atan2(EVEREST_L.u - VALLEY_IN.u, EVEREST_L.v - VALLEY_IN.v));
+    } else warpPlane(v, WORLD_GATE.x, WORLD.z1 - 260, Math.PI);
+  }
+  applyTimeOfDay();
+  updateCamera(1);
+  const t0 = performance.now();
+  while (!scene.isReady() && performance.now() - t0 < 9000) {
+    setRealmProgress(0.9 + 0.1 * Math.min(1, (performance.now() - t0) / 9000), entering ? "Into the thin air" : "");
+    await wait(120);
+  }
+  setRealmProgress(1, "");
+  await wait(150);
+  hideRealmLoading();
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  fadeEl.classList.remove("on");
+  homeBusy = false;
+  toast(
+    entering
+      ? "THE HIMALAYAS<small>Everest is dead ahead, at the head of the valley — climb past 8,850 m to fly over the summit. Base camp is the flat ground below. Fly out of the range to go home</small>"
+      : "HOMEWARD<small>Back over the pass — Swayambhu's hill and Kathmandu ahead</small>",
+    6000,
+  );
+  planeRealmBusy = false;
+}
+// Put a plane in the air at (x, z) heading h, well clear of everything in the
+// next few kilometres ahead, flying at a safe speed.
+function warpPlane(v, x, z, h) {
+  const S = v.spec;
+  let top = -1e9;
+  for (let d = -200; d <= 3000; d += 100)
+    for (const side of [-300, 0, 300]) {
+      const px = x + Math.sin(h) * d + Math.cos(h) * side,
+        pz = z + Math.cos(h) * d - Math.sin(h) * side;
+      top = Math.max(top, planeGround(px, pz, realm).y);
+    }
+  v.mesh.position.set(x, top + 320, z);
+  BABYLON.Quaternion.RotationYawPitchRollToRef(h, 0, 0, v.q);
+  v.mesh.rotationQuaternion.copyFrom(v.q);
+  v.heading = h;
+  v.onGround = false;
+  v.vs = v.rr = v.rp = v.gPitch = 0;
+  v.speed = Math.max(v.speed, S.stall * 1.6);
+  v.throttle = Math.max(v.throttle, 0.7);
+  planeAxes(v);
+  pos.copyFrom(v.mesh.position);
+  yaw = h;
+  pitch = 0.16;
+  pcInit = false;
+}
+// ---- ejecting: E / Enter in the air
+// The seat fires you up and out with some of the plane's speed; a second
+// later the parachute opens and you float down (WASD steers it). The empty
+// plane noses over into a spiral dive and goes in somewhere.
+const ghosts = []; // { v, t, realm }
+const GHOST_KEYS = { ArrowDown: true, KeyD: true };
+let chute = null; // { t, open }
+function ejectFrom(v) {
+  planeAxes(v);
+  const F = v.F,
+    U = v.U,
+    p = v.mesh.position,
+    sp = v.speed;
+  vehicle = null;
+  player.parent = null;
+  player.setEnabled(true);
+  blob.setEnabled(true);
+  gun.setEnabled(weapon === "gun");
+  camera.minZ = realm ? 0.2 : 0.12;
+  // out through the canopy: above the plane, clear of its tail
+  const up = U.y > 0.2 ? U : new V3(0, 1, 0);
+  pos.set(p.x + up.x * (v.spec.camH + 1.5), p.y + up.y * (v.spec.camH + 1.5), p.z + up.z * (v.spec.camH + 1.5));
+  vy = 14 + Math.max(0, F.y * sp * 0.3);
+  onGround = false;
+  airVel.x = F.x * sp * 0.3 || 0.01;
+  airVel.z = F.z * sp * 0.3;
+  pushX = pushZ = 0;
+  facing = v.heading;
+  yaw = v.heading;
+  chute = { t: 0, open: false };
+  shake = Math.max(shake, 0.35);
+  sfx.explosion(25, 0.3, 0); // the seat's charge
+  toast("EJECTED<small>The parachute opens in a moment — <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> to steer it down</small>", 3000);
+  // the plane flies on without you, and not for long
+  v.locked = true;
+  v.throttle = Math.max(v.throttle, 0.5);
+  ghosts.push({ v, t: 0, realm });
+}
+function updateGhosts(dt) {
+  for (let i = ghosts.length - 1; i >= 0; i--) {
+    const g = ghosts[i],
+      v = g.v;
+    g.t += dt;
+    if (g.realm !== realm || g.t > 90) {
+      // (out of this world now: gone)
+      ghosts.splice(i, 1);
+      forgetPlane(v);
+      if (!v.mesh.isDisposed()) v.mesh.dispose();
+      continue;
+    }
+    const res = flyPlane(v, dt, GHOST_KEYS, realm);
+    if (!res.crash) continue;
+    ghosts.splice(i, 1);
+    const p = v.mesh.position,
+      near = Math.hypot(p.x - pos.x, p.z - pos.z) < 400;
+    if (res.water) {
+      if (near) sfx.splash(12);
+      forgetPlane(v);
+      sinkMesh(v.mesh, 0, 0);
+      continue;
+    }
+    explode(new V3(res.x, res.y + 1, res.z), v.spec.boom);
+    scare(res.x, res.z, 80);
+    if (near) shake = Math.max(shake, 0.3);
+    const gr = planeGround(p.x, p.z, realm);
+    if (gr.water) {
+      forgetPlane(v);
+      sinkMesh(v.mesh, 0, 0);
+    } else {
+      wreckPlane(v, p.x, gr.y, p.z);
+      try {
+        v.smokePS = missionSmoke(v.mesh);
+      } catch {
+        /* no smoke */
+      }
+    }
+  }
+}
+// The parachute: a canopy over your head; you sink at ~5 m/s and drift.
+let canopy = null;
+function canopyMesh() {
+  if (canopy) return canopy;
+  const top = MB.CreateSphere("chute", { diameter: 2, segments: 12, slice: 0.5, sideOrientation: BABYLON.Mesh.DOUBLESIDE }, scene);
+  top.scaling.set(3.2, 1.3, 2.6);
+  top.position.y = 5.2;
+  const cm = litMat("chuteM", hex("#e8562a"), 0.05);
+  cm.backFaceCulling = false;
+  top.material = cm;
+  const lineM = litMat("chuteLineM", hex("#e6e2d6"), 0.05);
+  const parts = [top];
+  for (const [x, z] of [[-2.8, -1.6], [2.8, -1.6], [-2.8, 1.6], [2.8, 1.6]]) {
+    const l = MB.CreateCylinder("chuteLine", { height: 1, diameter: 0.03, tessellation: 4 }, scene);
+    const a = new V3(0, 1.7, 0),
+      b = new V3(x, 5.2, z);
+    l.scaling.y = V3.Distance(a, b);
+    l.position.copyFrom(a.add(b).scale(0.5));
+    l.lookAt(b);
+    l.rotation.x += Math.PI / 2;
+    l.material = lineM;
+    parts.push(l);
+  }
+  canopy = new BABYLON.TransformNode("chuteRoot", scene);
+  for (const m of parts) {
+    m.parent = canopy;
+    m.isPickable = false;
+  }
+  canopy.setEnabled(false);
+  return canopy;
+}
+function updateChute(dt) {
+  if (!chute) return;
+  if (onGround || swimming || swing || zip || vehicle || home || playerDead) {
+    chute = null;
+    if (canopy) canopy.setEnabled(false);
+    return;
+  }
+  chute.t += dt;
+  if (!chute.open && chute.t > 1.0 && vy < 2) {
+    chute.open = true;
+    canopyMesh().setEnabled(true);
+    sfx.swish(true, 0);
+  }
+  if (chute.open) {
+    // drag: down to a gentle sink, and the forward speed bleeds off to a drift
+    if (vy < -5.2) vy += (-5.2 - vy) * Math.min(1, dt * 3);
+    const hs = Math.hypot(airVel.x, airVel.z);
+    if (hs > 6) {
+      const k = Math.exp(-dt * 0.9);
+      airVel.x *= k;
+      airVel.z *= k;
+    }
+    if (Math.abs(airVel.x) + Math.abs(airVel.z) < 0.02) airVel.x = 0.02; // (keeps WASD steering the drift)
+    canopy.position.copyFrom(pos);
+    canopy.rotation.y = facing;
+  }
+}
+// arms up on the risers while it's open
+function poseChute() {
+  if (!chute || !chute.open) return;
+  armL.sh.rotation.x = armR.sh.rotation.x = -2.75;
+  armL.sh.rotation.z = -0.3;
+  armR.sh.rotation.z = 0.3;
+  armL.el.rotation.x = armR.el.rotation.x = -0.2;
+  legL.hip.rotation.x = -0.15;
+  legR.hip.rotation.x = 0.1;
+  legL.knee.rotation.x = legR.knee.rotation.x = 0.25;
+}
+// Switch the Himalayas on (entering) or off, mid-flight.
+async function planeRealm(entering) {
+  planeRealmBusy = true;
+  const build = entering && !himalayaBuilt();
+  if (build) {
+    homeBusy = true;
+    fadeEl.classList.add("on");
+    await wait(380);
+    showRealmLoading("THE HIMALAYAS", "Sagarmatha · the roof of the world · building the range");
+    await wait(60);
+    await buildHimalaya((pr, label) => setRealmProgress(pr * 0.9, label));
+  } else {
+    cloudEl.style.opacity = "1"; // through a bank of cloud
+    await wait(380);
+  }
+  if (bigMapOpen) toggleBigMap(false);
+  if (entering) enterHimalaya();
+  else leaveHimalaya();
+  sleepCity(entering);
+  realm = entering;
+  REALM.on = entering;
+  himMap = entering ? himMapData() : null;
+  toMap = entering ? himMap.toMap : toMapCity;
+  mapImg = entering ? himMap.canvas : baked;
+  camera.maxZ = entering ? 9000 : 3200;
+  applyTimeOfDay();
+  if (build) {
+    const t0 = performance.now();
+    while (!scene.isReady() && performance.now() - t0 < 9000) {
+      setRealmProgress(0.9 + 0.1 * Math.min(1, (performance.now() - t0) / 9000), "Into the thin air");
+      await wait(120);
+    }
+    setRealmProgress(1, "");
+    await wait(150);
+    hideRealmLoading();
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    fadeEl.classList.remove("on");
+    homeBusy = false;
+  } else {
+    await wait(80);
+    cloudEl.style.opacity = "0";
+  }
+  toast(
+    entering
+      ? "THE HIMALAYAS<small>Everest is the giant to the north — its summit is over 8,800 m, so climb high</small>"
+      : "HOMEWARD<small>Out of the mountains, over the sea to the islands</small>",
+    4200,
+  );
+  planeRealmBusy = false;
+}
+// The chase camera: behind and a little above the plane, looking past its
+// nose. The mouse swings the view round it; left alone it settles back.
+let pcInit = false;
+const pcOff = new V3();
+function planeCamera(dt) {
+  const v = vehicle,
+    S = v.spec;
+  if (v.crashT !== undefined) {
+    // watching it burn (or go under)
+    camera.setTarget(v.crashAt || v.mesh.position);
+    keepCameraLevel();
+    return;
+  }
+  planeAxes(v);
+  const F = v.F,
+    p = v.mesh.position;
+  const hdg = Math.atan2(F.x, F.z),
+    fp = Math.asin(clamp(F.y, -1, 1));
+  if (performance.now() - Math.max(lastMouseAt, lastMouseYAt) > 1500) {
+    const k = Math.min(1, dt * 2.5);
+    yaw += angDiff(hdg, yaw) * k;
+    pitch += (clamp(0.16 - fp * 0.8, -0.8, 1.1) - pitch) * k;
+  }
+  pitch = clamp(pitch, -0.9, 1.25);
+  const d = S.camDist * (camDist / 6) * (1 + 0.2 * clamp((v.speed - S.stall) / S.vmax, 0, 1)),
+    cp = Math.cos(pitch);
+  const wx = -Math.sin(yaw) * cp * d,
+    wy = Math.sin(pitch) * d,
+    wz = -Math.cos(yaw) * cp * d;
+  // (the offset is smoothed, not the position: at 200 m/s a trailing camera
+  // would fall far behind)
+  if (!pcInit) {
+    pcOff.set(wx, wy, wz);
+    pcInit = true;
+  }
+  const k = 1 - Math.exp(-dt * 6);
+  pcOff.x += (wx - pcOff.x) * k;
+  pcOff.y += (wy - pcOff.y) * k;
+  pcOff.z += (wz - pcOff.z) * k;
+  const tx = p.x,
+    ty = p.y + S.camH,
+    tz = p.z;
+  let cy = ty + pcOff.y;
+  const gy = planeGround(tx + pcOff.x, tz + pcOff.z, realm).y + 1.5;
+  if (cy < gy) cy = gy;
+  camera.position.set(tx + pcOff.x, cy, tz + pcOff.z);
+  camBase.copyFrom(camera.position);
+  if (shake > 0.001) {
+    const s2 = shake * shake * 0.8;
+    camera.position.addInPlaceFromFloats((Math.random() - 0.5) * s2, (Math.random() - 0.5) * s2, (Math.random() - 0.5) * s2);
+    shake = Math.max(0, shake - dt * 1.6);
+  }
+  const ah = S.hd * 0.8;
+  camTarget.set(tx + F.x * ah, ty + F.y * ah, tz + F.z * ah);
+  camera.setTarget(camTarget);
+  keepCameraLevel();
+  camera.fov += (1.0 + 0.16 * clamp((v.speed - 30) / 160, 0, 1) - camera.fov) * Math.min(1, dt * 2);
 }
 
 // ---------------------------------------------------------------- shooting
@@ -3703,6 +4258,18 @@ function explode(at, scale = 1) {
   }
 }
 function wreck(v) {
+  if (v.kind === "plane") {
+    if (v.wrecked) return;
+    const p = v.mesh.position;
+    explode(p.add(new V3(0, 1.5, 0)), v.spec.boom * 0.8);
+    wreckPlane(v, p.x, p.y, p.z);
+    try {
+      v.smokePS = missionSmoke(v.mesh);
+    } catch {
+      /* no smoke */
+    }
+    return;
+  }
   if (v.smokePS) {
     v.smokePS.dispose();
     v.smokePS = null;
@@ -4487,6 +5054,10 @@ function updateCamera(dt) {
     camInit = true;
     camBase.copyFrom(camera.position);
   }
+  if (vehicle && vehicle.kind === "plane") {
+    planeCamera(dt);
+    return;
+  }
   if (fpActive()) {
     updateFirstPersonCamera(dt);
     return;
@@ -4809,6 +5380,7 @@ function setHud(key, node, html) {
 const DISTRICTS = {
   city: ["MIDTOWN", "Babylon City"],
   paris: ["SAINT-CLAIR", "Residential quarter"],
+  airport: ["SAINT-CLAIR AIRPORT", "Walk up to a plane and press E to fly"],
   park: ["THE BAY", "Between the islands"],
   beach: ["THE COAST", "Saint-Clair beach"],
   sea: ["THE BAY", "Open water between the islands"],
@@ -4866,7 +5438,11 @@ function updateSound(dt) {
   const boost = !!(keys.ShiftLeft || keys.ShiftRight);
   let veh = null,
     windSpeed = 0;
-  if (vehicle) {
+  if (vehicle && vehicle.kind === "plane") {
+    const vs = specOf(vehicle);
+    if (vehicle.crashT === undefined)
+      veh = { name: vs.name, speed: vehicle.speed, max: vs.vmax, throttle: vehicle.throttle, boost: vehicle.boosting, plane: true };
+  } else if (vehicle) {
     const vs = specOf(vehicle);
     const fwd = keys.KeyW || keys.ArrowUp,
       back = keys.KeyS || keys.ArrowDown;
@@ -4935,6 +5511,15 @@ function updateHud(dt) {
     const arrow = ["↑", "↗", "→", "↘", "↓", "↙", "←", "↖"][(Math.round(rel / (Math.PI / 4)) + 8) % 8];
     loc = `Altitude ${altitudeAt(pos.y).toLocaleString()} m · ${o.label} ${arrow} ${d > 1000 ? (d / 1000).toFixed(1) + " km" : Math.round(d) + " m"}`;
   }
+  if (vehicle && vehicle.kind === "plane" && vehicle.crashT === undefined) {
+    const v = vehicle,
+      alt = realm ? altitudeAt(pos.y) : Math.round(pos.y),
+      agl = Math.round(pos.y - planeGround(pos.x, pos.z, realm).y);
+    loc =
+      `Altitude ${alt.toLocaleString()} m · ${v.onGround ? "on the ground" : agl.toLocaleString() + " m above the ground"} · Throttle ${Math.round(v.throttle * 100)}%` +
+      (v.boosting ? " · AFTERBURNER" : "") +
+      (v.stall ? ' · <b style="color:#ff6a55">STALL — nose down, more throttle</b>' : "");
+  }
   if (!loc && !vehicle && aboveGround() > 8 && onGround) loc = "Rooftop";
   if (!loc && !vehicle && swimming)
     loc = "Swimming · <kbd>Space</kbd> climb out";
@@ -4981,7 +5566,18 @@ function updateHud(dt) {
   let pr = "";
   if (homeBusy) pr = "";
   else if (home) pr = atExit(pos.x, pos.z) ? "<kbd>E</kbd> Leave" : "";
-  else if (vehicle) pr = "<kbd>E</kbd> Get out";
+  else if (vehicle && vehicle.kind === "plane") {
+    const v = vehicle;
+    pr =
+      v.crashT !== undefined
+        ? ""
+        : v.onGround && Math.abs(v.speed) < 3
+          ? "<kbd>E</kbd> Get out · <kbd>W</kbd> throttle up · <kbd>A</kbd><kbd>D</kbd> steer"
+          : v.onGround
+            ? `<kbd>A</kbd><kbd>D</kbd> steer · <kbd>↑</kbd> lift the nose past ${Math.round(v.spec.vRot * 3.6)} km/h · <kbd>Space</kbd> brakes`
+            : "<kbd>W</kbd><kbd>S</kbd> throttle · <kbd>↑</kbd><kbd>↓</kbd> nose up / down · <kbd>A</kbd><kbd>D</kbd> bank" +
+              (v.spec.boostK ? " · <kbd>Shift</kbd> afterburner" : "") + " · <kbd>E</kbd> eject";
+  } else if (vehicle) pr = "<kbd>E</kbd> Get out";
   else if (swing)
     pr =
       "Release <kbd>Left click</kbd> to let go · <kbd>W</kbd> pump · <kbd>A</kbd><kbd>D</kbd> steer";
@@ -5295,13 +5891,14 @@ let bigMapOpen = false,
 const MAP_LABELS = [
   { x: 330, z: 0, t: "MIDTOWN", s: "Babylon City" },
   { x: PARIS.x, z: PARIS.z + 120, t: "SAINT-CLAIR", s: "Residential quarter" },
+  { x: -1215, z: 0, t: "AIRPORT", s: "Fly a plane: walk up, press E" },
   { x: -330, z: 470, t: "THE BAY", s: "Boats at the jetties" },
   { x: SHORE_X + 10, z: -420, t: "OPEN SEA", s: "" },
   { x: 1000, z: 120, t: "LONDON", s: "Old town" },
   { x: 1470, z: -260, t: "THE THAMES", s: "" },
   { x: KTM_CORE.x, z: KTM.z1 - 40, t: "KATHMANDU", s: "Old Newar town" },
   { x: 190, z: 1430, t: "SWAYAMBHU", s: "The great stupa" },
-  { x: WORLD_GATE.x, z: WORLD_GATE.z - 40, t: "HIMALAYA PASS", s: "Walk north: Everest" },
+  { x: WORLD_GATE.x, z: WORLD_GATE.z - 40, t: "HIMALAYA PASS", s: "Walk or fly north: Everest" },
 ];
 // up in the range: the peaks (Everest with a gold star), base camp, the gate, the climbers
 function drawHimLabels(r) {
@@ -5798,7 +6395,21 @@ function updateHealth(dt) {
 function die() {
   if (playerDead) return;
   playerDead = true;
-  if (vehicle) exitVehicle();
+  if (vehicle && vehicle.kind === "plane" && !vehicle.onGround) {
+    // shot down: the plane goes down where it was
+    const v = vehicle,
+      p = v.mesh.position,
+      g = planeGround(p.x, p.z, realm);
+    vehicle = null;
+    player.parent = null;
+    player.setEnabled(false);
+    camera.minZ = realm ? 0.2 : 0.12;
+    if (g.water) {
+      forgetPlane(v);
+      sinkMesh(v.mesh, 0, 0);
+    } else wreckPlane(v, p.x, g.y, p.z);
+    if (!realm) crashRespawn = AIRPORT_RESPAWN;
+  } else if (vehicle) exitVehicle();
   swing = null;
   zip = null;
   hideRope();
@@ -5809,7 +6420,11 @@ function die() {
   if (span) span.textContent = "YOU WERE TAKEN DOWN";
   fadeEl.classList.add("on");
   setTimeout(() => {
-    const r = (realm && wildlifeRespawn(pos)) || missionRespawn() || wildlifeRespawn(pos) || { x: pos.x, z: pos.z, yaw };
+    const r = (realm && wildlifeRespawn(pos)) || missionRespawn() || crashRespawn || wildlifeRespawn(pos) || { x: pos.x, z: pos.z, yaw };
+    crashRespawn = null;
+    player.setEnabled(true); // (hidden in a plane crash)
+    blob.setEnabled(true);
+    gun.setEnabled(weapon === "gun");
     pos.set(r.x, terrainH(r.x, r.z) + 0.05, r.z);
     if (r.yaw !== undefined) yaw = facing = r.yaw;
     vy = 0;
@@ -5921,6 +6536,7 @@ function frameDt() {
   return Math.min(Math.max(d, 0), 0.1);
 }
 engine.runRenderLoop(() => {
+  perfBegin();
   const rdt = frameDt();
   const dt = rdt * missionTimeScale() * meleeTimeScale(rdt);
   const now = performance.now();
@@ -5930,7 +6546,10 @@ engine.runRenderLoop(() => {
       /* mid-fade */
     } else if (home) {
       if (atExit(pos.x, pos.z)) homeTransition(false);
-    } else if (vehicle) exitVehicle(true);
+    } else if (vehicle) {
+      if (vehicle.kind === "plane") leavePlane();
+      else exitVehicle(true);
+    }
     else if (downTimer <= 0) {
       const u = nearestUsable();
       if (u) enterVehicle(u.e ? stealTraffic(u) : u);
@@ -5960,7 +6579,7 @@ engine.runRenderLoop(() => {
   }
 
   // up the pass north of Swayambhu → the Himalayas; down the trail from base camp → home
-  if (!homeBusy && !playerDead && !(vehicle && vehicleIsBoat())) {
+  if (!homeBusy && !playerDead && !(vehicle && (vehicleIsBoat() || vehicle.kind === "plane"))) {
     const t = himTrigger(pos.x, pos.z, realm);
     if (t) himalayaTransition(t === "enter");
   }
@@ -5973,6 +6592,8 @@ engine.runRenderLoop(() => {
   if (!home && !realm) updateTraffic(dt, now, { pos, vehicle, peds });
   if (!homeBusy) updateMelee(dt); // fist fights (before the player moves: it drives lunges)
   if (!homeBusy && loose.length) updateLoose(dt);
+  if (!homeBusy) updatePlanes(dt, { vehicle, pos, realm, camera });
+  if (!homeBusy && ghosts.length) updateGhosts(dt);
   if (homeBusy) {
     /* frozen while the screen is black */
   } else if (vehicle) updateVehicle(dt);
@@ -5981,6 +6602,7 @@ engine.runRenderLoop(() => {
     updateStunts(dt);
     poseMelee(dt);
     poseSlope(dt, slopeMoving);
+    poseChute();
     shotCooldown -= dt;
     if (!fpActive()) tryFire();
   }
@@ -6003,7 +6625,8 @@ engine.runRenderLoop(() => {
     });
   else hideCharacterUI();
   updateMission(dt, { pos, vehicle, inside: !!home || realm });
-  if (!home) updateWildlife(dt, { pos, vehicle });
+  // (animals only know the ground: a plane in the air is out of their world)
+  if (!home) updateWildlife(dt, { pos: vehicle && vehicle.kind === "plane" && !vehicle.onGround ? SKY_POS : pos, vehicle });
   if (!homeBusy) trackVelocity(dt);
   updateCamera(dt);
   // first person: the hands hang off the camera, so they (and the shot / web
@@ -6021,7 +6644,7 @@ engine.runRenderLoop(() => {
   updateHud(dt);
   if (!home && !realm) {
     animateBillboards(dt);
-    updateLondon(dt, tod);
+    updateLondon(dt, tod, camera.position);
     updateKathmandu(dt, camera);
     pulseHomeMarkers(now / 1000);
   }
@@ -6040,6 +6663,7 @@ engine.runRenderLoop(() => {
   } // live player position
   if (home) renderIndoors();
   else scene.render();
+  perfEnd(homeBusy);
 });
 
 // Interiors are drawn near (0, 0) (see RENDER_SHIFT in interiors.js) to keep

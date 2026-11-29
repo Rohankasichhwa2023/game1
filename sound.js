@@ -56,6 +56,8 @@ const RECORDINGS = {
   // sound/bike-sound.mp3 (37.6 s, mono): its start / loop / level are worked
   // out from the audio itself once decoded — see analyseEngine()
   bike: { file: "sound/bike-sound.mp3", auto: true, start: [0, 1.5], loop: [2, 8], gain: 1 },
+  // sound/aeroplane-sound.mp3: every plane's engine (analysed like the bike)
+  plane: { file: "sound/aeroplane-sound.mp3", auto: true, start: [0, 1.5], loop: [2, 8], gain: 1 },
 };
 // Find the useful parts of an engine recording: skip quiet lead-in / tail,
 // loop the steadiest stretch, use the loudest burst as the start-up rev (if
@@ -152,6 +154,10 @@ const SAMPLE = {
   snowmobile: { rec: "bike", rate: 1.28, bright: 5200, vol: 0.62 },
   // outboard motor: the bike recording, lower and muffled (heard over the water)
   boat: { rec: "bike", rate: 0.74, bright: 2400, vol: 0.62 },
+  // the planes (planes.js): a propeller buzz, a jet's roar, an airliner's hum
+  Sparrow: { rec: "plane", rate: 1.08, bright: 5200, vol: 0.72 },
+  Falcon: { rec: "plane", rate: 1.22, bright: 9500, vol: 0.8 },
+  Albatross: { rec: "plane", rate: 0.84, bright: 4200, vol: 0.82 },
 };
 const sampleOf = (name) => SAMPLE[name] || SAMPLE.car;
 const bufFor = (name) => bufs[sampleOf(name).rec] || null;
@@ -815,6 +821,15 @@ export function update(dt, s) {
       eng = rec ? makeSampleEngine(v.name) : makeEngine(ENGINES[v.name] || ENGINES.car);
       eng.name = v.name;
     }
+    if (v.plane && eng.sample) {
+      // a plane's engine follows the throttle, not the road speed (no gears)
+      const S = eng.S;
+      const target = 0.1 + 0.9 * v.throttle + (v.boost ? 0.15 : 0);
+      eng.rpm += (target - eng.rpm) * Math.min(1, dt * 1.6);
+      eng.src.playbackRate.setTargetAtTime(S.rate * (0.62 + 0.55 * eng.rpm), t, 0.08);
+      eng.lp.frequency.setTargetAtTime(S.bright * (0.3 + 0.7 * eng.rpm) * (v.boost ? 1.25 : 1), t, 0.08);
+      eng.out.gain.setTargetAtTime(S.vol * eng.R.gain * (0.35 + 0.6 * eng.rpm), t, 0.2);
+    } else {
     const P = eng.P,
       sp = Math.abs(v.speed),
       max = Math.max(5, v.max);
@@ -855,12 +870,14 @@ export function update(dt, s) {
       0.05,
     );
     }
+    }
   } else if (eng && eng.alive) killEngine(eng, 0.5);
 
   // ---- tyres
 
   // ---- wind: only on foot (web-swinging, falling) — silent while driving
-  const w = v ? 0 : clamp(s.windSpeed / 45, 0, 1);
+  // (in a plane: the rush of air past the cockpit)
+  const w = v ? (v.plane ? clamp(Math.abs(v.speed) / 120, 0, 1) * 0.7 : 0) : clamp(s.windSpeed / 45, 0, 1);
   L.windG.gain.setTargetAtTime(w * w * 0.32, t, 0.15);
   L.windB.frequency.setTargetAtTime(250 + w * 1600, t, 0.15);
 

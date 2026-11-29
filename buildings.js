@@ -299,7 +299,7 @@ export function planBuildings(START) {
   initMats();
   initTemplates();
   for (const e of edges) {
-    if (e.district === "park") continue;
+    if (e.district === "park" || e.district === "airport") continue;
     for (const side of [-1, 1]) {
       let s = 4;
       const run = {};
@@ -1034,7 +1034,7 @@ function buildBillboards() {
     p.material = m; p.position.set(wx, y + bh / 2, wz); p.rotation.y = sp.xf.yaw;
     p.freezeWorldMatrix();
     glow.addIncludedOnlyMesh(p);
-    const b = { tex, ad: ADS[ai++ % ADS.length], frame: 0 };
+    const b = { tex, ad: ADS[ai++ % ADS.length], frame: 0, x: wx, z: wz };
     drawAd(b, 0);
     billboards.push(b);
     // frame + backing box

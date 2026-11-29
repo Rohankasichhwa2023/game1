@@ -218,6 +218,7 @@ export function buildNature(START) {
   }
 
   for (const e of edges) {
+    if (e.district === "airport") continue;
     const paris = e.district === "paris", city = e.district === "city", park = e.district === "park";
     for (const side of [-1, 1]) {
       // curb-side trees

@@ -422,7 +422,7 @@ export function buildLondonWorld() {
 }
 
 // hours: in-game time of day (0–24)
-export function updateLondon(dt, hours) {
+export function updateLondon(dt, hours, cam) {
   if (wheel) {
     wheel.ang += dt * 0.025;
     wheel.spin.rotation.z = wheel.ang;
@@ -431,7 +431,10 @@ export function updateLondon(dt, hours) {
       pd.m.position.set(Math.cos(a) * wheel.POD, Math.sin(a) * wheel.POD, 0);
     }
   }
-  if (clockTex) {
+  // (the clock face is only redrawn while you're near enough to read it: each
+  // redraw re-uploads the texture and rebuilds its mipmaps)
+  const ct = landmarks.clockTower;
+  if (clockTex && (!cam || !ct || Math.hypot(cam.x - ct.x, cam.z - ct.z) < 700)) {
     const m = Math.floor(hours * 60);
     if (m !== clockMin) { clockMin = m; drawClock(hours); }
   }

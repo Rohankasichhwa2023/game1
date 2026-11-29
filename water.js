@@ -20,6 +20,7 @@ const ISLANDS = [
   { kind: "box", x0: 758, x1: 1600, z0: -600, z1: 600, r: 30 },                      // London
   { kind: "box", x0: KTM.x0 - 70, x1: KTM.x1 + 70, z0: KTM.z0, z1: KTM.z1 + 640, r: 60 }, // Kathmandu + its hillside + Swayambhu
   { kind: "box", x0: 190 - 700, x1: 190 + 700, z0: 1600, z1: 3600, r: 80 },                 // the pass north to the Himalayas (terrain.js NORTH)
+  { kind: "box", x0: -1440, x1: -990, z0: -585, z1: 585, r: 50 },                            // Saint-Clair airport (roads.js AIRPORT)
 ];
 function sdBox(x, z, b) {
   // rounded rectangle
@@ -43,7 +44,7 @@ export function landSdfSmooth(x, z) {
 }
 export const seaAt = (x, z) => landSdf(x, z) > 0;
 // the area the coastline meshes cover (the world plus a margin of sea)
-export const SEA_BOX = { x0: -1100, x1: 1700, z0: -700, z1: 1960 };
+export const SEA_BOX = { x0: -1600, x1: 1700, z0: -700, z1: 1960 };
 
 // ---------------------------------------------------------------- bridges
 // Every road is walked in 2 m steps; runs of samples over the sea become a

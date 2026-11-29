@@ -24,7 +24,7 @@
 //             from its pole, mani stones, a campfire, a sign, the gate home.
 //   world     the gateway itself (Swayambhu's north shore), and a far skyline
 //             of snow peaks behind the hill, seen from all over town.
-import { scene, glow, hex, V3, C3, clamp, litMat, canvasTex, radialTex, addSolidR, colorTemplate, landH, hemi, SWAY, query, circleHit } from "./engine.js";
+import { scene, glow, hex, V3, C3, clamp, litMat, canvasTex, radialTex, addSolidR, colorTemplate, landH, hemi, SWAY, query, circleHit, state } from "./engine.js";
 import { seaAt } from "./water.js";
 import { WORLD, asphaltDist } from "./roads.js";
 import { HIM, CAMP, setHimHeight, toWorld } from "./realm.js";
@@ -494,6 +494,95 @@ function ringMesh(name, half, inner, step, stitch, mat) {
       col[k * 4 + 3] = 1;
     }
   const m = new BABYLON.Mesh(name, scene);
+  const vd = new BABYLON.VertexData();
+  vd.positions = pos;
+  vd.normals = nrm;
+  vd.uvs = uv;
+  vd.colors = col;
+  vd.indices = new Uint32Array(idx);
+  vd.applyToMesh(m, false);
+  m.material = mat;
+  m.parent = root;
+  m.isPickable = false;
+  m.freezeWorldMatrix();
+  return m;
+}
+// ---------------------------------------------------------------- the skirt (seen from the air)
+// The far ring stops dead at 7200 m. On foot you never get near it, but from
+// a plane you'd see the range end in a cliff over nothing: past the edge the
+// land falls away over SKIRT_W into a sea far below the valley floor (lower
+// than the lowest ground in the range, so it never floods the valleys).
+export const HIM_FAR = 7200, HIM_SKIRT = 8400, HIM_SEA = -230;
+const SKIRT_FLOOR = HIM_SEA - 12;
+const edgeCache = new Map();
+function edgeH(u, v) {
+  // (u, v) on the far ring's edge
+  const k = Math.round(u) * 100003 + Math.round(v);
+  let h = edgeCache.get(k);
+  if (h === undefined) edgeCache.set(k, (h = gridH(u, v)));
+  return h;
+}
+function skirtH(u, v) {
+  const L = Math.max(Math.abs(u), Math.abs(v));
+  const he = edgeH(clamp(u, -HIM_FAR, HIM_FAR), clamp(v, -HIM_FAR, HIM_FAR));
+  const t = sstep(HIM_FAR, HIM_SKIRT, L);
+  return he + (SKIRT_FLOOR - he) * t;
+}
+// Ground under a plane in the range (world x, z): the land, the skirt, or
+// null past it (open water at HIM_SEA). Only once the range is built.
+export function himFlightGround(x, z) {
+  if (!built) return null;
+  const u = x - HIM.x, v = z - HIM.z, L = Math.max(Math.abs(u), Math.abs(v));
+  if (L <= HIM_FAR) return himGround(u, v);
+  if (L >= HIM_SKIRT) return null;
+  return skirtH(u, v);
+}
+function buildSkirt(mat) {
+  const step = 80, half = HIM_SKIRT, n = Math.round((2 * half) / step) + 1;
+  const pos = new Float32Array(n * n * 3), col = new Float32Array(n * n * 4), uv = new Float32Array(n * n * 2), hs = new Float32Array(n * n);
+  const inRing = (u, v) => Math.max(Math.abs(u), Math.abs(v)) >= HIM_FAR - 1e-6;
+  for (let j = 0; j < n; j++)
+    for (let i = 0; i < n; i++) {
+      const u = -half + i * step, v = -half + j * step, k = j * n + i;
+      const h = inRing(u, v) ? skirtH(u, v) : 0;
+      hs[k] = h;
+      const [x, z] = toWorld(u, v);
+      pos[k * 3] = x;
+      pos[k * 3 + 1] = h;
+      pos[k * 3 + 2] = z;
+      uv[k * 2] = u / 7;
+      uv[k * 2 + 1] = v / 7;
+    }
+  const idx = [];
+  for (let j = 0; j < n - 1; j++)
+    for (let i = 0; i < n - 1; i++) {
+      const u0 = -half + i * step, v0 = -half + j * step;
+      if (u0 >= -HIM_FAR - 1e-6 && u0 + step <= HIM_FAR + 1e-6 && v0 >= -HIM_FAR - 1e-6 && v0 + step <= HIM_FAR + 1e-6) continue;
+      const a = j * n + i, b = a + 1, c = a + n, d = c + 1;
+      idx.push(a, d, c, a, b, d);
+    }
+  const nrm = new Float32Array(n * n * 3);
+  for (let j = 0; j < n; j++)
+    for (let i = 0; i < n; i++) {
+      const k = j * n + i;
+      const u = -half + i * step, v = -half + j * step;
+      if (!inRing(u, v)) continue; // (inside the far ring: never drawn)
+      // (slopes from the analytic shape)
+      const nx = -(skirtH(u + step, v) - skirtH(u - step, v)) / (2 * step),
+        nz = -(skirtH(u, v + step) - skirtH(u, v - step)) / (2 * step),
+        l = Math.hypot(nx, 1, nz);
+      nrm[k * 3] = nx / l;
+      nrm[k * 3 + 1] = 1 / l;
+      nrm[k * 3 + 2] = nz / l;
+      const [r, g, b] = inRing(u, v) ? landColour(u, v, hs[k], 1 / l) : [0, 0, 0];
+      // darker and wetter down by the water
+      const w = sstep(HIM_SEA + 80, HIM_SEA, hs[k]) * 0.45;
+      col[k * 4] = r * (1 - w);
+      col[k * 4 + 1] = g * (1 - w);
+      col[k * 4 + 2] = b * (1 - w * 0.8);
+      col[k * 4 + 3] = 1;
+    }
+  const m = new BABYLON.Mesh("himSkirt", scene);
   const vd = new BABYLON.VertexData();
   vd.positions = pos;
   vd.normals = nrm;
@@ -1041,6 +1130,7 @@ export async function buildHimalaya(progress) {
   progress(0.66, "Shaping the far peaks");
   await tick();
   ringMesh("himFar", 7200, MID, 80, 0, mat);
+  buildSkirt(mat);
   // 3) detail
   progress(0.69, "Drawing the map");
   await tick();
@@ -1804,8 +1894,9 @@ export function himAtmosphere(f, warmth) {
   haze = L([haze.r, haze.g, haze.b], [0.98, 0.7, 0.58], w * 0.6);
   scene.clearColor = new BABYLON.Color4(sky.r, sky.g, sky.b, 1);
   scene.fogColor = haze;
-  scene.fogStart = 600 + 600 * f;
-  scene.fogEnd = 4800 + 2800 * f;
+  const vk = state.viewK ?? 1; // (perf.js may pull the view in to hold the frame rate)
+  scene.fogStart = (600 + 600 * f) * vk;
+  scene.fogEnd = (4800 + 2800 * f) * vk;
   hemi.groundColor = L([0.1, 0.11, 0.16], [0.72, 0.76, 0.84], f);     // light thrown back up off the snow
 }
 // per frame

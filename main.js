@@ -3195,7 +3195,15 @@ function playerFits(x, y, z) {
   }
   return true;
 }
+// Vehicles the player jumped out of while they were still moving: nobody at
+// the wheel, so they roll on under their own momentum (losing speed the way a
+// car does off the throttle) until they stop - a riderless bike topples over
+// and slides. See updateLoose.
+const loose = [];
+const NO_KEYS = {};
 function enterVehicle(v) {
+  const li = loose.indexOf(v);
+  if (li >= 0) loose.splice(li, 1);
   swing = null;
   zip = null;
   ropeFx = null;
@@ -3205,7 +3213,13 @@ function enterVehicle(v) {
   sfx.door();
   sfx.engineStart(specOf(v).name);
   v.solid.off = true;
-  v.speed = 0;
+  // (a vehicle that's still rolling keeps its speed: you take it over on the move)
+  if (v.kind === "boat") v.speed = 0;
+  if (v.fall) {
+    // a bike lying on its side: pulled back upright
+    v.fall = 0;
+    v.lean = 0;
+  }
   v.mesh.unfreezeWorldMatrix();
   firing = false;
   aiming = false;
@@ -3232,10 +3246,15 @@ function enterVehicle(v) {
     armR.sh.rotation.z = 0.16;
   }
 }
-function exitVehicle() {
+// carry: the player bailed out on purpose (the interact key) - the vehicle keeps
+// rolling and the player leaves with its momentum (a tumble at speed). Without
+// it (teleports, deaths, crashes) the vehicle is left standing.
+function exitVehicle(carry = false) {
   const v = vehicle,
     c = specOf(v);
-  v.speed = 0;
+  const sp = carry && v.kind !== "boat" ? v.speed : 0,
+    dirT = v.travel ?? v.heading;
+  v.speed = sp;
   sfx.door();
   const p = v.mesh.position,
     h = v.heading,
@@ -3275,15 +3294,25 @@ function exitVehicle() {
     }
   if (!spot) spot = [p.x, p.y + c.ht + 0.1, p.z];
   vehicle = null;
+  if (v.solid) removeSolid(v.solid);
   v.solid = vehicleSolid(v);
-  v.mesh.rotation.z = 0;
-  v.mesh.rotation.x = v.pitch || 0;   // a car left on a hill stays tilted with it
+  // a car left on a hill stays tilted with it (nose up / down, and sideways)
+  v.mesh.rotation.z = v.kind === "car" || c.groundRoll ? v.roll || 0 : 0;
+  v.mesh.rotation.x = v.pitch || 0;
   if (v.kind === "boat") {
     v.vx = v.vz = 0;
     v.lean = 0;
   }
   v.wobble = 0;
-  v.mesh.freezeWorldMatrix();
+  const rolling = Math.abs(sp) > 0.3;
+  if (rolling) {
+    v.fall = 0;
+    v.fallT = 0;
+    loose.push(v);
+  } else {
+    v.speed = 0;
+    v.mesh.freezeWorldMatrix();
+  }
   beam.setEnabled(false);
   player.parent = null;
   player.setEnabled(true);
@@ -3295,6 +3324,123 @@ function exitVehicle() {
   vy = 0;
   onGround = true;
   facing = h;
+  pushX = pushZ = 0;
+  if (rolling) {
+    // you leave at the speed the vehicle was going: a step or two to catch
+    // yourself when it was slow, a tumble along the road when it was fast
+    const vx = Math.sin(dirT) * sp,
+      vz = Math.cos(dirT) * sp;
+    if (Math.abs(sp) > 8) {
+      pushX = vx * 0.85;
+      pushZ = vz * 0.85;
+      vy = 2.5;
+      onGround = false;
+      downTimer = clamp(0.7 + Math.abs(sp) * 0.045, 0.9, 2.2);
+      shake = Math.max(shake, clamp(Math.abs(sp) * 0.012, 0.1, 0.35));
+      sfx.bump(Math.min(12, Math.abs(sp) * 0.5), "wall");
+      if (sp < 0) facing = h + Math.PI;
+    } else {
+      pushX = vx * 0.6;
+      pushZ = vz * 0.6;
+    }
+  }
+}
+// Move the driverless vehicles on (see loose).
+function updateLoose(dt) {
+  for (let i = loose.length - 1; i >= 0; i--) {
+    const v = loose[i];
+    if (v === vehicle || v.wrecked || !vehicles.includes(v)) {
+      loose.splice(i, 1);
+      continue;
+    }
+    const c = specOf(v),
+      bike = v.kind === "bike";
+    const res = driveVehicle(v, dt, NO_KEYS, enterables, supportHeight);
+    if (bike) {
+      // nobody balancing it: it runs on upright for a moment, then goes over
+      // (sooner the slower it is) and slides along on its side
+      v.fallT = (v.fallT || 0) + dt;
+      if (v.fallT > 0.45 || Math.abs(v.speed) < 4) {
+        const was = v.fall || 0;
+        v.fall = Math.min(1, was + dt * (0.8 + was * 3));
+        if (was < 1 && v.fall >= 1)
+          sfx.bump(Math.min(10, 3 + Math.abs(v.speed) * 0.4), "wall");
+      }
+      if (v.fall >= 1)
+        v.speed -= Math.sign(v.speed) * Math.min(Math.abs(v.speed), 6 * dt);
+      v.lean = 0;
+      const f = v.fall || 0;
+      v.mesh.rotation.z = 1.35 * f * f + (c.groundRoll ? v.roll || 0 : 0);
+      v.mesh.position.y += 0.15 * f;
+    }
+    if (res.impact > 5) {
+      const I = res.impact;
+      crashFX(
+        new V3(res.x, v.mesh.position.y + Math.min(c.ht * 0.5, 1.0), res.z),
+        I,
+        res.traffic || res.vehicle ? "vehicle" : "wall",
+      );
+      scare(res.x, res.z, 35);
+      if (!bike) v.wobble = Math.min(0.14, I * 0.006);
+      if (res.traffic) {
+        const t = res.traffic;
+        knockTraffic(t, t.vx - v.mesh.position.x, t.vz - v.mesh.position.z, I, (c.hd * c.hw) / 2.1);
+        t.hits += I / 7;
+      }
+      if (v.health === undefined) v.health = c.hits * 10;
+      v.health -= Math.max(0, I - 4) * 1.1;
+      if (v.health <= 0) {
+        loose.splice(i, 1);
+        removeSolid(v.solid);
+        v.solid = null;
+        wreck(v);
+        v.solid = vehicleSolid(v);
+        continue;
+      }
+      updateDamageSmoke(v);
+    } else if (res.impact > 2.5)
+      sfx.bump(res.impact, res.traffic || res.vehicle ? "vehicle" : "wall");
+    if (!bike) bodyTilt(v, dt);
+    const p = v.mesh.position;
+    // rolled into the sea / river: it goes down
+    if (inWater(p.x, p.z, p.y)) {
+      loose.splice(i, 1);
+      if (v.solid) removeSolid(v.solid);
+      v.solid = null;
+      if (v.smokePS) {
+        v.smokePS.dispose();
+        v.smokePS = null;
+      }
+      const k = vehicles.indexOf(v);
+      if (k >= 0) vehicles.splice(k, 1);
+      sinkMesh(v.mesh, Math.sin(v.heading) * v.speed * 0.4, Math.cos(v.heading) * v.speed * 0.4);
+      sfx.splash(Math.min(12, 4 + Math.abs(v.speed) * 0.4));
+      continue;
+    }
+    // its box goes with it (so you, traffic and other cars bump into it)
+    if (v.solid) removeSolid(v.solid);
+    v.solid = vehicleSolid(v);
+    if (Math.abs(v.speed) < 0.05 && !(bike && (v.fall || 0) < 1) && !(v.wobble > 0.002)) {
+      v.speed = 0;
+      v.mesh.freezeWorldMatrix();
+      loose.splice(i, 1);
+    }
+  }
+}
+// The body's attitude: the slope it sits on (pitch + roll), plus a decaying
+// shudder after an impact.
+function bodyTilt(v, dt) {
+  const car = v.kind === "car";
+  if (v.wobble > 0.002) {
+    const t = performance.now() / 1000;
+    v.mesh.rotation.x = (v.pitch || 0) + Math.sin(t * 28) * v.wobble;
+    if (car) v.mesh.rotation.z = (v.roll || 0) + Math.sin(t * 21) * v.wobble * 0.6;
+    v.wobble *= Math.exp(-5 * dt);
+  } else {
+    v.wobble = 0;
+    v.mesh.rotation.x = v.pitch || 0;
+    if (car) v.mesh.rotation.z = v.roll || 0;
+  }
 }
 const vehicleIsBoat = () => !!vehicle && vehicle.kind === "boat";
 // The player's car / bike has gone into the water: out you come, swimming,
@@ -3378,17 +3524,7 @@ function updateVehicle(dt) {
   }
   // body wobble after an impact (pitch + a little roll, decaying), on top of
   // the slope the vehicle is sitting on (boats rock on their own)
-  if (boat) {
-    /* driveBoat sets the hull's attitude */
-  } else if (v.wobble > 0.002) {
-    const t = performance.now() / 1000;
-    v.mesh.rotation.x = (v.pitch || 0) + Math.sin(t * 28) * v.wobble;
-    if (v.kind === "car") v.mesh.rotation.z = Math.sin(t * 21) * v.wobble * 0.6;
-    v.wobble *= Math.exp(-5 * dt);
-  } else {
-    v.mesh.rotation.x = v.pitch || 0;
-    if (v.kind === "car") v.mesh.rotation.z = 0;
-  }
+  if (!boat) bodyTilt(v, dt); // (driveBoat sets the hull's attitude)
   // drove into the sea / river: you're thrown out, the vehicle sinks
   if (!boat && inWater(v.mesh.position.x, v.mesh.position.z, v.mesh.position.y)) {
     drownVehicle(v);
@@ -5794,7 +5930,7 @@ engine.runRenderLoop(() => {
       /* mid-fade */
     } else if (home) {
       if (atExit(pos.x, pos.z)) homeTransition(false);
-    } else if (vehicle) exitVehicle();
+    } else if (vehicle) exitVehicle(true);
     else if (downTimer <= 0) {
       const u = nearestUsable();
       if (u) enterVehicle(u.e ? stealTraffic(u) : u);
@@ -5836,6 +5972,7 @@ engine.runRenderLoop(() => {
   }
   if (!home && !realm) updateTraffic(dt, now, { pos, vehicle, peds });
   if (!homeBusy) updateMelee(dt); // fist fights (before the player moves: it drives lunges)
+  if (!homeBusy && loose.length) updateLoose(dt);
   if (homeBusy) {
     /* frozen while the screen is black */
   } else if (vehicle) updateVehicle(dt);
@@ -5852,6 +5989,7 @@ engine.runRenderLoop(() => {
       pos,
       vehicle,
       vehicleSpeed: vehicle ? vehicle.speed : 0,
+      loose,
       traffic,
       armed: !vehicle && weapon === "gun" && (aiming || firing),
       aimYaw: yaw,

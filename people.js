@@ -562,6 +562,21 @@ export function updatePeds(dtFrame, ctx) {
       scare(p.x, p.z, 25);
       continue;
     }
+    // ---- hit by a car the player jumped out of (still rolling on its own)
+    if (ctx.loose && ctx.loose.length) {
+      let lv = null;
+      for (const o of ctx.loose) {
+        const q = o.mesh.position;
+        if (Math.abs(o.speed) > 3.5 && Math.abs(q.x - p.x) < 8 && Math.abs(q.z - p.z) < 8 && underVehicle(o, p)) { lv = o; break; }
+      }
+      if (lv) {
+        const h = lv.heading, sp = lv.speed, q = lv.mesh.position;
+        const ox = p.x - q.x, oz = p.z - q.z, od = Math.hypot(ox, oz) || 1;
+        knockDown(p, Math.sin(h) * sp * 0.6 + (ox / od) * 3, Math.cos(h) * sp * 0.6 + (oz / od) * 3);
+        scare(p.x, p.z, 25);
+        continue;
+      }
+    }
     // ---- dive out of the way of a speeding car
     if (ctx.vehicle && near && Math.abs(ctx.vehicleSpeed) > 6 && !["dodge", "flee", "cower"].includes(p.state)) {
       const sd = inCarPath(ctx.vehicle, ctx.vehicleSpeed, p);

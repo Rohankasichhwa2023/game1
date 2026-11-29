@@ -14,7 +14,7 @@
 // hunter explodes; a getaway car is "disabled" and grinds to a stop, smoking.
 import { nodes, edges, pathAt, otherEnd } from "./roads.js";
 import { terrainH, angDiff, clamp } from "./engine.js";
-import { missionTemplate, SPECS, specOf, slopePitch, traffic, knockTraffic, swapToBurnt, vehicles, vehicleSolid } from "./vehicles.js";
+import { missionTemplate, SPECS, specOf, slopePitch, slopeRoll, rollsWithGround, traffic, knockTraffic, swapToBurnt, vehicles, vehicleSolid } from "./vehicles.js";
 import { removeSolid } from "./engine.js";
 import { peds, knockDown, scare } from "./people.js";
 import { C } from "./combat.js";
@@ -147,7 +147,7 @@ export function releaseCar(c) {
   const v = c.v;
   if (v.solid) removeSolid(v.solid);
   v.speed = 0; v.locked = false;
-  v.mesh.rotation.z = 0;
+  v.mesh.rotation.z = v.roll || 0;
   v.solid = vehicleSolid(v);
   v.mesh.freezeWorldMatrix();
   vehicles.push(v);
@@ -212,7 +212,7 @@ function updateCar(c, dt, me, pv) {
     c.wob += dt * 9;
     advance(c, c.speed * dt);
     place(c, dt);
-    v.mesh.rotation.z = Math.sin(c.wob) * 0.03 * (c.speed / 10);
+    v.mesh.rotation.z = (v.roll || 0) + Math.sin(c.wob) * 0.03 * (c.speed / 10);
     if (c.speed <= 0) {
       c.state = "stopped";
       v.solid = vehicleSolid(v);
@@ -324,6 +324,9 @@ function place(c, dt, snap = false) {
   m.position.set(x, terrainH(x, z), z);
   m.rotation.y = v.heading;
   m.rotation.x = slopePitch(x, z, v.heading, Math.min(2.5, c.spec.hd));
+  v.pitch = m.rotation.x;
+  v.roll = rollsWithGround(c.spec) ? slopeRoll(x, z, v.heading, c.spec.hw) : 0;
+  m.rotation.z = v.roll;
   updBox(c);
 }
 function updBox(c) {

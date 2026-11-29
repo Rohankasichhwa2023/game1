@@ -34,6 +34,13 @@ const SEA_Y = 0.045; // the water surface (coast.js)
 // nose-up pitch for a vehicle heading h on the hillside (Babylon: -x tips the nose up)
 export const slopePitch = (x, z, h, half = 2) =>
   -Math.atan(terrainSlope(x, z, Math.sin(h) * half, Math.cos(h) * half) / half);
+// side tilt for a vehicle heading h on a hillside, measured across its wheels
+// (Babylon: +z lifts the right-hand side; right = (cos h, -sin h))
+export const slopeRoll = (x, z, h, half = 1) =>
+  Math.atan(terrainSlope(x, z, Math.cos(h) * half, -Math.sin(h) * half) / half);
+// Which vehicles sit flat on the ground across a slope (cars, the snowmobile's
+// skis + track) — a bike balances upright instead.
+export const rollsWithGround = (c) => c.kind === "car" || !!c.groundRoll;
 import { edges, pathAt, asphaltDist, roadDist, WORLD } from "./roads.js";
 
 // ---------------------------------------------------------------- specs
@@ -257,6 +264,7 @@ export const SPECS = {
     label: "Ride snowmobile",
     maxSlope: 0.42,
     lean: 0.45,
+    groundRoll: true,
   },
 };
 export const VEH = SPECS; // back-compat alias
@@ -1717,6 +1725,7 @@ export function makeVehicle(tpl, x, z, heading, y = terrainH(x, z)) {
   mesh.position.set(x, y, z);
   mesh.rotation.y = heading;
   mesh.rotation.x = slopePitch(x, z, heading);
+  if (rollsWithGround(spec)) mesh.rotation.z = slopeRoll(x, z, heading, spec.hw);
   const v = {
     kind: spec.kind,
     spec,
@@ -1727,6 +1736,8 @@ export function makeVehicle(tpl, x, z, heading, y = terrainH(x, z)) {
     hits: 0,
     wrecked: false,
     lean: 0,
+    pitch: mesh.rotation.x,
+    roll: mesh.rotation.z,
     solid: null,
   };
   v.solid = vehicleSolid(v);
@@ -2067,6 +2078,10 @@ function placeTraffic(t) {
     gy || t.mesh.rotation.x
       ? slopePitch(t.vx, t.vz, t.heading, Math.min(2.5, t.spec.hd))
       : 0;
+  // (and leans with the hillside across the street)
+  if (rollsWithGround(t.spec))
+    t.mesh.rotation.z =
+      gy || t.mesh.rotation.z ? slopeRoll(t.vx, t.vz, t.heading, t.spec.hw) : 0;
   t.box.minY = gy;
   t.box.maxY = gy + t.spec.ht;
 }
@@ -2093,10 +2108,14 @@ export function stealTraffic(t) {
     tpl: t.tpl,
     mesh: t.mesh,
     heading: t.heading,
-    speed: 0,
+    travel: t.heading,
+    // (jumped into while it was still driving: it keeps rolling)
+    speed: t.knockT > 0 ? 0 : t.speed || 0,
     hits: t.hits,
     wrecked: false,
     lean: 0,
+    pitch: t.mesh.rotation.x,
+    roll: t.mesh.rotation.z,
   };
   v.solid = vehicleSolid(v);
   vehicles.push(v);
@@ -2286,6 +2305,7 @@ export function vehicleOverlap(v, x, z, h, y, enterables) {
         depth += 5;
     }
     for (const s of query(cx - c.r, cx + c.r, cz - c.r, cz + c.r)) {
+      if (s.vehicle === v) continue; // (its own box, when it rolls on driverless)
       if (s.maxY <= y + 0.32 || s.minY >= y + Math.min(c.ht, 2.5)) continue;
       toLocal(s, cx, cz);
       const dx = L.x - clamp(L.x, s.lx0, s.lx1),
@@ -2500,6 +2520,13 @@ export function driveVehicle(v, dt, keys, enterables, supportHeight) {
       : 0;
   v.pitch = (v.pitch || 0) + (pitchT - (v.pitch || 0)) * Math.min(1, dt * 10);
   v.mesh.rotation.x = v.pitch;
+  // ...and tilt sideways with it (across a hillside the downhill wheels sit lower)
+  const rollT =
+    rollsWithGround(c) && (ground || v.roll)
+      ? slopeRoll(p.x, p.z, v.heading, c.hw)
+      : 0;
+  v.roll = (v.roll || 0) + (rollT - (v.roll || 0)) * Math.min(1, dt * 10);
+  if (v.kind === "car") v.mesh.rotation.z = v.roll;
   if (p.x > -4000) {
     // (not up in the Himalayas, far out west: main.js keeps you in the range there)
     p.x = clamp(p.x, WORLD.x0 + 5, WORLD.x1 - 5);
@@ -2509,7 +2536,7 @@ export function driveVehicle(v, dt, keys, enterables, supportHeight) {
   if (v.kind === "bike") {
     const leanT = -steer * clamp(Math.abs(v.speed) / 14, 0, 1) * (drifting ? 0.6 : 0.42) * (c.lean ?? 1);
     v.lean += (leanT - v.lean) * Math.min(1, dt * 6);
-    v.mesh.rotation.z = v.lean;
+    v.mesh.rotation.z = v.lean + v.roll;
   }
   return res;
 }

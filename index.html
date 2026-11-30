@@ -74,26 +74,232 @@
             font-weight: 700;
         }
 
+        /* ---- controls panel (Tab) ----
+           Everything in it is sized in em from this one font size, which follows
+           the window, so it always fits: with the mouse captured you can't scroll. */
         #controls {
-            left: 50%;
-            top: 50%;
-            transform: translate(-50%, -50%);
-            background: rgba(20, 22, 26, .85);
-            padding: 22px 30px;
-            border-radius: 10px;
-            font-size: 16px;
-            line-height: 1.9;
+            inset: 0;
+            z-index: 45;
             display: none;
+            align-items: center;
+            justify-content: center;
+            background: rgba(6, 9, 14, .6);
+            font-size: clamp(7px, min(1.02vw, 1.8vh), 18px);
+            line-height: 1.3;
             text-shadow: none;
         }
 
         #controls.show {
-            display: block;
+            display: flex;
         }
 
-        #controls h2 {
-            margin: 0 0 8px;
-            font-size: 20px;
+        .c-panel {
+            width: 74em;
+            box-sizing: border-box;
+            padding: 1.6em 1.8em 1.8em;
+            border: 1px solid rgba(255, 255, 255, .12);
+            border-radius: 1.1em;
+            background: #14181f;
+            box-shadow: 0 1.5em 4em rgba(0, 0, 0, .5);
+            animation: controlsIn .16s ease-out;
+        }
+
+        @keyframes controlsIn {
+            from { opacity: 0; transform: translateY(.8em); }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            .c-panel { animation: none; }
+        }
+
+        .c-head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 1em;
+        }
+
+        .c-head h2 {
+            margin: 0;
+            font-size: 1.75em;
+            font-weight: 800;
+            letter-spacing: .02em;
+        }
+
+        .c-head span {
+            color: #aab3c0;
+        }
+
+        #controls kbd {
+            min-width: 1.75em;
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0 .5em;
+            border-radius: .35em;
+            background: #f1f3f6;
+            color: #171b22;
+            box-shadow: 0 .16em 0 #8d96a5;
+            font: 700 .88em/1.75em "Segoe UI", system-ui, sans-serif;
+        }
+
+        #controls .mouse {
+            width: 1.35em;
+            height: 1.9em;
+            vertical-align: middle;
+        }
+
+        /* the basics: one row of big tiles */
+        .c-basics {
+            display: grid;
+            grid-template-columns: 1.35fr repeat(6, 1fr);
+            gap: .7em;
+            margin-bottom: .7em;
+        }
+
+        .c-basics > div {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: space-between;
+            gap: .55em;
+            padding: .85em .4em .7em;
+            border-radius: .7em;
+            background: #202632;
+            font-weight: 600;
+            text-align: center;
+        }
+
+        .c-basics .k {
+            display: flex;
+            flex: 1;
+            align-items: center;
+            gap: .25em;
+            font-size: 1.15em;
+        }
+
+        .c-basics .mouse {
+            font-size: 1.15em;
+        }
+
+        .c-wasd {
+            display: grid;
+            grid-template-columns: repeat(3, auto);
+            gap: .32em .25em;
+        }
+
+        .c-wasd kbd:first-child {
+            grid-column: 2;
+        }
+
+        .c-wasd kbd:nth-child(2) {
+            grid-column: 1;
+        }
+
+        /* one card for each thing you can be doing */
+        .c-cols {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: .7em;
+        }
+
+        .c-cols > div {
+            display: flex;
+            flex-direction: column;
+            gap: .7em;
+        }
+
+        .c-card {
+            --a: #cfd6e0;
+            flex: 1 0 auto;
+            padding: .8em 1em .9em;
+            border: 2px solid transparent;
+            border-radius: .7em;
+            background: #1c212b;
+        }
+
+        .c-web { --a: #7fe3ff; }
+        .c-fists { --a: #ff9468; }
+        .c-gun { --a: #ffd35c; }
+        .c-drive { --a: #86e08f; }
+        .c-fly { --a: #b3bfff; }
+
+        .c-card h3 {
+            display: flex;
+            align-items: center;
+            gap: .5em;
+            margin: 0 0 .6em;
+            color: var(--a);
+            font-size: 1.1em;
+            font-weight: 700;
+        }
+
+        /* (the line style has to be here: <use> copies a drawing, not its parent's style) */
+        .c-card h3 svg {
+            width: 1.35em;
+            height: 1.35em;
+            fill: none;
+            stroke: currentColor;
+            stroke-width: 2;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+        }
+
+        .c-card dl {
+            display: grid;
+            grid-template-columns: max-content 1fr;
+            gap: .5em .9em;
+            align-items: center;
+            margin: 0;
+        }
+
+        .c-card dt {
+            display: flex;
+            align-items: center;
+            gap: .25em;
+            color: #aab3c0;
+            white-space: nowrap;
+        }
+
+        .c-card dd {
+            margin: 0;
+        }
+
+        .c-card p {
+            margin: .7em 0 0;
+            color: #c3cad5;
+            font-size: .93em;
+        }
+
+        .c-card h3 + p {
+            margin-top: 0;
+        }
+
+        .c-card p b {
+            color: #fff;
+        }
+
+        /* what you're doing right now (main.js sets data-now) */
+        #controls[data-now="web"] .c-web,
+        #controls[data-now="fists"] .c-fists,
+        #controls[data-now="gun"] .c-gun,
+        #controls[data-now="drive"] .c-drive,
+        #controls[data-now="fly"] .c-fly {
+            border-color: var(--a);
+            background: #242b38;
+        }
+
+        #controls[data-now="web"] .c-web h3::after,
+        #controls[data-now="fists"] .c-fists h3::after,
+        #controls[data-now="gun"] .c-gun h3::after,
+        #controls[data-now="drive"] .c-drive h3::after,
+        #controls[data-now="fly"] .c-fly h3::after {
+            content: "Using now";
+            margin-left: auto;
+            padding: .1em .6em;
+            border-radius: 1em;
+            background: var(--a);
+            color: #14181f;
+            font-size: .72em;
         }
 
         kbd {
@@ -495,46 +701,122 @@
     <div id="speed" class="hud"></div>
     <div id="weapon" class="hud"></div>
 
+    <!-- pictures used in the controls panel -->
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+        <symbol id="m-none" viewBox="0 0 20 28">
+            <rect x="1.5" y="1.5" width="17" height="25" rx="8.5" style="fill:#2c3442;stroke:#f1f3f6;stroke-width:2" />
+            <path d="M10 2v9M2 11h16" style="fill:none;stroke:#f1f3f6;stroke-width:1.6" />
+        </symbol>
+        <symbol id="m-left" viewBox="0 0 20 28">
+            <use href="#m-none" />
+            <path d="M9.2 2.6v7.6H2.6C2.6 5.6 5.4 2.6 9.2 2.6z" style="fill:var(--a)" />
+        </symbol>
+        <symbol id="m-right" viewBox="0 0 20 28">
+            <use href="#m-none" />
+            <path d="M10.8 2.6v7.6h6.6c0-4.6-2.8-7.6-6.6-7.6z" style="fill:var(--a)" />
+        </symbol>
+        <defs>
+            <g id="i-web" style="stroke-width:1.5">
+                <path d="M12 2v20M2 12h20M5 5l14 14M19 5L5 19" />
+                <path d="M12 8l2.8 1.2L16 12l-1.2 2.8L12 16l-2.8-1.2L8 12l1.2-2.8zM12 4l5.7 2.3L20 12l-2.3 5.7L12 20l-5.7-2.3L4 12l2.3-5.7z" />
+            </g>
+            <path id="i-hit" d="M12 2l2.2 5.6L20 5l-2.6 5.8L22 14l-5.8.8L16 21l-4-4.4L8 21l-.2-6.2L2 14l4.6-3.2L4 5l5.8 2.6z" />
+            <path id="i-aim" d="M12 2v5M12 17v5M2 12h5M17 12h5M19 12a7 7 0 1 1-14 0a7 7 0 1 1 14 0" />
+            <path id="i-wheel" d="M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0M14.5 12a2.5 2.5 0 1 1-5 0a2.5 2.5 0 1 1 5 0M3.5 10.5l6 1M20.5 10.5l-6 1M12 14.5V21" />
+            <path id="i-plane" d="M12 2c1 0 1.5 1.2 1.5 2.5V9l8 5v2l-8-2.5V18l2.5 2v1.5L12 20.5 8 21.5V20l2.5-2v-4.5l-8 2.5v-2l8-5V4.5C10.5 3.2 11 2 12 2z" />
+            <path id="i-pin" d="M12 22s7-7 7-12.5a7 7 0 0 0-14 0C5 15 12 22 12 22zM14.5 9.5a2.5 2.5 0 1 1-5 0a2.5 2.5 0 1 1 5 0" />
+            <path id="i-more" d="M4 7h16M4 12h16M4 17h10" />
+        </defs>
+    </svg>
+
     <div id="controls" class="hud">
-        <h2>Controls</h2>
-        <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Move</div>
-        <div><kbd>Shift</kbd> Run</div>
-        <div><kbd>Space</kbd> Jump</div>
-        <div><kbd>F</kbd> Switch between gun, web shooter and fists</div>
-        <div>Fighting: <kbd>Q</kbd> / <kbd>Left click</kbd> (fists) strike — you step in to whoever you push toward.
-            Strikes, dodges and blocked blows cost stamina; tired = slow, weak hits. 12 clean hits = combo takedown</div>
-        <div><kbd>R</kbd> / <kbd>Right click</kbd> (fists) counter when the bolt over an attacker flares · otherwise hold to block
-            (raise it just as the blow lands to parry) · <kbd>Space</kbd> dodge (the only way out of a red-bolt charge) ·
-            <kbd>Q</kbd> on someone floored hits them while they're down</div>
-        <div><kbd>G</kbd> Fighting style: Boxing · Muay Thai · Kung Fu · Taekwondo</div>
-        <div>Web shooter: <kbd>Left click</kbd> web the white target · hold to swing · release to fly ·
-            click again mid-air to chain · <kbd>Right click</kbd> web zip to the amber roof target</div>
-        <div>Web aim: crosshair on a building (glows blue) → the web goes exactly there; otherwise it picks the best building ahead</div>
-        <div>Swinging: <kbd>W</kbd> pump / steer toward the camera · <kbd>A</kbd><kbd>D</kbd> carve ·
-            <kbd>S</kbd> brake · let go on the up-swing for extra lift</div>
-        <div>Gun: <kbd>Left click</kbd> Shoot · <kbd>Right click</kbd> hold to aim</div>
-        <div><kbd>E</kbd> Get in / out of cars and bikes (works on moving traffic too)</div>
-        <div>Driving: <kbd>W</kbd><kbd>S</kbd> gas / reverse · <kbd>A</kbd><kbd>D</kbd> steer · <kbd>Space</kbd> brake
-            (hold it with <kbd>W</kbd> + <kbd>A</kbd>/<kbd>D</kbd> at speed to drift; steer the other way to catch the slide) ·
-            <kbd>Shift</kbd> boost</div>
-        <div>Flying (Saint-Clair airport, on the island west of Saint-Clair — over the bridge): walk up to a plane, <kbd>E</kbd> to board ·
-            <kbd>W</kbd><kbd>S</kbd> throttle · <kbd>A</kbd><kbd>D</kbd> steer on the ground, bank (turn) in the air ·
-            <kbd>↑</kbd><kbd>↓</kbd> nose up / down · <kbd>Space</kbd> brakes · <kbd>Shift</kbd> afterburner (Falcon jet).
-            Take off: full throttle down the runway, <kbd>↑</kbd> once past lift-off speed. Land slowly and gently, wings level, then stop to get out — or <kbd>E</kbd> / <kbd>Enter</kbd> in the air to eject (a parachute opens; <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> steer it).
-            To reach the Himalayas and Everest, fly north over the Himalaya pass (the top of the map) — fly out of the mountains to come home. Crash and it explodes</div>
-        <div><kbd>C</kbd> Continue the mission dialogue / close a message</div>
-        <div><kbd>M</kbd> Full map (scroll to zoom, drag to pan)</div>
-        <div><kbd>N</kbd> Skip ahead to night / morning (time passes on its own: a full day ≈ 12 min)</div>
-        <div><kbd>H</kbd> Horn (while driving) &nbsp; <kbd>K</kbd> Mute / unmute sound</div>
-        <div><kbd>Mouse</kbd> Look (click to lock pointer)</div>
-        <div><kbd>V</kbd> First-person / third-person view (on foot)</div>
-        <div>The Himalayas: walk up the pass north of Swayambhu's hill (and back down the trail south of base camp).
-            Base camp is safe; out on the ice, yetis hunt</div>
-        <div><kbd>Wheel</kbd> Camera distance</div>
-        <div><kbd>Esc</kbd> Release pointer</div>
-        <div style="margin-top:8px;opacity:.85">Buildings with a lit sign (amber on the minimap) can be entered —<br>
-            walk in, take the stairs up, explore the rooms and the roof.<br>
-            You start in Saint-Clair; follow the boulevard east through the park to reach the city.</div>
+        <div class="c-panel">
+            <div class="c-head">
+                <h2>Controls</h2>
+                <span>Press <kbd>Tab</kbd> to close</span>
+            </div>
+            <div class="c-basics">
+                <div><span class="c-wasd"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span>Move</div>
+                <div><span class="k"><svg class="mouse" role="img" aria-label="Mouse"><use href="#m-none" /></svg></span>Look</div>
+                <div><span class="k"><kbd>Shift</kbd></span>Run</div>
+                <div><span class="k"><kbd>Space</kbd></span>Jump</div>
+                <div><span class="k"><kbd>E</kbd></span>Enter / exit</div>
+                <div><span class="k"><kbd>F</kbd></span>Switch weapon</div>
+                <div><span class="k"><kbd>M</kbd></span>Map</div>
+            </div>
+            <div class="c-cols">
+                <div>
+                    <section class="c-card c-web">
+                        <h3><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-web" /></svg>Web shooter</h3>
+                        <dl>
+                            <dt><svg class="mouse" role="img" aria-label="Left click"><use href="#m-left" /></svg>hold</dt><dd>Swing</dd>
+                            <dt><svg class="mouse" role="img" aria-label="Left click"><use href="#m-left" /></svg>let go</dt><dd>Fly forward</dd>
+                            <dt><svg class="mouse" role="img" aria-label="Right click"><use href="#m-right" /></svg></dt><dd>Zip to the orange marker</dd>
+                            <dt><kbd>W</kbd></dt><dd>Swing faster</dd>
+                            <dt><kbd>A</kbd><kbd>D</kbd></dt><dd>Steer</dd>
+                        </dl>
+                    </section>
+                    <section class="c-card">
+                        <h3><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-more" /></svg>More</h3>
+                        <dl>
+                            <dt><kbd>T</kbd></dt><dd>Talk to people</dd>
+                            <dt><kbd>C</kbd></dt><dd>Continue mission dialogue</dd>
+                            <dt><kbd>V</kbd></dt><dd>First / third person</dd>
+                            <dt><kbd>N</kbd></dt><dd>Skip to night / morning</dd>
+                            <dt><kbd>K</kbd></dt><dd>Sound on / off</dd>
+                        </dl>
+                    </section>
+                </div>
+                <div>
+                    <section class="c-card c-fists">
+                        <h3><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-hit" /></svg>Fists</h3>
+                        <dl>
+                            <dt><svg class="mouse" role="img" aria-label="Left click"><use href="#m-left" /></svg>or<kbd>Q</kbd></dt><dd>Attack</dd>
+                            <dt><kbd>R</kbd>tap</dt><dd>Counter when the bolt flashes</dd>
+                            <dt><kbd>R</kbd>hold</dt><dd>Block</dd>
+                            <dt><kbd>Space</kbd></dt><dd>Dodge</dd>
+                            <dt><kbd>G</kbd></dt><dd>Change fighting style</dd>
+                        </dl>
+                    </section>
+                    <section class="c-card c-gun">
+                        <h3><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-aim" /></svg>Gun</h3>
+                        <dl>
+                            <dt><svg class="mouse" role="img" aria-label="Left click"><use href="#m-left" /></svg></dt><dd>Shoot</dd>
+                            <dt><svg class="mouse" role="img" aria-label="Right click"><use href="#m-right" /></svg>hold</dt><dd>Aim</dd>
+                        </dl>
+                    </section>
+                    <section class="c-card">
+                        <h3><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-pin" /></svg>Explore</h3>
+                        <p><b>Buildings:</b> go inside the ones marked amber on the map.<br>
+                            <b>Himalayas:</b> walk up the pass north of Swayambhu.</p>
+                    </section>
+                </div>
+                <div>
+                    <section class="c-card c-drive">
+                        <h3><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-wheel" /></svg>Driving</h3>
+                        <dl>
+                            <dt><kbd>W</kbd><kbd>S</kbd></dt><dd>Go / reverse</dd>
+                            <dt><kbd>A</kbd><kbd>D</kbd></dt><dd>Steer</dd>
+                            <dt><kbd>Space</kbd></dt><dd>Brake</dd>
+                            <dt><kbd>Shift</kbd>+<kbd>W</kbd></dt><dd>Boost</dd>
+                            <dt><kbd>W</kbd>+<kbd>A</kbd>/<kbd>D</kbd>+<kbd>Space</kbd></dt><dd>Drift at speed</dd>
+                        </dl>
+                    </section>
+                    <section class="c-card c-fly">
+                        <h3><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-plane" /></svg>Flying</h3>
+                        <dl>
+                            <dt><kbd>W</kbd><kbd>S</kbd></dt><dd>More / less power</dd>
+                            <dt><kbd>↑</kbd><kbd>↓</kbd></dt><dd>Nose up / down</dd>
+                            <dt><kbd>A</kbd><kbd>D</kbd></dt><dd>Turn</dd>
+                            <dt><kbd>Space</kbd></dt><dd>Brake on the ground</dd>
+                            <dt><kbd>E</kbd></dt><dd>Get out when stopped, or eject</dd>
+                        </dl>
+                        <p><b>Take off:</b> hold W, then press ↑ when you're fast.<br>
+                            <b>Find a plane:</b> Saint-Clair airport.</p>
+                    </section>
+                </div>
+            </div>
+        </div>
     </div>
 
     <div id="district" class="hud"></div>

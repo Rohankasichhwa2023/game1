@@ -13,10 +13,10 @@
 //             and Ama Dablam nearby and a ring of further giants. Ridged noise
 //             makes the ridgelines and gullies. Sampled once on an 8 m grid
 //             (what you walk on), drawn as three rings of mesh (8 / 24 / 80 m)
-//             stitched so no cracks show; vertex colours put snow on the
-//             gentler slopes, bare rock on the cliffs, moraine and patchy snow
-//             on the valley floor, white-blue glacier ice with crevasses up the
-//             valley, a trodden trail.
+//             stitched so no cracks show. Each vertex says what the ground is
+//             like there (bare colour, how much snow, glacier ice, how high the
+//             skyline is); mountainMat.js draws the rock, snow, ice, trail and
+//             the mountains' own shadows from that, pixel by pixel.
 //   detail    thousands of moraine boulders, the icefall's seracs, a frozen
 //             lake, clouds wrapped round the peaks, a plume of snow off the
 //             summit, falling snow round you.
@@ -31,6 +31,7 @@ import { HIM, CAMP, setHimHeight, toWorld } from "./realm.js";
 import { NPASS } from "./terrain.js";
 import { spawnRealmAnimals } from "./wildlife.js";
 import { spawnSnowmobiles } from "./vehicles.js";
+import { MORE_SNOW, makeMountainMat, setMountainData, skyData, warmMountainMat, mountainTimeOfDay, updateMountains } from "./mountainMat.js";
 
 const MB = BABYLON.MeshBuilder;
 let seed = 4471;
@@ -208,6 +209,30 @@ function gridH(u, v) {
     k = j * GN + i;
   const a = grid[k] + (grid[k + 1] - grid[k]) * tx,
     b = grid[k + GN] + (grid[k + GN + 1] - grid[k + GN]) * tx;
+  return a + (b - a) * tz;
+}
+
+// Heights every 80 m over the whole range: the far ring's own, and how the
+// skyline is found beyond the 8 m grid (working those out afresh is slow).
+const CS = 80,
+  CE = 7200,
+  CN = (2 * CE) / CS + 1;
+let coarse = null;
+function buildCoarse() {
+  coarse = new Float32Array(CN * CN);
+  for (let j = 0; j < CN; j++) for (let i = 0; i < CN; i++) coarse[j * CN + i] = gridH(-CE + i * CS, -CE + j * CS);
+}
+function skyH(u, v) {
+  if (u > -GE && v > -GE && u < GE - GS && v < GE - GS) return gridH(u, v);
+  const fx = clamp((u + CE) / CS, 0, CN - 1 - 1e-6),
+    fz = clamp((v + CE) / CS, 0, CN - 1 - 1e-6);
+  const i = Math.floor(fx),
+    j = Math.floor(fz),
+    tx = fx - i,
+    tz = fz - j,
+    k = j * CN + i;
+  const a = coarse[k] + (coarse[k + 1] - coarse[k]) * tx,
+    b = coarse[k + CN] + (coarse[k + CN + 1] - coarse[k + CN]) * tx;
   return a + (b - a) * tz;
 }
 
@@ -421,13 +446,17 @@ const emis = (name, col, alpha = 1) => {
 // A square grid from -half..half (step) with the square -inner..inner left
 // out; the outer edge is stitched to the coarser ring outside (its in-between
 // vertices follow the coarse edge) so no cracks open between them.
-function ringMesh(name, half, inner, step, stitch, mat) {
+// tiles: split into tiles × tiles parts, so those out of view aren't drawn.
+function ringMesh(name, half, inner, step, stitch, mat, tiles = 1) {
   const n = Math.round((2 * half) / step) + 1;
   const pos = new Float32Array(n * n * 3),
     col = new Float32Array(n * n * 4),
     uv = new Float32Array(n * n * 2),
-    hs = new Float32Array(n * n);
-  const hAt = (u, v) => gridH(u, v);
+    hs = new Float32Array(n * n),
+    ground = new Float32Array(n * n * 4),
+    cover = new Float32Array(n * n * 2),
+    sky = new Float32Array(n * n * 4);
+  const hAt = step === CS && half === CE ? skyH : gridH;
   for (let j = 0; j < n; j++) {
     const v = -half + j * step;
     for (let i = 0; i < n; i++) {
@@ -454,11 +483,12 @@ function ringMesh(name, half, inner, step, stitch, mat) {
       uv[k * 2 + 1] = v / 7;
     }
   }
-  const idx = [];
+  const parts = Array.from({ length: tiles * tiles }, () => []);
   for (let j = 0; j < n - 1; j++) {
     const v0 = -half + j * step;
     for (let i = 0; i < n - 1; i++) {
       const u0 = -half + i * step;
+      const idx = parts[Math.floor((j * tiles) / (n - 1)) * tiles + Math.floor((i * tiles) / (n - 1))];
       if (inner && u0 >= -inner - 1e-6 && u0 + step <= inner + 1e-6 && v0 >= -inner - 1e-6 && v0 + step <= inner + 1e-6) continue;
       const a = j * n + i,
         b = a + 1,
@@ -487,20 +517,53 @@ function ringMesh(name, half, inner, step, stitch, mat) {
       nrm[k * 3] = nx / l;
       nrm[k * 3 + 1] = 1 / l;
       nrm[k * 3 + 2] = nz / l;
-      const [r, g, b] = landColour(-half + i * step, -half + j * step, hs[k], 1 / l);
-      col[k * 4] = r;
-      col[k * 4 + 1] = g;
-      col[k * 4 + 2] = b;
-      col[k * 4 + 3] = 1;
+      const u = -half + i * step,
+        v = -half + j * step;
+      if (inner && Math.max(Math.abs(u), Math.abs(v)) < inner - 1e-6) continue; // (in the hole: never drawn)
+      landData(u, v, hs[k], 1 / l, k, col, ground, cover);
     }
+  // the skyline: it's slow to find and changes gradually, so on the two finer
+  // rings it's found at every other vertex each way and averaged in between
+  // (near and mid start looking from the same distance, so they match up)
+  const every = step < CS ? 2 : 1;
+  for (let j = 0; j < n; j += every)
+    for (let i = 0; i < n; i += every) {
+      const u = -half + i * step,
+        v = -half + j * step;
+      if (inner && Math.max(Math.abs(u), Math.abs(v)) < inner - 2 * step) continue;
+      skyData(skyH, u, v, hs[j * n + i], Math.max(16, step * 0.75), 5000, sky, (j * n + i) * 4);
+    }
+  if (every === 2) {
+    const between = (k, a, b) => {
+      for (let c = 0; c < 4; c++) sky[k * 4 + c] = (sky[a * 4 + c] + sky[b * 4 + c]) / 2;
+    };
+    for (let j = 0; j < n; j += 2) for (let i = 1; i < n; i += 2) between(j * n + i, j * n + i - 1, j * n + i + 1);
+    for (let j = 1; j < n; j += 2) for (let i = 0; i < n; i++) between(j * n + i, (j - 1) * n + i, (j + 1) * n + i);
+  }
   const m = new BABYLON.Mesh(name, scene);
   const vd = new BABYLON.VertexData();
   vd.positions = pos;
   vd.normals = nrm;
   vd.uvs = uv;
   vd.colors = col;
-  vd.indices = new Uint32Array(idx);
+  const count = parts.reduce((s, p) => s + p.length, 0),
+    all = new Uint32Array(count);
+  let at = 0;
+  for (const p of parts) {
+    all.set(p, at);
+    at += p.length;
+  }
+  vd.indices = all;
   vd.applyToMesh(m, false);
+  setMountainData(m, ground, cover, sky);
+  if (tiles > 1) {
+    m.releaseSubMeshes();
+    at = 0;
+    for (const p of parts) {
+      if (p.length) new BABYLON.SubMesh(0, 0, n * n, at, p.length, m);
+      at += p.length;
+    }
+  }
   m.material = mat;
   m.parent = root;
   m.isPickable = false;
@@ -540,6 +603,7 @@ export function himFlightGround(x, z) {
 function buildSkirt(mat) {
   const step = 80, half = HIM_SKIRT, n = Math.round((2 * half) / step) + 1;
   const pos = new Float32Array(n * n * 3), col = new Float32Array(n * n * 4), uv = new Float32Array(n * n * 2), hs = new Float32Array(n * n);
+  const ground = new Float32Array(n * n * 4), cover = new Float32Array(n * n * 2), sky = new Float32Array(n * n * 4);
   const inRing = (u, v) => Math.max(Math.abs(u), Math.abs(v)) >= HIM_FAR - 1e-6;
   for (let j = 0; j < n; j++)
     for (let i = 0; i < n; i++) {
@@ -574,13 +638,16 @@ function buildSkirt(mat) {
       nrm[k * 3] = nx / l;
       nrm[k * 3 + 1] = 1 / l;
       nrm[k * 3 + 2] = nz / l;
-      const [r, g, b] = inRing(u, v) ? landColour(u, v, hs[k], 1 / l) : [0, 0, 0];
+      landData(u, v, hs[k], 1 / l, k, col, ground, cover);
+      sky[k * 4 + 3] = 1; // (open sky all round)
       // darker and wetter down by the water
       const w = sstep(HIM_SEA + 80, HIM_SEA, hs[k]) * 0.45;
-      col[k * 4] = r * (1 - w);
-      col[k * 4 + 1] = g * (1 - w);
-      col[k * 4 + 2] = b * (1 - w * 0.8);
-      col[k * 4 + 3] = 1;
+      for (const a of [col, ground]) {
+        a[k * 4] *= 1 - w;
+        a[k * 4 + 1] *= 1 - w;
+        a[k * 4 + 2] *= 1 - w * 0.8;
+      }
+      ground[k * 4 + 3] *= 1 - w;
     }
   const m = new BABYLON.Mesh("himSkirt", scene);
   const vd = new BABYLON.VertexData();
@@ -590,15 +657,18 @@ function buildSkirt(mat) {
   vd.colors = col;
   vd.indices = new Uint32Array(idx);
   vd.applyToMesh(m, false);
+  setMountainData(m, ground, cover, sky);
   m.material = mat;
   m.parent = root;
   m.isPickable = false;
   m.freezeWorldMatrix();
   return m;
 }
-// snow on the gentler slopes and the high ground, bare rock on the cliffs,
-// moraine and patchy snow on the valley floor, glacier ice up the valley
-function landColour(u, v, h, ny) {
+// What the ground is like: bare rock, browner lower down, moraine on the valley
+// floor; how much snow there is to lie on it and how steep it will cling (0 low
+// … 1 high up); glacier ice up the valley. (Into LP, which is reused.)
+const LP = { r: 0, g: 0, b: 0, n1: 0, n2: 0, alt: 0, snow: 0, high: 0, ice: 0 };
+function landParts(u, v, h, ny) {
   const vf = vFloor(v),
     alt = h - vf;
   const n1 = fbm(u / 70 + 11, v / 70, 2),
@@ -615,19 +685,36 @@ function landColour(u, v, h, ny) {
   }
   // snow lies almost everywhere: the moraine shows through in patches on the
   // valley floor, and the cliffs stay bare rock
-  let snow = Math.max(sstep(-45, 25, alt + n1 * 80), sstep(25, 170, alt + n1 * 110));
-  snow *= sstep(0.47, 0.72, ny);
-  if (alt > 650) snow = Math.max(snow, sstep(0.32, 0.56, ny));        // up high it's white but for the steepest rock
+  LP.r = r;
+  LP.g = g;
+  LP.b = b;
+  LP.n1 = n1;
+  LP.n2 = n2;
+  LP.alt = alt;
+  LP.snow = Math.max(sstep(-45, 25, alt + n1 * 80), sstep(25, 170, alt + n1 * 110));
+  LP.high = sstep(450, 850, alt);
+  LP.ice = 0;
+  if (v > -650 && v < 1500) {
+    // only on the glacier itself: low above the valley floor, gentle, and
+    // fading out at the head of the valley, never painted up the walls
+    const vd = polyDist(VALLEY, u, v);
+    if (vd < 170) LP.ice = sstep(170, 100, vd) * sstep(-650, -540, v) * sstep(1500, 1300, v) * (1 - sstep(20, 70, alt)) * sstep(0.5, 0.75, ny);
+  }
+  return LP;
+}
+// All of it in one colour (the map, and the plain material): snow on the gentler
+// slopes and the high ground, bare rock on the cliffs, ice, the trail.
+function landColour(u, v, h, ny) {
+  const { n1, n2, alt, ice, snow: lies } = landParts(u, v, h, ny);
+  let { r, g, b } = LP;
+  let snow = lies * sstep(0.47 - MORE_SNOW, 0.72 - MORE_SNOW, ny);
+  if (alt > 650) snow = Math.max(snow, sstep(0.32 - MORE_SNOW, 0.56 - MORE_SNOW, ny));        // up high it's white but for the steepest rock
   const sb = 0.97 + 0.03 * n2;
   r += (0.92 * sb - r) * snow;
   g += (0.945 * sb - g) * snow;
   b += (0.99 - b) * snow;
   // the glacier: from just above camp up through the icefall
-  const vd = polyDist(VALLEY, u, v);
-  if (v > -650 && v < 1500 && vd < 170) {
-    // only on the glacier itself: low above the valley floor, gentle, and
-    // fading out at the head of the valley, never painted up the walls
-    const ice = sstep(170, 100, vd) * sstep(-650, -540, v) * sstep(1500, 1300, v) * (1 - sstep(20, 70, alt)) * sstep(0.5, 0.75, ny);
+  if (ice > 0) {
     let ir = 0.8 + 0.06 * n2,
       ig = 0.88 + 0.05 * n2,
       ib = 0.95;
@@ -649,6 +736,21 @@ function landColour(u, v, h, ny) {
     b += (0.56 - b) * t;
   }
   return [r, g, b];
+}
+// Fills in vertex k: its one colour (col), and what mountainMat.js needs.
+function landData(u, v, h, ny, k, col, ground, cover) {
+  const [r, g, b] = landColour(u, v, h, ny);
+  col[k * 4] = r;
+  col[k * 4 + 1] = g;
+  col[k * 4 + 2] = b;
+  col[k * 4 + 3] = 1;
+  // (LP still holds this point's parts)
+  ground[k * 4] = LP.r;
+  ground[k * 4 + 1] = LP.g;
+  ground[k * 4 + 2] = LP.b;
+  ground[k * 4 + 3] = LP.snow;
+  cover[k * 2] = LP.high;
+  cover[k * 2 + 1] = LP.ice;
 }
 
 // ---------------------------------------------------------------- state
@@ -719,6 +821,7 @@ function flagMesh(name, lines, parent) {
 // here: grass and scree by the shore, then scree, rock and snow as it rises.
 export const WORLD_GATE = { x: SWAY.x, z: NPASS.z0 + 150 };   // where the pass takes you up (and where you come back)
 let passMat = null;
+const passGround = [0, 0, 0, 0]; // passColour's bare ground and how much snow there is
 function passColour(x, z, h, ny) {
   const n1 = perlin(x / 60 + 3, z / 60),
     n2 = perlin(x / 9, z / 9);
@@ -733,7 +836,12 @@ function passColour(x, z, h, ny) {
   g += (0.33 - g) * steep;
   b += (0.33 - b) * steep;
   // snow, thicker the higher it gets (lying on the gentler slopes)
-  const snow = sstep(26, 80, h + n1 * 26) * sstep(0.55, 0.78, ny) * sstep(NPASS.z0 + 60, NPASS.z0 + 160, z);
+  const lies = sstep(26, 80, h + n1 * 26) * sstep(NPASS.z0 + 60, NPASS.z0 + 160, z),
+    snow = lies * sstep(0.55 - MORE_SNOW, 0.78 - MORE_SNOW, ny);
+  passGround[0] = r;
+  passGround[1] = g;
+  passGround[2] = b;
+  passGround[3] = lies;
   r += (0.93 - r) * snow;
   g += (0.95 - g) * snow;
   b += (0.99 - b) * snow;
@@ -750,7 +858,10 @@ export function buildHimalayaGateway() {
     col = [],
     nrm = [],
     uv = [],
-    idx = [];
+    idx = [],
+    ground = [],
+    cover = [],
+    sky = new Float32Array(NX * NZ * 4);
   for (let j = 0; j < NZ; j++)
     for (let i = 0; i < NX; i++) {
       const x = X0 + i * STEP,
@@ -765,6 +876,9 @@ export function buildHimalayaGateway() {
       uv.push(x / 7, z / 7);
       const [r, g, b] = passColour(x, z, h, 1 / l);
       col.push(r, g, b, 1);
+      ground.push(...passGround);
+      cover.push(-0.4, 0); // (lower down, snow only clings to gentler slopes)
+      skyData(landH, x, z, h, 20, 250, sky, (j * NX + i) * 4);
     }
   for (let j = 0; j < NZ - 1; j++)
     for (let i = 0; i < NX - 1; i++) {
@@ -779,11 +893,12 @@ export function buildHimalayaGateway() {
   vd.uvs = uv;
   vd.indices = idx;
   vd.applyToMesh(m);
+  setMountainData(m, new Float32Array(ground), new Float32Array(cover), sky);
   passMat = new BABYLON.StandardMaterial("himPassM", scene);
   passMat.diffuseTexture = detailTex();
   passMat.specularColor = new C3(0.05, 0.05, 0.05);
   passMat.zOffset = -3;
-  m.material = passMat;
+  m.material = makeMountainMat("himPassRockM", { high: false, origin: [NPASS.x, NPASS.z0], fallback: passMat });
   m.isPickable = false;
   m.freezeWorldMatrix();
   // prayer flags strung across the pass, cairns along it, a signpost
@@ -1007,8 +1122,8 @@ function signpost(parent, x, z, yaw, title, sub, postMat) {
 // from anywhere in town. Unlit and unfogged: tinted by the time of day
 // (white at noon, pink-gold alpenglow at dusk, a dark silhouette at night).
 export function buildHimalayaBackdrop() {
-  const NX = 170,
-    NZ = 26,
+  const NX = 340,
+    NZ = 52,
     X0 = -3200,
     X1 = 3200,
     D0 = 2050,
@@ -1027,7 +1142,9 @@ export function buildHimalayaBackdrop() {
     const c = crestD(x),
       top = crestH(x);
     const prof = d < c ? sstep(D0, c, d) : 1 - 0.35 * sstep(c, D1, d);
-    return -260 + (top + 260) * prof + 55 * ridged(x / 150, d / 150, 3) * sstep(D0 + 150, c, d);
+    // (big spurs and gullies, then sharper ribs on the upper faces)
+    const up = sstep(D0 + 150, c, d);
+    return -260 + (top + 260) * prof + (55 * ridged(x / 150, d / 150, 3) + 26 * (ridged(x / 58 + 4, d / 74, 2) - 0.4)) * up;
   };
   const pos = [],
     col = [],
@@ -1039,13 +1156,21 @@ export function buildHimalayaBackdrop() {
       const x = X0 + ((X1 - X0) * i) / (NX - 1);
       const y = H(x, d);
       pos.push(x, y, d);
-      const e = 8,
-        nx = -(H(x + e, d) - H(x - e, d)) / (2 * e),
-        nz = -(H(x, d + e) - H(x, d - e)) / (2 * e),
+      const e = 9,
+        hl = H(x - e, d),
+        hr = H(x + e, d),
+        hn = H(x, d - e),
+        hf = H(x, d + e);
+      const nx = -(hr - hl) / (2 * e),
+        nz = -(hf - hn) / (2 * e),
         l = Math.hypot(nx, 1, nz);
-      const shade = 0.62 + 0.42 * Math.max(0, (nx * L.x + L.y + nz * L.z) / l);
+      const sunny = Math.max(0, (nx * L.x + L.y + nz * L.z) / l);
+      // gullies darker, ribs brighter
+      const hollow = clamp(((hl + hr + hn + hf) / 4 - y) / e, -0.5, 0.8);
+      const shade = (0.5 + 0.62 * sunny) * (1 - 0.35 * hollow);
       const ny = 1 / l;
-      const snow = sstep(120, 260, y + 70 * perlin(x / 120, d / 120)) * sstep(0.4, 0.7, ny);
+      const ragged = 70 * perlin(x / 120, d / 120) + 45 * perlin(x / 34 + 7, d / 34);
+      const snow = sstep(140, 235, y + ragged + 350 * MORE_SNOW) * sstep(0.36 - MORE_SNOW, 0.56 - MORE_SNOW, ny + 0.12 * perlin(x / 26, d / 26 + 5));
       let r = 0.36,
         g = 0.4,
         b = 0.48;
@@ -1058,9 +1183,11 @@ export function buildHimalayaBackdrop() {
       r += (0.95 - r) * snow;
       g += (0.96 - g) * snow;
       b += (1.0 - b) * snow;
-      r *= shade;
-      g *= shade;
-      b *= shade * 0.98 + 0.02;
+      // (bluer in the shade)
+      const cool = 1 - Math.min(1, sunny * 1.3);
+      r *= shade * (1 - 0.12 * cool);
+      g *= shade * (1 - 0.04 * cool);
+      b *= shade * (0.98 + 0.1 * cool) + 0.02;
       // aerial haze: further rows paler and bluer
       const hz = 0.18 + 0.3 * ((d - D0) / (D1 - D0));
       col.push(r + (0.7 - r) * hz, g + (0.78 - g) * hz, b + (0.9 - b) * hz, 1);
@@ -1090,6 +1217,7 @@ export function buildHimalayaBackdrop() {
 }
 // called from applyTimeOfDay (f: 0 night … 1 day, warmth: golden hour)
 export function tintBackdrop(f, warmth) {
+  mountainTimeOfDay(f, warmth);
   if (!backdropMat) return;
   const day = 0.08 + 0.92 * f;
   const w = warmth * (0.35 + 0.65 * f);
@@ -1115,22 +1243,25 @@ export async function buildHimalaya(progress) {
     }
   }
   setHimHeight(himGround);
+  buildCoarse();
   // 2) the land
   progress(0.46, "Carving the glaciers");
   await tick();
   const tex = detailTex();
-  const mat = new BABYLON.StandardMaterial("himTerrainM", scene);
-  mat.diffuseTexture = tex;
-  mat.specularColor = new C3(0.07, 0.07, 0.08);
-  mat.specularPower = 24;
-  ringMesh("himNear", NEAR, 0, 8, 16, mat);
+  const plain = new BABYLON.StandardMaterial("himTerrainM", scene); // (if the mountain shader won't compile)
+  plain.diffuseTexture = tex;
+  plain.specularColor = new C3(0.07, 0.07, 0.08);
+  plain.specularPower = 24;
+  const mat = makeMountainMat("himMountainM", { high: true, origin: [HIM.x, HIM.z], trail: TRAIL, fallback: plain });
+  const near = ringMesh("himNear", NEAR, 0, 8, 16, mat, 4);
   progress(0.58, "Carving the glaciers");
   await tick();
-  ringMesh("himMid", MID, NEAR, 16, 80, mat);
+  ringMesh("himMid", MID, NEAR, 16, 80, mat, 4);
   progress(0.66, "Shaping the far peaks");
   await tick();
   ringMesh("himFar", 7200, MID, 80, 0, mat);
   buildSkirt(mat);
+  await warmMountainMat(near.material, near);
   // 3) detail
   progress(0.69, "Drawing the map");
   await tick();
@@ -1308,17 +1439,54 @@ function thin(mesh, mats) {
   mesh.isPickable = false;
   mesh.alwaysSelectAsActiveMesh = false;
 }
+// Knocks a flat-shaded ball into a rough block, and colours each face:
+// tint(how far up it faces, height -1 … 1, random) → [r, g, b].
+function roughen(mesh, amount, tint) {
+  const K = BABYLON.VertexBuffer,
+    p = mesh.getVerticesData(K.PositionKind),
+    idx = mesh.getIndices(),
+    nrm = [],
+    col = new Float32Array((p.length / 3) * 4);
+  let top = 0;
+  for (let i = 0; i < p.length; i += 3) {
+    // (depends only on the point, so faces that share a corner still meet)
+    const x = Math.round(p[i] * 1e3) / 1e3,
+      y = Math.round(p[i + 1] * 1e3) / 1e3,
+      z = Math.round(p[i + 2] * 1e3) / 1e3;
+    const k = 1 + amount * (perlin(x * 2.3 + y * 1.7 + 5.2, z * 2.3 - y * 1.9 + 8.1) + 0.5 * perlin(x * 5.1 - y * 3.3, z * 4.7 + y * 2.9 + 3.4));
+    p[i] *= k;
+    p[i + 1] *= k;
+    p[i + 2] *= k;
+    top = Math.max(top, Math.abs(p[i + 1]));
+  }
+  BABYLON.VertexData.ComputeNormals(p, idx, nrm);
+  for (let i = 0; i < p.length / 3; i++) {
+    const n = Math.abs(perlin(nrm[i * 3] * 4.3 + 2.7, nrm[i * 3 + 2] * 4.3 + nrm[i * 3 + 1] * 3.1));
+    const [r, g, b] = tint(nrm[i * 3 + 1], p[i * 3 + 1] / (top || 1), n);
+    col.set([r, g, b, 1], i * 4);
+  }
+  mesh.setVerticesData(K.PositionKind, p);
+  mesh.setVerticesData(K.NormalKind, nrm);
+  mesh.setVerticesData(K.ColorKind, col);
+}
 function buildRocks() {
-  const rock = MB.CreateIcoSphere("himRock", { radius: 1, subdivisions: 1, flat: true }, scene);
+  const rock = MB.CreateIcoSphere("himRock", { radius: 1, subdivisions: 2, flat: true }, scene);
+  // weathered granite with snow lying on top
+  roughen(rock, 0.42, (up, y, n) => {
+    if (up > 0.68) return [1, 1, 1];
+    const k = 0.42 + 0.22 * n + 0.07 * up;
+    return [k * 1.02, k * 0.98, k * 0.95];
+  });
   const rt = canvasTex(
     "himRockT",
     128,
     (ctx, S) => {
-      ctx.fillStyle = "#77736e";
+      // (light: the stone's own colour is on its faces, so the snow stays white)
+      ctx.fillStyle = "#ecebe9";
       ctx.fillRect(0, 0, S, S);
       for (let i = 0; i < 900; i++) {
-        const v = 80 + Math.floor(R() * 90);
-        ctx.fillStyle = `rgba(${v},${v - 4},${v - 8},0.6)`;
+        const v = 165 + Math.floor(R() * 90);
+        ctx.fillStyle = `rgba(${v},${v},${v},0.6)`;
         ctx.fillRect(R() * S, R() * S, 1 + R() * 4, 1 + R() * 4);
       }
     },
@@ -1351,9 +1519,15 @@ function buildRocks() {
 }
 // the icefall's seracs and scattered blocks on the glacier
 function buildIce() {
-  const ice = MB.CreateIcoSphere("himSerac", { radius: 0.6, subdivisions: 1, flat: true }, scene);
+  const ice = MB.CreateIcoSphere("himSerac", { radius: 0.6, subdivisions: 2, flat: true }, scene);
+  // blue, deeper toward the foot, with snow on top
+  roughen(ice, 0.36, (up, y, n) => {
+    if (up > 0.6) return [0.96, 0.98, 1];
+    const t = clamp(0.5 + 0.5 * y, 0, 1);
+    return [0.46 + 0.34 * t + 0.08 * n, 0.69 + 0.2 * t + 0.05 * n, 0.88 + 0.09 * t];
+  });
   const m = new BABYLON.StandardMaterial("himIceM", scene);
-  m.diffuseColor = new C3(0.78, 0.88, 0.97);
+  m.diffuseColor = new C3(1, 1, 1);
   m.emissiveColor = new C3(0.08, 0.12, 0.18);
   m.specularColor = new C3(0.55, 0.6, 0.65);
   m.specularPower = 64;
@@ -1903,6 +2077,7 @@ export function himAtmosphere(f, warmth) {
 let t0 = 0;
 export function updateHimalaya(dt, cam, inRealm) {
   t0 += dt;
+  updateMountains(cam.position);
   if (!inRealm || !built) return;
   if (summitFlag) {
     // flapping in the jet stream

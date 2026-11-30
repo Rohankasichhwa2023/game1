@@ -1048,6 +1048,12 @@ function setTime(h) {
 }
 
 // ---------------------------------------------------------------- input
+const controlsEl = document.getElementById("controls");
+// The controls panel (Tab) lights up the card for what you're doing now.
+function markControls() {
+  const now = vehicle ? (vehicle.kind === "plane" ? "fly" : "drive") : weapon;
+  if (controlsEl.dataset.now !== now) controlsEl.dataset.now = now;
+}
 const keys = {};
 let meleeQueued = false,
   counterQueued = false,
@@ -1067,8 +1073,13 @@ window.addEventListener("keydown", (e) => {
   }
   if (e.code === "Tab") {
     e.preventDefault();
-    document.getElementById("controls").classList.toggle("show");
+    if (!e.repeat) {
+      markControls();
+      controlsEl.classList.toggle("show"); // (held down, it used to flicker open and shut)
+    }
+    return;
   }
+  if (e.code === "Escape") controlsEl.classList.remove("show");
   // F3: frame-rate / performance overlay
   if (e.code === "F3") {
     e.preventDefault();
@@ -2639,6 +2650,8 @@ function mixRot(node, axis, v, a) {
   if (a > 0.001)
     node.rotation[axis] += (v - node.rotation[axis]) * Math.min(1, a);
 }
+const DIVE_MIN = 1.75, // body tilt in a dive (0 upright, 1.57 flat, 3.14 straight down)
+  DIVE_MAX = 2.45;
 // The stunt pose goes on top of the walk / air / web pose, which eases from
 // where the joints were last frame. Those have to be the joints without the
 // stunt pose: left in, the two poses pulled against each other by an amount
@@ -2666,13 +2679,15 @@ function landsWithin(T) {
 }
 let diveOn = false,
   diveV = 0, // speed of the dive blend (it's a critically damped spring)
-  diveHold = 0; // after pulling out: how long before diving again
+  diveHold = 0, // after pulling out: how long before diving again
+  diveAng = DIVE_MIN; // how far over the body goes in a full dive
 function resetStunts() {
   trick.kind = null;
   srot.x = srot.y = srot.z = 0;
   bank = dive = wallAmt = braceT = 0;
   diveOn = poseMixed = false;
   diveV = diveHold = 0;
+  diveAng = DIVE_MIN;
   stuntPivot.rotation.set(0, 0, 0);
 }
 function updateStunts(dt) {
@@ -2730,15 +2745,15 @@ function updateStunts(dt) {
   // walls beside / ahead (probed ~12× a second, not every frame)
   wallTimer -= dt;
   diveHold -= dt;
-  const canDive = !w && !onGround && !trick.kind && vy < -9;
+  const canDive = !w && !onGround && !trick.kind && !chute && vy < -6;
   if (!canDive) diveOn = false;
   if (wallTimer <= 0) {
     wallTimer = 0.08;
     if (canDive) {
-      if (diveOn && landsWithin(0.7)) {
+      if (diveOn && landsWithin(0.95)) {
         diveOn = false;
         diveHold = 0.5;
-      } else if (!diveOn && diveHold <= 0 && !landsWithin(1.2)) diveOn = true;
+      } else if (!diveOn && diveHold <= 0 && !landsWithin(1.25)) diveOn = true;
     }
     wallSide = 0;
     if (air && hs > 7 && hAbove > 2 && !trick.kind) {
@@ -2761,9 +2776,14 @@ function updateStunts(dt) {
   // (judged from where we'll land, and once out of it we stay out for a bit:
   // judged from the height straight below, the body flipped between diving and
   // upright as rooftops went by)
-  const diveT = diveOn ? clamp((-vy - 9) / 12, 0, 1) : 0;
+  const diveT = diveOn ? clamp((-vy - 6) / 10, 0, 1) : 0;
+  // head down along the way we're falling: the steeper the fall, the further over
+  if (diveOn)
+    diveAng +=
+      (clamp(Math.PI / 2 + Math.atan2(-vy, hs), DIVE_MIN, DIVE_MAX) - diveAng) *
+      (1 - Math.exp(-dt * 3));
   {
-    const k = diveT > dive ? 4 : 8,
+    const k = diveT > dive ? 4.5 : onGround ? 14 : w ? 10 : 5.5,
       e = dive - diveT,
       j = (diveV + k * e) * dt,
       ex = Math.exp(-k * dt);
@@ -2772,7 +2792,7 @@ function updateStunts(dt) {
   }
 
   stuntPivot.rotation.set(
-    srot.x + dive * 1.15,
+    srot.x + dive * diveAng,
     srot.y,
     srot.z + bank + wallDir * 0.55 * wallAmt,
   );
@@ -2805,14 +2825,17 @@ function updateStunts(dt) {
     }
   }
   if (ao > 0.01) {
+    // (swept back a little in a dive)
+    const az = 1.4 - 0.35 * dive,
+      ax = -0.3 + 0.65 * dive;
     if (A !== armL) {
-      mixRot(armL.sh, "z", -1.4, ao);
-      mixRot(armL.sh, "x", -0.3, ao);
+      mixRot(armL.sh, "z", -az, ao);
+      mixRot(armL.sh, "x", ax, ao);
       mixRot(armL.el, "x", -0.2, ao);
     }
     if (A !== armR && !gunArm) {
-      mixRot(armR.sh, "z", 1.4, ao);
-      mixRot(armR.sh, "x", -0.3, ao);
+      mixRot(armR.sh, "z", az, ao);
+      mixRot(armR.sh, "x", ax, ao);
       mixRot(armR.el, "x", -0.2, ao);
     }
   }
@@ -5854,6 +5877,7 @@ function updateHud(dt) {
   hudTimer -= dt;
   if (hudTimer > 0) return;
   hudTimer = 0.12;
+  if (controlsEl.classList.contains("show")) markControls();
   // out on the water (or on a bridge over it) the islands' names don't apply
   const dname = home
     ? curDistrict

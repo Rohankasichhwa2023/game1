@@ -1305,7 +1305,8 @@ const WEB_RANGE = 70,
   SWING_MAX = 46,
   HAND = 1.6,
   ZIP_RANGE = 55,
-  ZIP_MAX = 34;
+  ZIP_MAX = 34,
+  ROPE_GIVE = 0.25; // s: how long a new web stretches while it takes your weight
 let lastWebAt = 0;
 let swing = null; // { ax, ay, az, len, reelTo, reelRate, launch, vx, vy, vz, age, shot, shotDur, arm }
 let zip = null; // { ax, ay, az, nx, nz, top, vx, vy, vz, t, age, shot, shotDur, arm, best, bestT }
@@ -2045,6 +2046,8 @@ function startSwing() {
     ay,
     az,
     len: dist,
+    len0: dist,
+    stuckT: -1, // time since the web stuck (-1: still flying out)
     reelTo,
     reelRate,
     launch: ground,
@@ -2175,6 +2178,16 @@ function updateSwing(dt) {
   s.age += dt;
   s.shot = Math.min(1, s.shot + dt / s.shotDur);
   const taut = s.shot >= 1; // the rope only acts once the web has stuck
+  if (taut && s.stuckT < 0) {
+    // you keep moving while the web flies out: the rope starts from where you
+    // are now (starting from the length at the click yanked you back onto the
+    // arc, up to a few metres in one frame); the extra is wound in below
+    s.stuckT = 0;
+    s.len = Math.max(
+      s.len,
+      Math.hypot(pos.x - s.ax, pos.y + HAND - s.ay, pos.z - s.az),
+    );
+  }
   const fx = Math.sin(yaw),
     fz = Math.cos(yaw);
   const W = keys.KeyW || keys.ArrowUp,
@@ -2197,14 +2210,25 @@ function updateSwing(dt) {
   // 18 m/s — a jolt high up. The floor is smoothed and the reel eased.
   const floorT = supportHeight(pos.x, pos.z, pos.y);
   if (s.floorS === undefined) s.floorS = floorT;
-  s.floorS += (floorT - s.floorS) * Math.min(1, dt * (floorT > s.floorS ? 2.5 : 6));
+  s.floorS +=
+    (floorT - s.floorS) * (1 - Math.exp(-dt * (floorT > s.floorS ? 2.5 : 6)));
   const clearLen = s.ay - HAND - s.floorS - 1.0;
   if (clearLen < reelTo) {
     reelTo = Math.max(3, clearLen);
     rate = Math.max(rate, Math.min(9, (s.len - reelTo) * 2.5));
   }
+  if (!s.launch) {
+    // wind in whatever the rope gave when it caught you...
+    if (s.len > s.len0)
+      rate = Math.max(rate, Math.min(6, (s.len - s.len0) * 3));
+    // ...and ease to a stop at the final length (the reel switching on and off
+    // there tugged at the body every frame)
+    rate = Math.max(0, Math.min(rate, (s.len - reelTo) * 6));
+  }
   const sp0 = Math.hypot(s.vx, s.vy, s.vz);
-  const n = Math.max(1, Math.ceil((sp0 * dt) / 0.3)); // sub-step so we can't tunnel through walls
+  // sub-step so we can't tunnel through walls, and (at least 120 steps a
+  // second) so the arc doesn't depend on the frame rate
+  const n = Math.max(1, Math.ceil((sp0 * dt) / 0.3), Math.ceil(dt * 120));
   const h = dt / n;
   let hitWall = 0;
   for (let i = 0; i < n && swing; i++) {
@@ -2259,8 +2283,13 @@ function updateSwing(dt) {
       hz = pos.z + s.vz * h;
     if (taut) {
       // rope: can't get further than len from the anchor (projected back onto the sphere)
-      const want = s.len > reelTo ? rate : 0;
-      if (want) s.len = Math.max(reelTo, s.len - want * h);
+      s.stuckT += h;
+      let reel = 0; // how fast the rope is really being wound in this step
+      if (s.len > reelTo) {
+        const l0 = s.len;
+        s.len = Math.max(reelTo, l0 - rate * h);
+        reel = (l0 - s.len) / h;
+      }
       let qx = hx - s.ax,
         qy = hy - s.ay,
         qz = hz - s.az;
@@ -2269,21 +2298,35 @@ function updateSwing(dt) {
         qx /= q;
         qy /= q;
         qz /= q;
-        hx = s.ax + qx * s.len;
-        hy = s.ay + qy * s.len;
-        hz = s.az + qz * s.len;
         const vr = s.vx * qx + s.vy * qy + s.vz * qz,
-          cap = -want; // reeling pulls you in at the reel speed
-        if (vr > cap) {
-          s.vx -= qx * (vr - cap);
-          s.vy -= qy * (vr - cap);
-          s.vz -= qz * (vr - cap);
+          over = vr + reel; // outward speed the rope has to take (reeling pulls you in at the reel speed)
+        // A fresh web stretches a little and takes the load over a moment,
+        // stiffening as it goes, instead of stopping you dead in one step
+        // (not near the ground: there you need all the rope's pull).
+        const give =
+          over > 0 && !s.launch && s.stuckT < ROPE_GIVE && pos.y - floorT > 3;
+        if (give) s.len = q;
+        else {
+          hx = s.ax + qx * s.len;
+          hy = s.ay + qy * s.len;
+          hz = s.az + qz * s.len;
+        }
+        if (over > 0) {
+          const dv = give
+              ? over *
+                (1 -
+                  Math.exp((-16 * h) / Math.max(0.05, 1 - s.stuckT / ROPE_GIVE)))
+              : over,
+            left = vr - dv; // outward speed still there after this step
+          s.vx -= qx * dv;
+          s.vy -= qy * dv;
+          s.vz -= qz * dv;
           // the rope catching a fall turns part of that speed into swing instead of killing it
-          const caught = vr - 3;
+          const caught = Math.min(give ? dv : Infinity, vr - 3);
           if (caught > 0) {
-            let tx = s.vx - qx * cap,
-              ty = s.vy - qy * cap,
-              tz = s.vz - qz * cap,
+            let tx = s.vx - qx * left,
+              ty = s.vy - qy * left,
+              tz = s.vz - qz * left,
               tl = Math.hypot(tx, ty, tz);
             if (tl < 0.5) {
               const fd = fx * qx + fz * qz;
@@ -2596,10 +2639,40 @@ function mixRot(node, axis, v, a) {
   if (a > 0.001)
     node.rotation[axis] += (v - node.rotation[axis]) * Math.min(1, a);
 }
+// The stunt pose goes on top of the walk / air / web pose, which eases from
+// where the joints were last frame. Those have to be the joints without the
+// stunt pose: left in, the two poses pulled against each other by an amount
+// that depends on the frame time, so with frames of 17 and 33 ms the arms
+// trembled ~5 degrees every frame on the way down.
+const POSE_JOINTS = [armL, armR]
+  .flatMap((a) => [[a.sh, "x"], [a.sh, "z"], [a.el, "x"]])
+  .concat([legL, legR].flatMap((l) => [[l.hip, "x"], [l.knee, "x"]]));
+const poseBase = POSE_JOINTS.map(() => 0);
+let poseMixed = false;
+function unmixPose() {
+  if (!poseMixed) return;
+  poseMixed = false;
+  POSE_JOINTS.forEach(([n, ax], i) => (n.rotation[ax] = poseBase[i]));
+}
+// Will we come down on something within T seconds? Follows the arc ahead: what's
+// straight below jumps between roofs and the street as they pass underneath.
+function landsWithin(T) {
+  const v = playerVel();
+  for (let t = 0.1; t <= T + 0.01; t += 0.1) {
+    const y = pos.y + Math.max(-45 * t, vy * t - 0.5 * GRAV * t * t);
+    if (y <= supportHeight(pos.x + v.x * t, pos.z + v.z * t, pos.y)) return true;
+  }
+  return false;
+}
+let diveOn = false,
+  diveV = 0, // speed of the dive blend (it's a critically damped spring)
+  diveHold = 0; // after pulling out: how long before diving again
 function resetStunts() {
   trick.kind = null;
   srot.x = srot.y = srot.z = 0;
   bank = dive = wallAmt = braceT = 0;
+  diveOn = poseMixed = false;
+  diveV = diveHold = 0;
   stuntPivot.rotation.set(0, 0, 0);
 }
 function updateStunts(dt) {
@@ -2656,8 +2729,17 @@ function updateStunts(dt) {
 
   // walls beside / ahead (probed ~12× a second, not every frame)
   wallTimer -= dt;
+  diveHold -= dt;
+  const canDive = !w && !onGround && !trick.kind && vy < -9;
+  if (!canDive) diveOn = false;
   if (wallTimer <= 0) {
     wallTimer = 0.08;
+    if (canDive) {
+      if (diveOn && landsWithin(0.7)) {
+        diveOn = false;
+        diveHold = 0.5;
+      } else if (!diveOn && diveHold <= 0 && !landsWithin(1.2)) diveOn = true;
+    }
     wallSide = 0;
     if (air && hs > 7 && hAbove > 2 && !trick.kind) {
       const rx = Math.cos(facing),
@@ -2676,10 +2758,18 @@ function updateStunts(dt) {
   braceT = Math.max(0, braceT - dt);
 
   // long fall: dive head-first, pull out in time to land on the feet
-  let diveT = 0;
-  if (!w && !onGround && !trick.kind && vy < -9 && hAbove > 6 + -vy * 0.45)
-    diveT = clamp((-vy - 9) / 12, 0, 1);
-  dive += (diveT - dive) * Math.min(1, dt * (diveT > dive ? 2.5 : 6));
+  // (judged from where we'll land, and once out of it we stay out for a bit:
+  // judged from the height straight below, the body flipped between diving and
+  // upright as rooftops went by)
+  const diveT = diveOn ? clamp((-vy - 9) / 12, 0, 1) : 0;
+  {
+    const k = diveT > dive ? 4 : 8,
+      e = dive - diveT,
+      j = (diveV + k * e) * dt,
+      ex = Math.exp(-k * dt);
+    dive = diveT + (e + j) * ex;
+    diveV = (diveV - k * j) * ex;
+  }
 
   stuntPivot.rotation.set(
     srot.x + dive * 1.15,
@@ -2690,7 +2780,14 @@ function updateStunts(dt) {
   // limbs on top of the pose (the arm holding a web is left alone)
   const A = w ? w.arm : null,
     gunArm = aiming || aimTimer > 0;
-  const tk = Math.max(tuck, Math.min(1, braceT / 0.35) * 0.6);
+  const tk = Math.max(tuck, Math.min(1, braceT / 0.35) * 0.8);
+  const ao = Math.max(arms, dive) * (1 - tk); // arms out: twirls, spread-eagle dive
+  const wr = wallAmt * (1 - tk); // running along a wall
+  // (only while there's a stunt pose: the fight / slope poses that come after
+  // this one ease from the joints as they left them)
+  poseMixed = Math.max(tk, ao, wr, dive) > 0.01;
+  if (poseMixed)
+    POSE_JOINTS.forEach(([n, ax], i) => (poseBase[i] = n.rotation[ax]));
   if (tk > 0.01) {
     mixRot(legL.hip, "x", -1.6, tk);
     mixRot(legR.hip, "x", -1.5, tk);
@@ -2707,7 +2804,6 @@ function updateStunts(dt) {
       mixRot(armR.el, "x", -1.5, tk);
     }
   }
-  const ao = Math.max(arms, dive) * (1 - tk); // arms out: twirls, spread-eagle dive
   if (ao > 0.01) {
     if (A !== armL) {
       mixRot(armL.sh, "z", -1.4, ao);
@@ -2720,7 +2816,6 @@ function updateStunts(dt) {
       mixRot(armR.el, "x", -0.2, ao);
     }
   }
-  const wr = wallAmt * (1 - tk); // running along a wall
   if (wr > 0.01) {
     wallPhase += dt * 13;
     const s1 = Math.sin(wallPhase);
@@ -2751,6 +2846,7 @@ function easeRot(node, axis, v, k) {
   node.rotation[axis] += (v - node.rotation[axis]) * k;
 }
 function updatePlayer(dt) {
+  unmixPose();
   slopeMoving = false;
   if (swing || zip) {
     if (swing) updateSwing(dt);
@@ -2954,10 +3050,13 @@ function updatePlayer(dt) {
     vy = swimming ? 6.8 : 7.2;
     onGround = false;
   }
+  const vyWas = onGround ? null : vy;
   vy = Math.max(-45, vy - GRAV * dt);
   updateChute(dt);
   const gh = supportHeight(pos.x, pos.z, pos.y);
-  let ny = pos.y + vy * dt;
+  // in the air, move at the frame's average speed: using the speed at its end
+  // made long frames fall further than short ones (an uneven, jittery fall)
+  let ny = pos.y + (vyWas === null ? vy : (vyWas + vy) / 2) * dt;
   if (vy > 0) {
     const c = ceilingAt(pos.x, pos.z, pos.y);
     if (ny + HEIGHT > c) {
@@ -4961,7 +5060,7 @@ function updateFirstPersonCamera(dt) {
     shake = Math.max(0, shake - dt * 1.6);
   }
   const fovT = aiming ? 0.62 : 1.05 + clamp((airborne ? sp : 0) / SWING_MAX, 0, 1) * 0.25;
-  camera.fov += (fovT - camera.fov) * Math.min(1, dt * 10);
+  camera.fov += (fovT - camera.fov) * (1 - Math.exp(-dt * fovRate()));
 }
 
 // ---------------------------------------------------------------- camera
@@ -4969,6 +5068,10 @@ const camTarget = new V3();
 // bigOnly: only buildings / big walls count (lamp posts, trees, signs, cars and
 // low clutter are ignored) — used by the swing camera so props flashing past
 // don't yank it into the player
+const isBig = (b) =>
+  !b.vehicle &&
+  b.maxY - b.minY >= 3.5 &&
+  (b.lx1 - b.lx0 >= 3 || b.lz1 - b.lz0 >= 3);
 function pointBlocked(x, y, z, m = 0.18, bigOnly = false) {
   for (const b of query(
     x - m - 0.02,
@@ -4976,33 +5079,117 @@ function pointBlocked(x, y, z, m = 0.18, bigOnly = false) {
     z - m - 0.02,
     z + m + 0.02,
   )) {
-    if (
-      bigOnly &&
-      (b.vehicle ||
-        b.maxY - b.minY < 3.5 ||
-        (b.lx1 - b.lx0 < 3 && b.lz1 - b.lz0 < 3))
-    )
-      continue;
+    if (bigOnly && !isBig(b)) continue;
     if (pointIn(b, x, y, z, m)) return true;
   }
   return false;
 }
-// Clear distance from the camera pivot along (dx, dy, dz), up to dist.
-function camProbe(dx, dy, dz, dist, m, big, step = 0.25) {
-  for (let s = 0.3; s <= dist; s += step) {
-    if (
-      pointBlocked(
-        camTarget.x + dx * s,
-        camTarget.y + dy * s,
-        camTarget.z + dz * s,
-        m,
-        big,
-      )
-    )
-      return Math.max(0.35, s - 0.3);
+// Distance from (ox, oy, oz) along (dx, dy, dz) to the first solid (grown by m),
+// from s0 up to dist (Infinity: none). Exact: one box test per solid near the
+// line. (Checking points every 0.25 m cost dozens of lookups a line, and the
+// result hopped back and forth in steps as walls slid past.)
+function firstSolid(ox, oy, oz, dx, dy, dz, s0, dist, m, bigOnly) {
+  const ex = ox + dx * dist,
+    ez = oz + dz * dist;
+  let best = Infinity;
+  for (const b of query(
+    Math.min(ox, ex) - m,
+    Math.max(ox, ex) + m,
+    Math.min(oz, ez) - m,
+    Math.max(oz, ez) + m,
+  )) {
+    if (bigOnly && !isBig(b)) continue;
+    let lx = ox,
+      lz = oz,
+      ldx = dx,
+      ldz = dz;
+    const r = b.rot;
+    if (r) {
+      lx = (ox - r.cx) * r.c - (oz - r.cz) * r.s;
+      lz = (ox - r.cx) * r.s + (oz - r.cz) * r.c;
+      ldx = dx * r.c - dz * r.s;
+      ldz = dx * r.s + dz * r.c;
+    }
+    let t0 = s0,
+      t1 = Math.min(dist, best);
+    for (let i = 0; i < 3 && t0 <= t1; i++) {
+      const o = i === 0 ? lx : i === 1 ? oy : lz,
+        d = i === 0 ? ldx : i === 1 ? dy : ldz,
+        lo = (i === 0 ? b.lx0 : i === 1 ? b.minY : b.lz0) - m,
+        hi = (i === 0 ? b.lx1 : i === 1 ? b.maxY : b.lz1) + m;
+      if (Math.abs(d) < 1e-9) {
+        if (o <= lo || o >= hi) t1 = -1;
+      } else {
+        const p = (lo - o) / d,
+          q = (hi - o) / d;
+        t0 = Math.max(t0, Math.min(p, q));
+        t1 = Math.min(t1, Math.max(p, q));
+      }
+    }
+    if (t0 <= t1) best = t0;
   }
-  return dist;
+  return best;
 }
+// Clear distance from (ox, oy, oz) along (dx, dy, dz), up to dist (0.3 m short
+// of anything in the way).
+function armRoom(ox, oy, oz, dx, dy, dz, dist, m, big) {
+  const hit = firstSolid(ox, oy, oz, dx, dy, dz, 0.3, dist + 0.3, m, big);
+  return Math.min(dist, Math.max(0.35, hit - 0.3));
+}
+// ... from the camera pivot
+function camProbe(dx, dy, dz, dist, m, big) {
+  return armRoom(camTarget.x, camTarget.y, camTarget.z, dx, dy, dz, dist, m, big);
+}
+// Falling, the camera drops onto the roofs behind you at 30 m/s and more:
+// waiting until it's in one meant jumping ~10 m closer in a single frame.
+// Instead, look along the fall for when the line to the camera will be cut off,
+// and come in early enough to be there in time at FALL_ZOOM m/s. Returns how
+// long the line (`full` m when nothing's in the way) may be now.
+const CLOSEST = 2.2; // the closest the camera comes while falling (m)
+const FALL_ZOOM = 18, // how fast it plans to come in...
+  FALL_ZOOM_MAX = 30, // ...and the fastest it ever does (m/s)
+  FALL_STEP = 0.05;
+// Where the fall takes us in t seconds (an offset, in fallAt); false if we'll
+// have landed or hit a wall by then.
+const fallAt = { x: 0, y: 0, z: 0 };
+let fallClock = 0;
+function fallAhead(v, t) {
+  fallAt.x = v.x * t;
+  fallAt.y = Math.max(-45 * t, v.y * t - 0.5 * GRAV * t * t);
+  fallAt.z = v.z * t;
+  const x = pos.x + fallAt.x,
+    y = pos.y + fallAt.y,
+    z = pos.z + fallAt.z;
+  return y > landH(x, z) && !pointBlocked(x, y + 0.9, z, 0, true);
+}
+function fallRoom(v, ux, uy, uz, full, m) {
+  let room = full;
+  // The moments checked are fixed on the clock, not "so long from now": each
+  // one gets nearer smoothly, so the camera glides in. (Checked at fixed times
+  // from now, a roof moved from one to the next and the camera came in in steps.)
+  // Nothing further ahead than full / FALL_ZOOM can matter yet.
+  const first = FALL_STEP - (fallClock % FALL_STEP);
+  for (let t = 0; FALL_ZOOM * t < full; t = t === 0 ? first : t + FALL_STEP) {
+    if (!fallAhead(v, t)) break;
+    const d = armRoom(
+      camTarget.x + fallAt.x,
+      camTarget.y + fallAt.y,
+      camTarget.z + fallAt.z,
+      ux,
+      uy,
+      uz,
+      full,
+      m,
+      true,
+    );
+    if (d < full - 0.01) room = Math.min(room, d + FALL_ZOOM * t);
+  }
+  return room;
+}
+// How fast the field of view changes: quick for the aim zoom (in and out),
+// gentle for the speed widening — at the quick rate, landing from a fast swing
+// zoomed the whole picture in by ~15% within a frame or two.
+const fovRate = () => (aiming || vehicle || camera.fov < 0.95 ? 10 : 3);
 let camSide = 0.6,
   camPivotY = pos.y,
   camPrevY = pos.y,
@@ -5011,6 +5198,11 @@ let camSide = 0.6,
   camOcc = camDist,
   swingCam = 0,
   camRaise = 0,
+  camRaiseV = 0, // speed of camRaise (it's a critically damped spring)
+  camP0 = 0, // the orbit angle as the swing camera follows it (see lookUp)
+  rideT = 0, // keeps the riding camera on through a fast fall and the landing
+  occWait = 0, // how long the view has been blocked
+  raiseWait = 0, // how long a higher raise has been asked for
   camSlope = 0, // smoothed slope of the road ahead (hills / bridge ramps)
   camLift = 0, // smoothed lift to keep the camera off rising ground behind you
   raiseHold = 0,
@@ -5055,6 +5247,7 @@ function updateCamera(dt) {
     camBase.copyFrom(camera.position);
   }
   if (vehicle && vehicle.kind === "plane") {
+    swingCam = rideT = 0; // (its saved offset is out of date once you're back out)
     planeCamera(dt);
     return;
   }
@@ -5094,9 +5287,30 @@ function updateCamera(dt) {
   const webbing =
     airborne &&
     !aiming &&
-    (!!swing || !!zip || hs > 8 || performance.now() - lastWebAt < 1200);
+    (!!swing ||
+      !!zip ||
+      hs > 8 ||
+      performance.now() - lastWebAt < 1200 ||
+      swingCam > 0.5); // once it's on, it stays on until you land
   swingCam +=
-    ((webbing ? 1 : 0) - swingCam) * Math.min(1, dt * (webbing ? 4 : 2));
+    ((webbing ? 1 : 0) - swingCam) * (1 - Math.exp(-dt * (webbing ? 4 : 2)));
+  // Room the camera needs round it: fatter while swinging, which keeps the near
+  // plane out of walls it brushes past — but always less than the body's own
+  // radius (0.4), or sliding along a wall would count as blocked all the way.
+  // The pivot keeps the same distance, for the same reason.
+  const m = 0.18 + 0.2 * swingCam;
+  const big = swingCam > 0.5; // swinging: only buildings / big walls get in the camera's way
+  // The swing camera rides along with the body. It stays on through a landing
+  // until it has blended out (handing over on touchdown was a visible snap),
+  // and it's used for any fast fall. The walking camera can't follow one: it
+  // chases in world space, or snaps when it's further away than it should be.
+  // At 40 m/s it did one, then the other, and the view kicked up and down by
+  // metres every few frames. (That's what took over in the middle of a fall
+  // once you'd slowed below 8 m/s and 1.2 s had gone by since the last web.)
+  if (airborne && Math.abs(v.y) > 8) rideT = 0.6;
+  else if (!airborne) rideT = Math.max(0, rideT - dt);
+  const riding = !vehicle && !home && (swingCam > 0.1 || rideT > 0);
+  const falling = riding && !realm && airborne && !swing && !zip && v.y < -8;
   side += (0.3 - side) * swingCam;
   // in the air with the mouse left alone, ease the view round behind the direction of travel
   if (free && airborne && hs > 10 && performance.now() - lastMouseAt > 1500)
@@ -5104,11 +5318,11 @@ function updateCamera(dt) {
   // faster → pull back a little, and look a little ahead of where we're heading
   camExtra +=
     ((free ? clamp((sp - 8) / 30, 0, 1) * 2 : 0) - camExtra) *
-    Math.min(1, dt * 2.5);
+    (1 - Math.exp(-dt * 2.5));
   dist += camExtra + SWING_EXTRA_DIST * swingCam; // swinging: sit further back to see more of the city
   if (free) dist += 1.6 * meleeCam(); // fist fight: back a little to see who's coming
   const la = free && airborne && hs > 0.5 ? Math.min(hs * 0.08, 2.4) / hs : 0;
-  const kl = Math.min(1, dt * 3);
+  const kl = 1 - Math.exp(-dt * 3);
   camLook.x += (v.x * la - camLook.x) * kl;
   camLook.z += (v.z * la - camLook.z) * kl;
   // the pivot trails the body's height a little in the air, so the arc of a
@@ -5134,33 +5348,60 @@ function updateCamera(dt) {
   } else {
     // on foot, follow the step-smoothed height (never a stale one: in a car, or far off)
     const footY = !vehicle && visY !== null && Math.abs(visY - pos.y) < 1 ? visY : pos.y;
-    camPivotY += (footY - camPivotY) * (1 - Math.exp(-dt * 20));
+    // (softer just after a swing, so landing settles instead of jolting)
+    const kf = vehicle ? 20 : 20 - 12 * swingCam;
+    camPivotY += (footY - camPivotY) * (1 - Math.exp(-dt * kf));
   }
   if (Math.abs(camPivotY - pos.y) > 6) camPivotY = pos.y; // teleported
+  // trailing the body past a roof edge can leave the pivot inside the building
+  // (the camera then slammed in to the player and out again): bring it only as
+  // far toward the body as it takes to be clear
+  if (riding)
+    for (
+      let i = 0;
+      i < 30 &&
+      camPivotY !== pos.y &&
+      pointBlocked(pos.x, camPivotY + h, pos.z, m, big);
+      i++
+    )
+      camPivotY += clamp(pos.y - camPivotY, -0.1, 0.1);
   const py = camPivotY;
   // don't push the pivot into a wall the player is hugging on the right
   const rx = Math.cos(yaw),
     rz = -Math.sin(yaw);
-  for (let s = 0.15; s <= side; s += 0.15) {
-    if (pointBlocked(pos.x + rx * (s + 0.2), py + h, pos.z + rz * (s + 0.2))) {
-      side = Math.max(0, s - 0.15);
-      break;
+  const sideMax = Math.max(
+    0,
+    firstSolid(pos.x, py + h, pos.z, rx, 0, rz, 0.15, side + 0.4, 0.18, big) - 0.22,
+  );
+  side = Math.min(side, sideMax);
+  camSide += (side - camSide) * (1 - Math.exp(-dt * 10));
+  if (riding) camSide = Math.min(camSide, sideMax); // closing in on a wall at speed: no time to ease
+  camTarget.set(pos.x + rx * camSide, py + h, pos.z + rz * camSide);
+  // Look ahead only as far as it's clear. (It used to drop to nothing when it
+  // touched anything, even a lamp post, then grow back and hit it again: the
+  // view jerked back and forth every few frames.)
+  const ll = Math.hypot(camLook.x, camLook.z);
+  if (ll > 0.01) {
+    const hit = firstSolid(
+      camTarget.x,
+      camTarget.y,
+      camTarget.z,
+      camLook.x / ll,
+      0,
+      camLook.z / ll,
+      0,
+      ll + 0.2,
+      m,
+      big,
+    );
+    if (hit - 0.1 < ll) {
+      const f = Math.max(0, hit - 0.1) / ll;
+      camLook.x *= f;
+      camLook.z *= f;
     }
   }
-  camSide += (side - camSide) * Math.min(1, dt * 10);
-  camTarget.set(
-    pos.x + rx * camSide + camLook.x,
-    py + h,
-    pos.z + rz * camSide + camLook.z,
-  );
-  if (
-    (camLook.x || camLook.z) &&
-    pointBlocked(camTarget.x, camTarget.y, camTarget.z)
-  ) {
-    camTarget.x -= camLook.x;
-    camTarget.z -= camLook.z;
-    camLook.x = camLook.z = 0;
-  }
+  camTarget.x += camLook.x;
+  camTarget.z += camLook.z;
   // The camera only orbits a little below the shoulder (any lower and it hits the
   // street); looking up further than that tilts the view up from where it sits.
   // (blended linearly between the on-foot and swinging orbits: blending the
@@ -5170,10 +5411,6 @@ function updateCamera(dt) {
     ? Math.max(pitch, 0.05)
     : Math.max(pitch, ORBIT_MIN) +
       (Math.max(pitch, SWING_ORBIT) - Math.max(pitch, ORBIT_MIN)) * swingCam;
-  // occlusion: walk out from the pivot; a fatter probe while swinging keeps the
-  // near plane from clipping into walls the camera brushes past
-  const m = 0.18 + 0.22 * swingCam,
-    big = swingCam > 0.5;
   // swinging low between buildings: if the view behind is blocked, lift the
   // camera up over the obstacle (smoothly) rather than zooming into the body
   let raiseT = 0;
@@ -5187,9 +5424,10 @@ function updateCamera(dt) {
       dist,
       m,
       true,
-      0.35,
     );
-    if (bestD < dist * 0.75) {
+    // (falling, coming in closer is enough unless there's hardly any room:
+    // raising tipped the view steeply down and back up at every roof)
+    if (bestD < (falling ? 2.5 : dist * 0.75)) {
       for (const r of [0.35, 0.7, 1.0]) {
         const pr = Math.min(1.25, p0 + r),
           dr = camProbe(
@@ -5199,7 +5437,6 @@ function updateCamera(dt) {
             dist,
             m,
             true,
-            0.35,
           );
         if (dr > bestD + 0.5) {
           bestD = dr;
@@ -5211,12 +5448,30 @@ function updateCamera(dt) {
   }
   // hold a raise for a moment once chosen: the probes flip between raise levels
   // frame to frame as buildings pass, which made the view wobble up and down
-  if (raiseT >= raiseHold) {
-    raiseHold = raiseT;
-    raiseHoldT = 0.6;
-  } else if ((raiseHoldT -= dt) <= 0) raiseHold = raiseT;
-  camRaise +=
-    (raiseHold - camRaise) * Math.min(1, dt * (raiseHold > camRaise ? 3 : 1.2));
+  // (and a higher one has to be wanted for a moment first: a corner flicking
+  // past behind you isn't worth moving the camera for)
+  if (raiseT > raiseHold) {
+    if ((raiseWait += dt) > 0.12) {
+      raiseHold = raiseT;
+      raiseHoldT = 0.6;
+      raiseWait = 0;
+    }
+  } else {
+    raiseWait = 0;
+    if (raiseT === raiseHold) raiseHoldT = 0.6;
+    else if ((raiseHoldT -= dt) <= 0) raiseHold = raiseT;
+  }
+  // A critically damped spring (solved exactly, so it's steady at any frame
+  // rate): it starts and stops gently. Plain easing set off at full speed,
+  // which was a kick up of several % of the screen in one frame.
+  {
+    const w = raiseHold > camRaise ? 6 : 2.4,
+      e = camRaise - raiseHold,
+      j = (camRaiseV + w * e) * dt,
+      ex = Math.exp(-w * dt);
+    camRaise = raiseHold + (e + j) * ex;
+    camRaiseV = (camRaiseV - w * j) * ex;
+  }
   // On hills and bridge ramps the view tips with the road, like a driving
   // game: downhill the camera rises behind you and looks down the slope,
   // uphill it settles lower. The slope is smoothed so bumps don't jolt it.
@@ -5225,7 +5480,7 @@ function updateCamera(dt) {
     const hd = vehicle ? vehicle.heading : yaw;
     slopeT = terrainSlope(pos.x, pos.z, Math.sin(hd) * 3, Math.cos(hd) * 3) / 3;
   }
-  camSlope += (slopeT - camSlope) * Math.min(1, dt * 2.5);
+  camSlope += (slopeT - camSlope) * (1 - Math.exp(-dt * 2.5));
   let p = clamp(
     p0 + camRaise * swingCam - Math.atan(camSlope) * (vehicle ? 0.85 : 0.6),
     -0.35,
@@ -5257,8 +5512,17 @@ function updateCamera(dt) {
   // closer than that — which parked it inside the building)
   // zoom in quickly when something gets in the way (instantly if the camera would
   // be inside it), back out slowly — no pumping in and out down a street
+  // (swinging: something has to block the view for a moment before the camera
+  // comes in, and it glides in; if the camera itself would end up inside a wall,
+  // that's caught straight away further down)
   if (camOcc > dist) camOcc = dist;
-  if (d < camOcc) {
+  if (d < camOcc - 0.01) occWait += dt;
+  else occWait = 0;
+  if (falling && d < camOcc) {
+    /* (handled below, ahead of time) */
+  } else if (d < camOcc && riding && !realm) {
+    if (occWait > 0.12) camOcc += (d - camOcc) * (1 - Math.exp(-dt * 12));
+  } else if (d < camOcc) {
     camOcc += (d - camOcc) * Math.min(1, dt * 20);
     if (
       pointBlocked(
@@ -5270,7 +5534,9 @@ function updateCamera(dt) {
     )
       camOcc = d;
   } else
-    camOcc += (d - camOcc) * Math.min(1, dt * (2.5 + 9.5 * (1 - swingCam)));
+    camOcc +=
+      (d - camOcc) *
+      (1 - Math.exp(-dt * (falling ? 0.5 : 2.5 + 9.5 * (1 - swingCam))));
   const dd = vehicle || home ? d : camOcc;
   const cwx = camTarget.x + dx * dd,
     cwz = camTarget.z + dz * dd;
@@ -5285,31 +5551,70 @@ function updateCamera(dt) {
     landH(cwx, cwz - 1.5),
   );
   const liftT = Math.max(0, gnd + 0.9 - want);
-  camLift += (liftT - camLift) * Math.min(1, dt * (liftT > camLift ? 9 : 3));
+  camLift +=
+    (liftT - camLift) * (1 - Math.exp(-dt * (liftT > camLift ? 9 : 3)));
   camWant.set(cwx, want + camLift, cwz);
-  // distance from where the camera is now to where the pivot is now (the
-  // player has already moved this frame) — measured from the last offset
-  // instead, it snapped only every other frame: a fast/slow camera zig-zag
-  const cur = V3.Distance(camBase, camTarget);
-  if (airborne && swingCam > 0.5) {
-    // In the air the camera rides with the body (its offset from the pivot is
-    // what's smoothed, so it never trails behind at speed), but the offset is
-    // filtered: the occlusion / raise probes are noisy frame to frame and fed
-    // straight in they made the whole view judder up and down. Only a wall
-    // cutting well in snaps it (being inside one is caught just below).
-    const k = d < cur - 1.5 ? 1 : 1 - Math.exp(-dt * 8);
-    camOff.x += (camWant.x - camTarget.x - camOff.x) * k;
-    camOff.y += (camWant.y - camTarget.y - camOff.y) * k;
-    camOff.z += (camWant.z - camTarget.z - camOff.z) * k;
-    camera.position.set(camTarget.x + camOff.x, camTarget.y + camOff.y, camTarget.z + camOff.z);
+  const camP = camera.position;
+  if (riding) {
+    // Swinging, the camera rides with the body: its offset from the pivot is
+    // what's smoothed, so it never trails behind at speed. Distance, height
+    // angle and heading are smoothed separately (smoothing the plain offset cut
+    // the corner when you turned fast: closer in and tipped up), and nothing
+    // skips the smoothing. (It used to be skipped when a wall seemed to cut in,
+    // measured from where the camera was last frame. At 30 m/s a frame over
+    // 50 ms looked like that with no wall at all, so at 15-20 fps the smoothing
+    // went on and off from frame to frame.)
+    const wx = camWant.x - camTarget.x,
+      wy = camWant.y - camTarget.y,
+      wz = camWant.z - camTarget.z,
+      wl = Math.hypot(wx, wy, wz),
+      ol = camOff.length(),
+      k = 1 - Math.exp(-dt * 8);
+    let len = wl,
+      elev = Math.atan2(wy, Math.hypot(wx, wz)),
+      az = Math.atan2(wx, wz);
+    if (ol < 0.05) camP0 = p0; // (coming out of first person: start in place)
+    else {
+      const oe = Math.atan2(camOff.y, Math.hypot(camOff.x, camOff.z)),
+        oa = Math.atan2(camOff.x, camOff.z);
+      // (in quicker in the mountains, where the hillside can be what's in the way)
+      len = ol + (wl - ol) * (realm && wl < ol ? 1 - Math.exp(-dt * 20) : k);
+      elev = oe + (elev - oe) * k;
+      az = oa + angDiff(az, oa) * (1 - Math.exp(-dt * 20)); // follows the mouse closely
+      camP0 += (p0 - camP0) * k;
+    }
+    const ce = Math.cos(elev),
+      ux = Math.sin(az) * ce,
+      uy = Math.sin(elev),
+      uz = Math.cos(az) * ce;
+    if (falling) {
+      // come in ahead of the roofs, never faster than FALL_ZOOM_MAX
+      fallClock += dt;
+      const room = Math.max(CLOSEST, fallRoom(v, ux, uy, uz, Math.max(dist, len), m));
+      len = Math.max(Math.min(len, room), ol - FALL_ZOOM_MAX * dt);
+      camOcc = Math.min(camOcc, len);
+    }
+    camP.set(camTarget.x + ux * len, camTarget.y + uy * len, camTarget.z + uz * len);
+    // never inside a building: come in along the line the camera is really on,
+    // so the view gets closer but doesn't tip
+    if (!falling && pointBlocked(camP.x, camP.y, camP.z, 0.25, big)) {
+      len = camProbe(ux, uy, uz, len, Math.max(m, 0.25), big);
+      camOcc = Math.min(camOcc, len);
+      camP.set(camTarget.x + ux * len, camTarget.y + uy * len, camTarget.z + uz * len);
+    }
   } else {
+    camP0 = p0;
+    // distance from where the camera is now to where the pivot is now (the
+    // player has already moved this frame): this camera follows in world space
+    const cur = V3.Distance(camBase, camTarget);
     // snap in front of a wall; otherwise follow smoothly
     const k = d < cur - 0.05 ? 1 : Math.min(1, dt * (vehicle ? 8 : 12));
     V3.LerpToRef(camBase, camWant, k, camera.position);
   }
   // last line of defence: never leave the camera inside a building — pull it
   // in along the view line to the probed free distance
-  if (!home && pointBlocked(camera.position.x, camera.position.y, camera.position.z, 0.12, big)) {
+  // (the swing camera has already done this, along its own line)
+  if (!home && !riding && pointBlocked(camera.position.x, camera.position.y, camera.position.z, 0.12, big)) {
     camera.position.set(camTarget.x + dx * d, camTarget.y + dy * d + camLift, camTarget.z + dz * d);
     if (pointBlocked(camera.position.x, camera.position.y, camera.position.z, 0.12, big))
       camera.position.set(camTarget.x + dx * d, camTarget.y + dy * d, camTarget.z + dz * d);
@@ -5335,14 +5640,18 @@ function updateCamera(dt) {
   }
   // extra look-up beyond the orbit: rotate the view direction up (smoothly, so
   // there's no seam where the orbit stops and the tilt starts)
-  lookUp += (Math.max(0, p0 - pitch) - lookUp) * Math.min(1, dt * 20);
-  if (lookUp > 0.001) {
+  // (swinging, it makes up exactly what the smoothed orbit hasn't reached yet:
+  // up / down follows the mouse directly, and the orbit blending in and out of
+  // a swing doesn't nod the view)
+  if (riding) lookUp = camP0 - pitch;
+  else lookUp += (Math.max(0, p0 - pitch) - lookUp) * (1 - Math.exp(-dt * 20));
+  if (Math.abs(lookUp) > 0.001) {
     const vx = camTarget.x - camera.position.x,
       vy2 = camTarget.y - camera.position.y,
       vz = camTarget.z - camera.position.z;
     const hl = Math.hypot(vx, vz) || 1e-3,
       len = Math.hypot(hl, vy2);
-    const a = Math.min(1.5, Math.atan2(vy2, hl) + lookUp),
+    const a = clamp(Math.atan2(vy2, hl) + lookUp, -1.5, 1.5),
       ch = (Math.cos(a) * len) / hl;
     lookAt.set(
       camera.position.x + vx * ch,
@@ -5359,7 +5668,7 @@ function updateCamera(dt) {
       : vehicle
         ? 1.05 + clamp(Math.abs(vehicle.speed) / 40, 0, 1) * 0.15
         : 1.0 + clamp(airSpeed / SWING_MAX, 0, 1) * 0.25; // widen while web-swinging
-  camera.fov += (fovT - camera.fov) * Math.min(1, dt * 10);
+  camera.fov += (fovT - camera.fov) * (1 - Math.exp(-dt * fovRate()));
 }
 
 // ---------------------------------------------------------------- HUD

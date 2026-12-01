@@ -105,7 +105,13 @@ import {
 } from "./londonWorld.js";
 import { KTM, KTM_CORE } from "./kathmandu.js";
 import { buildSwayambhu } from "./swayambhu.js";
-import { initWildlife, updateWildlife, wildlifeShootables, wildlifeRespawn, wildlifeOnRespawn } from "./wildlife.js";
+import {
+  initWildlife,
+  updateWildlife,
+  wildlifeShootables,
+  wildlifeRespawn,
+  wildlifeOnRespawn,
+} from "./wildlife.js";
 import {
   buildHimalaya,
   buildHimalayaGateway,
@@ -129,7 +135,12 @@ import {
 import { HIM, REALM } from "./realm.js";
 import { TERRAIN_BOX } from "./terrain.js";
 import { buildBridges, seaAt, deckAt, landSdf, onBridge } from "./water.js";
-import { buildCoast, buildBridgeStructures, buildDocks, animateSea } from "./coast.js";
+import {
+  buildCoast,
+  buildBridgeStructures,
+  buildDocks,
+  animateSea,
+} from "./coast.js";
 import {
   buildKathmanduWorld,
   initKathmanduCulling,
@@ -181,9 +192,29 @@ import {
   AIRPORT_RESPAWN,
 } from "./planes.js";
 import { perfBegin, perfEnd, togglePerfOverlay, setPerfNote } from "./perf.js";
-import { makeCityMap, bakeCityMap, drawPin, drawYou, SEA, ROUTE, PIN } from "./mapdraw.js";
-import { initRoads, updateNavigation, setDestination, ownDestination, nav } from "./navigate.js";
-import { initBigMap, openBigMap, closeBigMap, refreshBigMap, bigMapKey } from "./bigmap.js";
+import {
+  makeCityMap,
+  bakeCityMap,
+  drawPin,
+  drawYou,
+  SEA,
+  ROUTE,
+  PIN,
+} from "./mapdraw.js";
+import {
+  initRoads,
+  updateNavigation,
+  setDestination,
+  ownDestination,
+  nav,
+} from "./navigate.js";
+import {
+  initBigMap,
+  openBigMap,
+  closeBigMap,
+  refreshBigMap,
+  bigMapKey,
+} from "./bigmap.js";
 import { updateNavHud } from "./navhud.js";
 import {
   initMelee,
@@ -224,7 +255,8 @@ let realm = false; // up in the Himalayas (himalaya.js: only the range is drawn)
 async function loadStep(pct, label) {
   const el = document.getElementById("loading");
   if (el) {
-    const bar = el.querySelector(".lbar i"), lab = el.querySelector(".lstep");
+    const bar = el.querySelector(".lbar i"),
+      lab = el.querySelector(".lstep");
     if (bar) bar.style.width = pct + "%";
     if (lab) lab.textContent = label;
   }
@@ -232,7 +264,12 @@ async function loadStep(pct, label) {
   // background tab frames don't come, so carry on after a moment anyway
   await new Promise((r) => {
     let done = false;
-    const go = () => { if (!done) { done = true; setTimeout(r, 0); } };
+    const go = () => {
+      if (!done) {
+        done = true;
+        setTimeout(r, 0);
+      }
+    };
     requestAnimationFrame(go);
     setTimeout(go, 80);
   });
@@ -246,7 +283,8 @@ generateRoads();
 buildBridges(edges, pathAt);
 // Kathmandu's hillside: level terraces for the temple squares and Durbar Square
 // (before anything is built on the terrain)
-for (const q of landmarks.ktmSquares || []) addTerrainFlat(q.x, q.z, q.r + 4, 60);
+for (const q of landmarks.ktmSquares || [])
+  addTerrainFlat(q.x, q.z, q.r + 4, 60);
 if (landmarks.ktmDurbar)
   addTerrainFlat(landmarks.ktmDurbar.x, landmarks.ktmDurbar.z, 46, 75);
 
@@ -327,7 +365,10 @@ const START = (() => {
     }
   }
   if (road)
-    for (const [key, along] of [["supercar", 4], ["suv", -4]]) {
+    for (const [key, along] of [
+      ["supercar", 4],
+      ["suv", -4],
+    ]) {
       const { e } = road,
         q = pathAt(e, clamp(road.s + along, 0, e.len), {});
       const side = q.tz * (x - q.x) - q.tx * (z - q.z) >= 0 ? 1 : -1,
@@ -372,9 +413,9 @@ buildBridgeStructures();
 buildAirport();
 mapBuildings.push(...airportMap);
 const MOORINGS = buildDocks([
-  { x: KTM.x0 - 45, z: 830 },    // Kathmandu's west shore
+  { x: KTM.x0 - 45, z: 830 }, // Kathmandu's west shore
   { x: PARIS.x, z: PARIS.z + 368 }, // Saint-Clair's north shore (nearest the start)
-  { x: -150, z: 470 },           // Midtown's north-west corner
+  { x: -150, z: 470 }, // Midtown's north-west corner
 ]);
 await loadStep(80, "Putting it all together");
 flushAccs();
@@ -388,8 +429,8 @@ spawnBoats(MOORINGS);
 spawnPlanes();
 spawnTraffic();
 await loadStep(91, "People");
-spawnPeds(300);
-spawnDistrictPeds("kathmandu", 300); // Kathmandu's busy lanes (dormant while you're elsewhere)
+spawnPeds(3000);
+spawnDistrictPeds("kathmandu", 200); // Kathmandu's busy lanes (dormant while you're elsewhere)
 await loadStep(95, "The story");
 spawnCharacters();
 buildHimalayaGateway(); // the pass north of Swayambhu (the range itself is only built when you first walk up it)
@@ -408,15 +449,25 @@ initMission({
     tracer: (a, b) => tracer(a, b),
     spark: (p, s, l) => spark(p, s, l),
     shotClear: (a, b) => shotClear(a, b),
-    shotSound: (x, z) => sfx.enemyShot(Math.hypot(x - pos.x, z - pos.z), panOf(x, z)),
-    deathSound: (x, z) => sfx.npcDeath(Math.hypot(x - pos.x, z - pos.z), panOf(x, z)),
+    shotSound: (x, z) =>
+      sfx.enemyShot(Math.hypot(x - pos.x, z - pos.z), panOf(x, z)),
+    deathSound: (x, z) =>
+      sfx.npcDeath(Math.hypot(x - pos.x, z - pos.z), panOf(x, z)),
     playerVehicle: () => vehicle,
     playerDead: () => playerDead,
     flushAccs: () => flushAccs(),
     setTime: (h) => setTime(h),
     explode: (at, scale) => explode(at, scale),
-    smokeOn: (mesh) => { try { return missionSmoke(mesh); } catch { return null; } },   // (null while the world is still being built)
-    shake: (k) => { shake = Math.max(shake, k); },
+    smokeOn: (mesh) => {
+      try {
+        return missionSmoke(mesh);
+      } catch {
+        return null;
+      }
+    }, // (null while the world is still being built)
+    shake: (k) => {
+      shake = Math.max(shake, k);
+    },
     roofs,
     bellAt: (x, z) => sfx.bell(Math.hypot(x - pos.x, z - pos.z), panOf(x, z)),
   },
@@ -492,12 +543,20 @@ sph(0.19, jacketMat, body, 0.31, 1.47, 0);
 // dark hem and a belt showing under it
 sph(0.46, trimMat, body, 0, 1.355, 0, 1.47, 0.1, 0.845);
 {
-  const collar = MB.CreateTorus("collar", { diameter: 0.17, thickness: 0.06, tessellation: 18 }, scene);
+  const collar = MB.CreateTorus(
+    "collar",
+    { diameter: 0.17, thickness: 0.06, tessellation: 18 },
+    scene,
+  );
   collar.material = trimMat;
   collar.parent = body;
   collar.position.set(0, 1.55, -0.005);
   collar.rotation.x = -0.12;
-  const belt = MB.CreateTorus("belt", { diameter: 0.33, thickness: 0.045, tessellation: 20 }, scene);
+  const belt = MB.CreateTorus(
+    "belt",
+    { diameter: 0.33, thickness: 0.045, tessellation: 20 },
+    scene,
+  );
   belt.material = gloveMat;
   belt.parent = body;
   belt.position.set(0, 1.065, 0);
@@ -517,7 +576,11 @@ function makeArm(side) {
   const el = pivot(sh, 0, -0.3, 0);
   el.rotation.x = -0.3;
   cap(0.066, 0.3, jacketMat, el, 0, -0.14, 0);
-  const cuff = MB.CreateCylinder("cuff", { diameter: 0.14, height: 0.05, tessellation: 14 }, scene);
+  const cuff = MB.CreateCylinder(
+    "cuff",
+    { diameter: 0.14, height: 0.05, tessellation: 14 },
+    scene,
+  );
   cuff.material = trimMat;
   cuff.parent = el;
   cuff.position.set(0, -0.255, 0);
@@ -530,14 +593,22 @@ function makeLeg(side) {
   cap(0.105, 0.24, pantsMat, hip, 0, -0.07, 0);
   cap(0.1, 0.46, pantsMat, hip, 0, -0.22, 0); // thigh
   // cargo pocket on the outside of the thigh
-  const pocket = MB.CreateBox("pocket", { width: 0.045, height: 0.13, depth: 0.11 }, scene);
+  const pocket = MB.CreateBox(
+    "pocket",
+    { width: 0.045, height: 0.13, depth: 0.11 },
+    scene,
+  );
   pocket.material = pocketMat;
   pocket.parent = hip;
   pocket.position.set(side * 0.092, -0.27, 0);
   const knee = pivot(hip, 0, -0.45, 0);
   cap(0.08, 0.44, pantsMat, knee, 0, -0.2, 0); // shin
   // jogger cuff at the ankle
-  const ankle = MB.CreateCylinder("ankle", { diameter: 0.15, height: 0.05, tessellation: 14 }, scene);
+  const ankle = MB.CreateCylinder(
+    "ankle",
+    { diameter: 0.15, height: 0.05, tessellation: 14 },
+    scene,
+  );
   ankle.material = pocketMat;
   ankle.parent = knee;
   ankle.position.set(0, -0.37, 0);
@@ -574,10 +645,14 @@ const muzzle = pivot(gun, 0, -0.2, 0);
 // above: the rig's joints still move it, its shapes are hidden. Null until
 // it's loaded, or if there isn't one.
 let hero = null;
-const rigShapes = player.getChildMeshes(false).filter((m) => !m.isDescendantOf(gun));
+const rigShapes = player
+  .getChildMeshes(false)
+  .filter((m) => !m.isDescendantOf(gun));
 const heroLoading = loadHero(scene, { body, armL, armR, legL, legR }, stuntOff);
 // ... and models for the people closest to you (models/npc1.glb ..., see crowd.js)
-const crowdLoading = loadCrowd(scene, { peds, showParts }).catch((e) => console.error("Couldn't load the NPC models:", e));
+const crowdLoading = loadCrowd(scene, { peds, showParts }).catch((e) =>
+  console.error("Couldn't load the NPC models:", e),
+);
 setPerfNote(crowdStatus);
 const blobTex = radialTex("blob", [
   [0, "rgba(0,0,0,0.5)"],
@@ -778,7 +853,7 @@ sunDisc.isPickable = false;
 // touch greyer there
 function cloudTex(name, seed) {
   let s = seed;
-  const R = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  const R = () => (s = (s * 16807) % 2147483647) / 2147483647;
   const t = canvasTex(
     name,
     256,
@@ -833,7 +908,13 @@ for (let i = 0; i < 16; i++) {
   c.billboardMode = BABYLON.Mesh.BILLBOARDMODE_ALL;
   c.infiniteDistance = true;
   c.isPickable = false;
-  clouds.push({ m: c, a: (i / 16) * Math.PI * 2 + rr(-0.15, 0.15), d: rr(1000, 1180), y: rr(150, 380), sp: rr(0.6, 1.4) });
+  clouds.push({
+    m: c,
+    a: (i / 16) * Math.PI * 2 + rr(-0.15, 0.15),
+    d: rr(1000, 1180),
+    y: rr(150, 380),
+    sp: rr(0.6, 1.4),
+  });
 }
 let cloudDrift = 0;
 function updateSky(dt) {
@@ -855,10 +936,18 @@ function tintSky(f, warmth, elev) {
   sunDisc.setEnabled(sv > 0.01);
   sunDiscMat.alpha = sv;
   sunTex.level = 1;
-  sunDiscMat.emissiveColor = lerpC(new C3(0, 0, 0), new C3(0.25, 0.1, 0.0), warmth);
+  sunDiscMat.emissiveColor = lerpC(
+    new C3(0, 0, 0),
+    new C3(0.25, 0.1, 0.0),
+    warmth,
+  );
   // clouds: bright by day, gold-edged at dusk, dim at night
   const lvl = 0.14 + 0.86 * f;
-  const tint = lerpC(new C3(0.02, 0.03, 0.06), new C3(0.32, 0.13, 0.03), warmth * (0.4 + 0.6 * f));
+  const tint = lerpC(
+    new C3(0.02, 0.03, 0.06),
+    new C3(0.32, 0.13, 0.03),
+    warmth * (0.4 + 0.6 * f),
+  );
   for (const m of cloudMats) {
     m.emissiveTexture.level = lvl * (1 - 0.25 * warmth);
     m.emissiveColor = tint;
@@ -991,7 +1080,11 @@ function applyTimeOfDay() {
   moon.setEnabled(skyMat.alpha > 0.01);
   {
     const far = realm ? 8 : 1;
-    moon.position.set(-sx * 800 * far, Math.max(120, -elev * 700 + 250) * far, 450 * far); // rises opposite the sun
+    moon.position.set(
+      -sx * 800 * far,
+      Math.max(120, -elev * 700 + 250) * far,
+      450 * far,
+    ); // rises opposite the sun
     moon.scaling.setAll(far);
     skyDome.scaling.setAll(realm ? 2.8 : 1);
   }
@@ -1280,7 +1373,7 @@ function collideHoriz(p) {
     p.z + RADIUS + 0.1,
   ).slice();
   for (const b of list) {
-    if (b.walkOver) continue;                 // stair treads: stood on, never walked into
+    if (b.walkOver) continue; // stair treads: stood on, never walked into
     if (b.maxY <= p.y + STEP || b.minY >= p.y + HEIGHT - 0.05) continue;
     pushOut(b, p, RADIUS);
   }
@@ -2139,9 +2232,11 @@ function unstick(px, py, pz, o) {
     }
   }
   for (const b of query(pos.x - 0.3, pos.x + 0.3, pos.z - 0.3, pos.z + 0.3)) {
-    if (b.vehicle || b.maxY <= pos.y + STEP || b.minY >= pos.y + HEIGHT - 0.05) continue;
+    if (b.vehicle || b.maxY <= pos.y + STEP || b.minY >= pos.y + HEIGHT - 0.05)
+      continue;
     if (!pointIn(b, pos.x, pos.y + 0.9, pos.z, 0.05)) continue;
-    if (py >= b.maxY - 0.6) pos.y = b.maxY; // dropped onto it: on top
+    if (py >= b.maxY - 0.6)
+      pos.y = b.maxY; // dropped onto it: on top
     else {
       // came in from the side / below: back out, losing the speed into it
       const ix = pos.x - px,
@@ -2149,7 +2244,8 @@ function unstick(px, py, pz, o) {
         il = Math.hypot(ix, iz);
       pos.x = px;
       pos.z = pz;
-      if (pos.y + HEIGHT > b.minY && py + HEIGHT <= b.minY + 0.05) pos.y = Math.min(pos.y, py);
+      if (pos.y + HEIGHT > b.minY && py + HEIGHT <= b.minY + 0.05)
+        pos.y = Math.min(pos.y, py);
       if (il > 1e-4) {
         const vn = (o.vx * ix + o.vz * iz) / il;
         if (vn > 0) {
@@ -2170,7 +2266,8 @@ function touchDown(fallSpeed, hx, hz) {
     }
   } else {
     if (fallSpeed > 7) sfx.land(fallSpeed);
-    if ((webAir || swing) && (fallSpeed > 3 || Math.hypot(hx, hz) > 5)) webLandings++;
+    if ((webAir || swing) && (fallSpeed > 3 || Math.hypot(hx, hz) > 5))
+      webLandings++;
   }
   webAir = false;
   landT = Math.max(
@@ -2341,7 +2438,9 @@ function updateSwing(dt) {
           const dv = give
               ? over *
                 (1 -
-                  Math.exp((-16 * h) / Math.max(0.05, 1 - s.stuckT / ROPE_GIVE)))
+                  Math.exp(
+                    (-16 * h) / Math.max(0.05, 1 - s.stuckT / ROPE_GIVE),
+                  ))
               : over,
             left = vr - dv; // outward speed still there after this step
           s.vx -= qx * dv;
@@ -2673,8 +2772,17 @@ const DIVE_MIN = 1.75, // body tilt in a dive (0 upright, 1.57 flat, 3.14 straig
 // that depends on the frame time, so with frames of 17 and 33 ms the arms
 // trembled ~5 degrees every frame on the way down.
 const POSE_JOINTS = [armL, armR]
-  .flatMap((a) => [[a.sh, "x"], [a.sh, "z"], [a.el, "x"]])
-  .concat([legL, legR].flatMap((l) => [[l.hip, "x"], [l.knee, "x"]]));
+  .flatMap((a) => [
+    [a.sh, "x"],
+    [a.sh, "z"],
+    [a.el, "x"],
+  ])
+  .concat(
+    [legL, legR].flatMap((l) => [
+      [l.hip, "x"],
+      [l.knee, "x"],
+    ]),
+  );
 const poseBase = POSE_JOINTS.map(() => 0);
 let poseMixed = false;
 function unmixPose() {
@@ -2769,7 +2877,8 @@ function updateStunts(dt) {
   wallTimer -= dt;
   diveHold -= dt;
   const flipping = !!hero && hero.flipping; // (the landing backflip: no poses on top of it)
-  const canDive = !w && !onGround && !trick.kind && !chute && vy < -6 && !flipping;
+  const canDive =
+    !w && !onGround && !trick.kind && !chute && vy < -6 && !flipping;
   if (!canDive) diveOn = false;
   if (wallTimer <= 0) {
     wallTimer = 0.08;
@@ -3006,7 +3115,8 @@ function updatePlayer(dt) {
       const sl = terrainSlope(pos.x, pos.z, mx / len, mz / len);
       climbSl = sl;
       if (sl > 0.35) climb = clamp(1 - (sl - 0.35) * 0.55, 0.38, 1);
-      if (sl > 0.9) climb = Math.min(climb, 1.5 / speed); // scrambling on all fours: slow
+      if (sl > 0.9)
+        climb = Math.min(climb, 1.5 / speed); // scrambling on all fours: slow
       else if (sl < -0.6) climb = 0.7; // picking your way down
     }
     climbMul = climb;
@@ -3096,7 +3206,8 @@ function updatePlayer(dt) {
       stepF = (mx * sn + mz * c) / len;
       stepR = (mx * c - mz * sn) / len;
     }
-    stepSlow = (gunUp || blocking || mf !== null) && (aiming || blocking || stepF < 0.6);
+    stepSlow =
+      (gunUp || blocking || mf !== null) && (aiming || blocking || stepF < 0.6);
   }
   moveAmt +=
     ((len > 0 ? (running ? 1 : 0.6) : 0) - moveAmt) * Math.min(1, dt * 10);
@@ -3153,14 +3264,24 @@ function updatePlayer(dt) {
   // (physics stays exactly on the tread; only what you see is smoothed). It's
   // smoothed relative to the ground, so plain slopes are followed exactly.
   {
-    const gref = terrainH(pos.x, pos.z), off = pos.y - gref;
-    if (visOff === null || !onGround || swimming || Math.abs(off - visOff) > 0.9) visOff = off;
+    const gref = terrainH(pos.x, pos.z),
+      off = pos.y - gref;
+    if (
+      visOff === null ||
+      !onGround ||
+      swimming ||
+      Math.abs(off - visOff) > 0.9
+    )
+      visOff = off;
     else visOff += (off - visOff) * (1 - Math.exp(-dt * 11));
     const vy0 = visY;
     visY = gref + visOff;
     // how much we're climbing (+) or descending (−) per metre walked
     const hv = len > 0 ? speed : 0;
-    const want = onGround && hv > 0.5 && vy0 !== null && dt > 0 ? clamp(((visY - vy0) / dt / hv) / 0.45, -1, 1) : 0;
+    const want =
+      onGround && hv > 0.5 && vy0 !== null && dt > 0
+        ? clamp((visY - vy0) / dt / hv / 0.45, -1, 1)
+        : 0;
     climbS += (want - climbS) * (1 - Math.exp(-dt * 7));
   }
   player.position.copyFrom(pos);
@@ -3180,7 +3301,8 @@ function updatePlayer(dt) {
   }
   blob.setEnabled(true);
   const stepBefore = Math.floor(walkPhase / Math.PI);
-  walkPhase += dt * (running ? 11 : 7.5) * (len > 0 ? 1 : 0) * Math.max(0.5, climbMul);
+  walkPhase +=
+    dt * (running ? 11 : 7.5) * (len > 0 ? 1 : 0) * Math.max(0.5, climbMul);
   if (
     onGround &&
     len > 0 &&
@@ -3192,7 +3314,8 @@ function updatePlayer(dt) {
   // and arms out falling), plus a landing crouch; every joint eases toward it.
   airT += ((onGround ? 0 : 1) - airT) * Math.min(1, dt * (onGround ? 16 : 8));
   landT = Math.max(0, landT - dt * 3);
-  const cUp = Math.max(0, climbS), cDn = Math.max(0, -climbS);   // climbing / descending steps
+  const cUp = Math.max(0, climbS),
+    cDn = Math.max(0, -climbS); // climbing / descending steps
   const a = moveAmt * 0.75,
     sw = Math.sin(walkPhase),
     g = 1 - airT,
@@ -3204,13 +3327,19 @@ function updatePlayer(dt) {
   easeRot(
     legL.hip,
     "x",
-    -sw * a * g + au * (-0.75 * up - 0.15 * (1 - up)) - L * 0.75 - Math.max(0, sw) * g * (cUp * 0.6 + cDn * 0.15),
+    -sw * a * g +
+      au * (-0.75 * up - 0.15 * (1 - up)) -
+      L * 0.75 -
+      Math.max(0, sw) * g * (cUp * 0.6 + cDn * 0.15),
     k,
   );
   easeRot(
     legR.hip,
     "x",
-    sw * a * g + au * (-0.15 * up + 0.2 * (1 - up)) - L * 0.55 - Math.max(0, -sw) * g * (cUp * 0.6 + cDn * 0.15),
+    sw * a * g +
+      au * (-0.15 * up + 0.2 * (1 - up)) -
+      L * 0.55 -
+      Math.max(0, -sw) * g * (cUp * 0.6 + cDn * 0.15),
     k,
   );
   easeRot(
@@ -3218,7 +3347,8 @@ function updatePlayer(dt) {
     "x",
     Math.max(0, Math.sin(walkPhase + 1.2)) * a * 1.3 * g +
       au * (1.15 * up + 0.35 * (1 - up)) +
-      L * 1.3 + (Math.max(0, sw) * (cUp * 0.9 + cDn * 0.35) + cDn * 0.18) * g,
+      L * 1.3 +
+      (Math.max(0, sw) * (cUp * 0.9 + cDn * 0.35) + cDn * 0.18) * g,
     k,
   );
   easeRot(
@@ -3226,7 +3356,8 @@ function updatePlayer(dt) {
     "x",
     Math.max(0, -Math.sin(walkPhase + 1.2)) * a * 1.3 * g +
       au * (0.55 * up + 0.25 * (1 - up)) +
-      L * 1.1 + (Math.max(0, -sw) * (cUp * 0.9 + cDn * 0.35) + cDn * 0.18) * g,
+      L * 1.1 +
+      (Math.max(0, -sw) * (cUp * 0.9 + cDn * 0.35) + cDn * 0.18) * g,
     k,
   );
   easeRot(armL.sh, "x", sw * a * 0.9 * g - au * (0.45 + 0.9 * (1 - up)), k);
@@ -3248,7 +3379,9 @@ function updatePlayer(dt) {
       g -
     L * 0.24;
   // thrown: tumble flat onto the back, then get up again
-  const lean = downed ? -1.5 : L * 0.35 + fall * 0.12 + cUp * 0.13 * g - cDn * 0.04 * g;
+  const lean = downed
+    ? -1.5
+    : L * 0.35 + fall * 0.12 + cUp * 0.13 * g - cDn * 0.04 * g;
   body.rotation.x +=
     (lean - body.rotation.x) * Math.min(1, dt * (downed ? 7 : 5));
   if (downed) {
@@ -3279,7 +3412,8 @@ function poseSlope(dt, moving) {
   slCrawl += (smooth(0.8, 1.25, sl) - slCrawl) * k;
   slDown += (smooth(0.3, 0.85, -sl) - slDown) * k;
   body.position.z = 0;
-  if (slHike + slCrawl + slDown < 0.01 || slopeGunUp() || strikeLocked()) return;
+  if (slHike + slCrawl + slDown < 0.01 || slopeGunUp() || strikeLocked())
+    return;
   const s = Math.sin(walkPhase),
     s2 = Math.sin(walkPhase + 1.2);
   const mix = (node, axis, v, w) => {
@@ -3380,7 +3514,8 @@ function syncHero(dt, snapAim = false) {
   if (onSwing) {
     s.webArm = swing.arm === armL ? "Left" : "Right";
     s.swingAng = Math.atan2(
-      (pos.x - swing.ax) * Math.sin(facing) + (pos.z - swing.az) * Math.cos(facing),
+      (pos.x - swing.ax) * Math.sin(facing) +
+        (pos.z - swing.az) * Math.cos(facing),
       Math.max(0.5, swing.ay - pos.y - HAND),
     );
   }
@@ -3399,7 +3534,8 @@ function syncHero(dt, snapAim = false) {
   s.landings = webLandings;
   s.trick = !!trick.kind;
   // (no backflip on top of a trick, a dive, a tuck or aiming: just the landing)
-  s.noFlip = s.trick || s.aim || dive > 0.15 || Math.max(stuntW.arms, stuntW.legs) > 0.3;
+  s.noFlip =
+    s.trick || s.aim || dive > 0.15 || Math.max(stuntW.arms, stuntW.legs) > 0.3;
   s.fistL = vehicle || (w && w.arm === armL) ? 1 : m.arms;
   s.fistR = vehicle || (w && w.arm === armR) || gun.isEnabled() ? 1 : m.arms;
   hero.update(dt, s, snapAim);
@@ -3658,7 +3794,13 @@ function updateLoose(dt) {
       if (!bike) v.wobble = Math.min(0.14, I * 0.006);
       if (res.traffic) {
         const t = res.traffic;
-        knockTraffic(t, t.vx - v.mesh.position.x, t.vz - v.mesh.position.z, I, (c.hd * c.hw) / 2.1);
+        knockTraffic(
+          t,
+          t.vx - v.mesh.position.x,
+          t.vz - v.mesh.position.z,
+          I,
+          (c.hd * c.hw) / 2.1,
+        );
         t.hits += I / 7;
       }
       if (v.health === undefined) v.health = c.hits * 10;
@@ -3687,14 +3829,22 @@ function updateLoose(dt) {
       }
       const k = vehicles.indexOf(v);
       if (k >= 0) vehicles.splice(k, 1);
-      sinkMesh(v.mesh, Math.sin(v.heading) * v.speed * 0.4, Math.cos(v.heading) * v.speed * 0.4);
+      sinkMesh(
+        v.mesh,
+        Math.sin(v.heading) * v.speed * 0.4,
+        Math.cos(v.heading) * v.speed * 0.4,
+      );
       sfx.splash(Math.min(12, 4 + Math.abs(v.speed) * 0.4));
       continue;
     }
     // its box goes with it (so you, traffic and other cars bump into it)
     if (v.solid) removeSolid(v.solid);
     v.solid = vehicleSolid(v);
-    if (Math.abs(v.speed) < 0.05 && !(bike && (v.fall || 0) < 1) && !(v.wobble > 0.002)) {
+    if (
+      Math.abs(v.speed) < 0.05 &&
+      !(bike && (v.fall || 0) < 1) &&
+      !(v.wobble > 0.002)
+    ) {
       v.speed = 0;
       v.mesh.freezeWorldMatrix();
       loose.splice(i, 1);
@@ -3708,7 +3858,8 @@ function bodyTilt(v, dt) {
   if (v.wobble > 0.002) {
     const t = performance.now() / 1000;
     v.mesh.rotation.x = (v.pitch || 0) + Math.sin(t * 28) * v.wobble;
-    if (car) v.mesh.rotation.z = (v.roll || 0) + Math.sin(t * 21) * v.wobble * 0.6;
+    if (car)
+      v.mesh.rotation.z = (v.roll || 0) + Math.sin(t * 21) * v.wobble * 0.6;
     v.wobble *= Math.exp(-5 * dt);
   } else {
     v.wobble = 0;
@@ -3730,7 +3881,11 @@ function drownVehicle(v) {
   }
   const i = vehicles.indexOf(v);
   if (i >= 0) vehicles.splice(i, 1);
-  sinkMesh(v.mesh, Math.sin(v.heading) * sp * 0.4, Math.cos(v.heading) * sp * 0.4);
+  sinkMesh(
+    v.mesh,
+    Math.sin(v.heading) * sp * 0.4,
+    Math.cos(v.heading) * sp * 0.4,
+  );
   // in the water beside it, swimming
   pos.y = 0;
   vy = 0;
@@ -3764,7 +3919,11 @@ function nearestUsable() {
         ? Math.hypot(v.mesh.position.x - pos.x, v.mesh.position.z - pos.z)
         : V3.Distance(v.mesh.position, pos);
     const reach =
-      v.kind === "car" ? specOf(v).hd + 1.6 : v.kind === "boat" ? specOf(v).hd + 1.2 : 2.6;
+      v.kind === "car"
+        ? specOf(v).hd + 1.6
+        : v.kind === "boat"
+          ? specOf(v).hd + 1.2
+          : 2.6;
     if (d < reach && d < bestD) {
       best = v;
       bestD = d;
@@ -3792,7 +3951,10 @@ function updateVehicle(dt) {
     : driveVehicle(v, dt, keys, enterables, supportHeight);
   if (res.steep && performance.now() > steepToastAt) {
     steepToastAt = performance.now() + 5000;
-    toast("TOO STEEP<small>The snowmobile only goes on the flatter ground round base camp</small>", 2200);
+    toast(
+      "TOO STEEP<small>The snowmobile only goes on the flatter ground round base camp</small>",
+      2200,
+    );
   }
   if (res.impact > 5) {
     onCrash(v, res);
@@ -3819,7 +3981,10 @@ function updateVehicle(dt) {
   // the slope the vehicle is sitting on (boats rock on their own)
   if (!boat) bodyTilt(v, dt); // (driveBoat sets the hull's attitude)
   // drove into the sea / river: you're thrown out, the vehicle sinks
-  if (!boat && inWater(v.mesh.position.x, v.mesh.position.z, v.mesh.position.y)) {
+  if (
+    !boat &&
+    inWater(v.mesh.position.x, v.mesh.position.z, v.mesh.position.y)
+  ) {
     drownVehicle(v);
     return;
   }
@@ -3856,7 +4021,8 @@ let crashRespawn = null,
   planeRealmBusy = false,
   farToastAt = 0;
 const cloudEl = document.createElement("div");
-cloudEl.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:13;opacity:0;background:#eef1f5;transition:opacity .35s";
+cloudEl.style.cssText =
+  "position:fixed;inset:0;pointer-events:none;z-index:13;opacity:0;background:#eef1f5;transition:opacity .35s";
 document.body.appendChild(cloudEl);
 function updatePlane(dt) {
   const v = vehicle;
@@ -3901,10 +4067,16 @@ function updatePlane(dt) {
   if (!realm && Math.hypot(pos.x - 300, pos.z - 600) > 14000) {
     if (performance.now() > farToastAt) {
       farToastAt = performance.now() + 9000;
-      toast("TURNING BACK<small>Nothing but ocean out there — the Himalayas lie to the north-west</small>", 3200);
+      toast(
+        "TURNING BACK<small>Nothing but ocean out there — the Himalayas lie to the north-west</small>",
+        3200,
+      );
     }
     const d = angDiff(Math.atan2(300 - pos.x, 600 - pos.z), v.heading);
-    BABYLON.Quaternion.RotationAxis(BABYLON.Axis.Y, clamp(d, -1, 1) * 0.6 * dt).multiplyToRef(v.q, v.q);
+    BABYLON.Quaternion.RotationAxis(
+      BABYLON.Axis.Y,
+      clamp(d, -1, 1) * 0.6 * dt,
+    ).multiplyToRef(v.q, v.q);
   }
 }
 // E in a plane: only once it's stopped on the ground (and somewhere you can walk from)
@@ -3916,15 +4088,24 @@ function leavePlane() {
     return;
   }
   if (Math.abs(v.speed) > 3) {
-    toast("STOP FIRST<small>Brake to a stop (<kbd>Space</kbd>), then press <kbd>E</kbd></small>", 2200);
+    toast(
+      "STOP FIRST<small>Brake to a stop (<kbd>Space</kbd>), then press <kbd>E</kbd></small>",
+      2200,
+    );
     return;
   }
   const p = v.mesh.position;
   const out = realm
     ? Math.max(Math.abs(p.x - HIM.x), Math.abs(p.z - HIM.z)) > HIM.walk - 20
-    : p.x < WORLD.x0 + 4 || p.x > WORLD.x1 - 4 || p.z < WORLD.z0 + 4 || p.z > WORLD.z1 - 4;
+    : p.x < WORLD.x0 + 4 ||
+      p.x > WORLD.x1 - 4 ||
+      p.z < WORLD.z0 + 4 ||
+      p.z > WORLD.z1 - 4;
   if (out) {
-    toast("NOWHERE TO GO<small>Too far out to walk anywhere from here — fly on</small>", 2400);
+    toast(
+      "NOWHERE TO GO<small>Too far out to walk anywhere from here — fly on</small>",
+      2400,
+    );
     return;
   }
   v.speed = 0;
@@ -3941,7 +4122,11 @@ function crashPlane(v, res) {
     sfx.splash(Math.min(14, 6 + sp * 0.2));
     lastSplashAt = performance.now();
     forgetPlane(v);
-    sinkMesh(v.mesh, Math.sin(v.heading) * sp * 0.25, Math.cos(v.heading) * sp * 0.25);
+    sinkMesh(
+      v.mesh,
+      Math.sin(v.heading) * sp * 0.25,
+      Math.cos(v.heading) * sp * 0.25,
+    );
     v.speed = 0;
     if (res.ditch) {
       // rolled slowly off the edge into the sea: you swim clear as it goes down
@@ -3951,7 +4136,11 @@ function crashPlane(v, res) {
       blob.setEnabled(true);
       gun.setEnabled(weapon === "gun");
       camera.minZ = realm ? 0.2 : 0.12;
-      pos.set(p.x - Math.cos(v.heading) * (S.hw + 1.5), 0, p.z + Math.sin(v.heading) * (S.hw + 1.5));
+      pos.set(
+        p.x - Math.cos(v.heading) * (S.hw + 1.5),
+        0,
+        p.z + Math.sin(v.heading) * (S.hw + 1.5),
+      );
       vy = 0;
       onGround = true;
       facing = v.heading;
@@ -4002,7 +4191,12 @@ async function planeWarp(entering) {
   fadeEl.classList.add("on");
   await wait(380);
   if (entering) {
-    showRealmLoading("THE HIMALAYAS", himalayaBuilt() ? "Sagarmatha · flying in over the pass" : "Sagarmatha · flying in over the pass · building the range");
+    showRealmLoading(
+      "THE HIMALAYAS",
+      himalayaBuilt()
+        ? "Sagarmatha · flying in over the pass"
+        : "Sagarmatha · flying in over the pass · building the range",
+    );
     await wait(60);
     await buildHimalaya((pr, label) => setRealmProgress(pr * 0.9, label));
   } else {
@@ -4024,20 +4218,30 @@ async function planeWarp(entering) {
     if (entering) {
       const x = HIM.x + VALLEY_IN.u,
         z = HIM.z + VALLEY_IN.v;
-      warpPlane(v, x, z, Math.atan2(EVEREST_L.u - VALLEY_IN.u, EVEREST_L.v - VALLEY_IN.v));
+      warpPlane(
+        v,
+        x,
+        z,
+        Math.atan2(EVEREST_L.u - VALLEY_IN.u, EVEREST_L.v - VALLEY_IN.v),
+      );
     } else warpPlane(v, WORLD_GATE.x, WORLD.z1 - 260, Math.PI);
   }
   applyTimeOfDay();
   updateCamera(1);
   const t0 = performance.now();
   while (!scene.isReady() && performance.now() - t0 < 9000) {
-    setRealmProgress(0.9 + 0.1 * Math.min(1, (performance.now() - t0) / 9000), entering ? "Into the thin air" : "");
+    setRealmProgress(
+      0.9 + 0.1 * Math.min(1, (performance.now() - t0) / 9000),
+      entering ? "Into the thin air" : "",
+    );
     await wait(120);
   }
   setRealmProgress(1, "");
   await wait(150);
   hideRealmLoading();
-  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  await new Promise((r) =>
+    requestAnimationFrame(() => requestAnimationFrame(r)),
+  );
   fadeEl.classList.remove("on");
   homeBusy = false;
   toast(
@@ -4094,7 +4298,11 @@ function ejectFrom(v) {
   camera.minZ = realm ? 0.2 : 0.12;
   // out through the canopy: above the plane, clear of its tail
   const up = U.y > 0.2 ? U : new V3(0, 1, 0);
-  pos.set(p.x + up.x * (v.spec.camH + 1.5), p.y + up.y * (v.spec.camH + 1.5), p.z + up.z * (v.spec.camH + 1.5));
+  pos.set(
+    p.x + up.x * (v.spec.camH + 1.5),
+    p.y + up.y * (v.spec.camH + 1.5),
+    p.z + up.z * (v.spec.camH + 1.5),
+  );
   vy = 14 + Math.max(0, F.y * sp * 0.3);
   onGround = false;
   airVel.x = F.x * sp * 0.3 || 0.01;
@@ -4105,7 +4313,10 @@ function ejectFrom(v) {
   chute = { t: 0, open: false };
   shake = Math.max(shake, 0.35);
   sfx.explosion(25, 0.3, 0); // the seat's charge
-  toast("EJECTED<small>The parachute opens in a moment — <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> to steer it down</small>", 3000);
+  toast(
+    "EJECTED<small>The parachute opens in a moment — <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> to steer it down</small>",
+    3000,
+  );
   // the plane flies on without you, and not for long
   v.locked = true;
   v.throttle = Math.max(v.throttle, 0.5);
@@ -4155,7 +4366,16 @@ function updateGhosts(dt) {
 let canopy = null;
 function canopyMesh() {
   if (canopy) return canopy;
-  const top = MB.CreateSphere("chute", { diameter: 2, segments: 12, slice: 0.5, sideOrientation: BABYLON.Mesh.DOUBLESIDE }, scene);
+  const top = MB.CreateSphere(
+    "chute",
+    {
+      diameter: 2,
+      segments: 12,
+      slice: 0.5,
+      sideOrientation: BABYLON.Mesh.DOUBLESIDE,
+    },
+    scene,
+  );
   top.scaling.set(3.2, 1.3, 2.6);
   top.position.y = 5.2;
   const cm = litMat("chuteM", hex("#e8562a"), 0.05);
@@ -4163,8 +4383,17 @@ function canopyMesh() {
   top.material = cm;
   const lineM = litMat("chuteLineM", hex("#e6e2d6"), 0.05);
   const parts = [top];
-  for (const [x, z] of [[-2.8, -1.6], [2.8, -1.6], [-2.8, 1.6], [2.8, 1.6]]) {
-    const l = MB.CreateCylinder("chuteLine", { height: 1, diameter: 0.03, tessellation: 4 }, scene);
+  for (const [x, z] of [
+    [-2.8, -1.6],
+    [2.8, -1.6],
+    [-2.8, 1.6],
+    [2.8, 1.6],
+  ]) {
+    const l = MB.CreateCylinder(
+      "chuteLine",
+      { height: 1, diameter: 0.03, tessellation: 4 },
+      scene,
+    );
     const a = new V3(0, 1.7, 0),
       b = new V3(x, 5.2, z);
     l.scaling.y = V3.Distance(a, b);
@@ -4228,7 +4457,10 @@ async function planeRealm(entering) {
     homeBusy = true;
     fadeEl.classList.add("on");
     await wait(380);
-    showRealmLoading("THE HIMALAYAS", "Sagarmatha · the roof of the world · building the range");
+    showRealmLoading(
+      "THE HIMALAYAS",
+      "Sagarmatha · the roof of the world · building the range",
+    );
     await wait(60);
     await buildHimalaya((pr, label) => setRealmProgress(pr * 0.9, label));
   } else {
@@ -4249,13 +4481,18 @@ async function planeRealm(entering) {
   if (build) {
     const t0 = performance.now();
     while (!scene.isReady() && performance.now() - t0 < 9000) {
-      setRealmProgress(0.9 + 0.1 * Math.min(1, (performance.now() - t0) / 9000), "Into the thin air");
+      setRealmProgress(
+        0.9 + 0.1 * Math.min(1, (performance.now() - t0) / 9000),
+        "Into the thin air",
+      );
       await wait(120);
     }
     setRealmProgress(1, "");
     await wait(150);
     hideRealmLoading();
-    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    await new Promise((r) =>
+      requestAnimationFrame(() => requestAnimationFrame(r)),
+    );
     fadeEl.classList.remove("on");
     homeBusy = false;
   } else {
@@ -4294,7 +4531,10 @@ function planeCamera(dt) {
     pitch += (clamp(0.16 - fp * 0.8, -0.8, 1.1) - pitch) * k;
   }
   pitch = clamp(pitch, -0.9, 1.25);
-  const d = S.camDist * (camDist / 6) * (1 + 0.2 * clamp((v.speed - S.stall) / S.vmax, 0, 1)),
+  const d =
+      S.camDist *
+      (camDist / 6) *
+      (1 + 0.2 * clamp((v.speed - S.stall) / S.vmax, 0, 1)),
     cp = Math.cos(pitch);
   const wx = -Math.sin(yaw) * cp * d,
     wy = Math.sin(pitch) * d,
@@ -4319,14 +4559,20 @@ function planeCamera(dt) {
   camBase.copyFrom(camera.position);
   if (shake > 0.001) {
     const s2 = shake * shake * 0.8;
-    camera.position.addInPlaceFromFloats((Math.random() - 0.5) * s2, (Math.random() - 0.5) * s2, (Math.random() - 0.5) * s2);
+    camera.position.addInPlaceFromFloats(
+      (Math.random() - 0.5) * s2,
+      (Math.random() - 0.5) * s2,
+      (Math.random() - 0.5) * s2,
+    );
     shake = Math.max(0, shake - dt * 1.6);
   }
   const ah = S.hd * 0.8;
   camTarget.set(tx + F.x * ah, ty + F.y * ah, tz + F.z * ah);
   camera.setTarget(camTarget);
   keepCameraLevel();
-  camera.fov += (1.0 + 0.16 * clamp((v.speed - 30) / 160, 0, 1) - camera.fov) * Math.min(1, dt * 2);
+  camera.fov +=
+    (1.0 + 0.16 * clamp((v.speed - 30) / 160, 0, 1) - camera.fov) *
+    Math.min(1, dt * 2);
 }
 
 // ---------------------------------------------------------------- shooting
@@ -4423,8 +4669,7 @@ function groundHit(o, d, tmin, tmax) {
     return tg > tmin && tg < tmax ? tg : null;
   }
   // march along the ray, then refine the crossing
-  const above = (t) =>
-    o.y + d.y * t - terrainH(o.x + d.x * t, o.z + d.z * t);
+  const above = (t) => o.y + d.y * t - terrainH(o.x + d.x * t, o.z + d.z * t);
   const end = Math.min(tmax, 600);
   let ta = tmin,
     fa = above(ta);
@@ -4665,7 +4910,8 @@ function panOf(x, z) {
 // up to someone (at most one every few seconds, so a crowd isn't a chorus).
 let nextTalkAt = 0;
 pedHooks.onDown = (p, force) => {
-  if (!p.ko) sfx.npcDeath(Math.hypot(p.x - pos.x, p.z - pos.z), panOf(p.x, p.z)); // (a knockout isn't a death)
+  if (!p.ko)
+    sfx.npcDeath(Math.hypot(p.x - pos.x, p.z - pos.z), panOf(p.x, p.z)); // (a knockout isn't a death)
   missionOnPedDown(p, force);
 };
 pedHooks.onNear = (p, d) => {
@@ -4836,7 +5082,9 @@ function damageTraffic(t) {
 function aimRay() {
   const o = camera.position.clone();
   const d = camera.getDirection(BABYLON.Axis.Z).normalize();
-  const tmin = fpActive() ? 0.15 : Math.max(0.3, V3.Dot(camTarget.subtract(o), d) + 0.5);
+  const tmin = fpActive()
+    ? 0.15
+    : Math.max(0.3, V3.Dot(camTarget.subtract(o), d) + 0.5);
   return { o, d, tmin };
 }
 let aimElev = 0;
@@ -4848,9 +5096,14 @@ function poseToward(x, y, z, dt = 1) {
   // model's is), so turn a touch further left for its barrel — not the chest —
   // to line up with the target
   const hd = Math.max(0.5, Math.hypot(dx, dz));
-  const want = Math.atan2(dx, dz) - Math.asin(Math.min(0.9, (hero ? hero.shoulderX : 0.33) / hd));
+  const want =
+    Math.atan2(dx, dz) -
+    Math.asin(Math.min(0.9, (hero ? hero.shoulderX : 0.33) / hd));
   facing += angDiff(want, facing) * Math.min(1, dt * 20);
-  aimElev = Math.atan2(y - (pos.y + (hero ? hero.shoulderY : 1.46)), Math.max(0.5, Math.hypot(dx, dz)));
+  aimElev = Math.atan2(
+    y - (pos.y + (hero ? hero.shoulderY : 1.46)),
+    Math.max(0.5, Math.hypot(dx, dz)),
+  );
 }
 
 let shotCooldown = 0;
@@ -4952,30 +5205,79 @@ const vmPart = (m, mat, parent, x, y, z) => {
 function makeVmArm(side) {
   const sh = pivot(vmRoot, side * 0.2, -0.24, 0);
   const upper = vmPart(
-    MB.CreateCapsule("vmSleeve", { radius: 0.075, height: 0.36, tessellation: 12, subdivisions: 2 }, scene),
-    jacketMat, sh, 0, 0, 0.14,
+    MB.CreateCapsule(
+      "vmSleeve",
+      { radius: 0.075, height: 0.36, tessellation: 12, subdivisions: 2 },
+      scene,
+    ),
+    jacketMat,
+    sh,
+    0,
+    0,
+    0.14,
   );
   upper.rotation.x = Math.PI / 2;
   const el = pivot(sh, 0, 0, 0.3);
   const fore = vmPart(
-    MB.CreateCapsule("vmFore", { radius: 0.062, height: 0.32, tessellation: 12, subdivisions: 2 }, scene),
-    jacketMat, el, 0, 0, 0.13,
+    MB.CreateCapsule(
+      "vmFore",
+      { radius: 0.062, height: 0.32, tessellation: 12, subdivisions: 2 },
+      scene,
+    ),
+    jacketMat,
+    el,
+    0,
+    0,
+    0.13,
   );
   fore.rotation.x = Math.PI / 2;
   const cuff = vmPart(
-    MB.CreateCylinder("vmCuff", { diameter: 0.135, height: 0.05, tessellation: 14 }, scene),
-    trimMat, el, 0, 0, 0.26,
+    MB.CreateCylinder(
+      "vmCuff",
+      { diameter: 0.135, height: 0.05, tessellation: 14 },
+      scene,
+    ),
+    trimMat,
+    el,
+    0,
+    0,
+    0.26,
   );
   cuff.rotation.x = Math.PI / 2;
-  const fist = vmPart(MB.CreateSphere("vmFist", { diameter: 0.115, segments: 12 }, scene), gloveMat, el, 0, -0.005, 0.32);
+  const fist = vmPart(
+    MB.CreateSphere("vmFist", { diameter: 0.115, segments: 12 }, scene),
+    gloveMat,
+    el,
+    0,
+    -0.005,
+    0.32,
+  );
   fist.scaling.set(0.88, 0.8, 1.15);
   // knuckle ridge so the fist reads as a hand, not a ball
-  const kn = vmPart(MB.CreateCapsule("vmKnuckle", { radius: 0.024, height: 0.1, tessellation: 8 }, scene), gloveMat, el, 0, 0.012, 0.365);
+  const kn = vmPart(
+    MB.CreateCapsule(
+      "vmKnuckle",
+      { radius: 0.024, height: 0.1, tessellation: 8 },
+      scene,
+    ),
+    gloveMat,
+    el,
+    0,
+    0.012,
+    0.365,
+  );
   kn.rotation.z = Math.PI / 2;
   const hand = pivot(el, 0, 0, 0.36); // where a web leaves the wrist
   sh.setEnabled(false);
   // cur: the pose it's easing through; up: 0 lowered out of view … 1 raised
-  return { side, sh, el, hand, up: 0, cur: { yaw: 0, pitch: 0, bend: 0, x: 0, y: 0, z: 0 } };
+  return {
+    side,
+    sh,
+    el,
+    hand,
+    up: 0,
+    cur: { yaw: 0, pitch: 0, bend: 0, x: 0, y: 0, z: 0 },
+  };
 }
 const vmL = makeVmArm(-1),
   vmR = makeVmArm(1);
@@ -4986,7 +5288,14 @@ for (const [w, h, d, x, y, z, rx] of [
   [0.044, 0.13, 0.058, 0, 0.0, 0.31, 0.22],
   [0.02, 0.018, 0.03, 0, 0.11, 0.48, 0], // front sight
 ]) {
-  const b = vmPart(MB.CreateBox("vmGunPart", { width: w, height: h, depth: d }, scene), gunMat, vmGun, x, y, z);
+  const b = vmPart(
+    MB.CreateBox("vmGunPart", { width: w, height: h, depth: d }, scene),
+    gunMat,
+    vmGun,
+    x,
+    y,
+    z,
+  );
   b.rotation.x = rx;
 }
 const vmMuzzle = pivot(vmGun, 0, 0.068, 0.52);
@@ -5002,7 +5311,8 @@ const _vmd = new V3(),
 // World position of a view-model node this frame (camera + chain forced current).
 function vmWorld(node) {
   camera.computeWorldMatrix(true);
-  for (const n of [vmRoot, vmR.sh, vmR.el, vmL.sh, vmL.el, vmGun, node]) n.computeWorldMatrix(true);
+  for (const n of [vmRoot, vmR.sh, vmR.el, vmL.sh, vmL.el, vmGun, node])
+    n.computeWorldMatrix(true);
   return node.getAbsolutePosition();
 }
 // Pose that reaches from the shoulder toward a world point (clamped so the arm
@@ -5011,7 +5321,11 @@ function vmReach(arm, x, y, z, out) {
   _vmd.set(x - camera.position.x, y - camera.position.y, z - camera.position.z);
   V3.TransformNormalToRef(_vmd, camera.getViewMatrix(), _vmc);
   const cz = Math.max(_vmc.z, 0.35 * Math.hypot(_vmc.x, _vmc.y, _vmc.z));
-  out.yaw = clamp(Math.atan2(_vmc.x, cz), arm.side > 0 ? -0.25 : -0.95, arm.side > 0 ? 0.95 : 0.25);
+  out.yaw = clamp(
+    Math.atan2(_vmc.x, cz),
+    arm.side > 0 ? -0.25 : -0.95,
+    arm.side > 0 ? 0.95 : 0.25,
+  );
   out.pitch = clamp(Math.atan2(_vmc.y, Math.hypot(_vmc.x, cz)), -0.35, 1.2);
   out.bend = 0;
   out.x = arm.side * 0.22;
@@ -5067,14 +5381,24 @@ function updateViewModel(dt) {
   let tL = null,
     tR = null;
   const w = swing || zip;
-  const gunUp = weapon === "gun" && !swimming && downTimer <= 0 && (aiming || firing || aimTimer > 0);
+  const gunUp =
+    weapon === "gun" &&
+    !swimming &&
+    downTimer <= 0 &&
+    (aiming || firing || aimTimer > 0);
   if (w) {
     if (w.arm === armL) tL = vmReach(vmL, w.ax, w.ay, w.az, _tL);
     else tR = vmReach(vmR, w.ax, w.ay, w.az, _tR);
   } else if (ropeFx && ropeFx.kind === "miss") {
     // missed web: the right wrist flicks up and forward
     const c = camera.position;
-    tR = vmReach(vmR, c.x + ropeFx.dx * 20, c.y + ropeFx.dy * 20, c.z + ropeFx.dz * 20, _tR);
+    tR = vmReach(
+      vmR,
+      c.x + ropeFx.dx * 20,
+      c.y + ropeFx.dy * 20,
+      c.z + ropeFx.dz * 20,
+      _tR,
+    );
   }
   const mv = !w && !gunUp ? meleeView() : null;
   if (mv) {
@@ -5117,7 +5441,8 @@ function updateViewModel(dt) {
     }
     if (t) {
       const c = a.cur;
-      if (!a.sh.isEnabled()) Object.assign(c, t); // rise straight into the new pose
+      if (!a.sh.isEnabled())
+        Object.assign(c, t); // rise straight into the new pose
       else {
         c.yaw += (t.yaw - c.yaw) * kP;
         c.pitch += (t.pitch - c.pitch) * kP;
@@ -5155,8 +5480,10 @@ function updateFirstPersonCamera(dt) {
   if (downTimer > 0) eye = 0.35;
   eye -= landT * 0.32; // landing crouch
   fpEye += (eye - fpEye) * (1 - Math.exp(-dt * 10));
-  const footY = airborne || visY === null || Math.abs(visY - pos.y) > 1 ? pos.y : visY;
-  const bob = airborne || swimming ? 0 : Math.abs(Math.cos(walkPhase)) * 0.04 * moveAmt;
+  const footY =
+    airborne || visY === null || Math.abs(visY - pos.y) > 1 ? pos.y : visY;
+  const bob =
+    airborne || swimming ? 0 : Math.abs(Math.cos(walkPhase)) * 0.04 * moveAmt;
   camera.position.set(pos.x, footY + fpEye + bob + meleeEyeY(), pos.z);
   camTarget.copyFrom(camera.position);
   // keep the chase camera's state in step, so V back out blends smoothly
@@ -5174,7 +5501,9 @@ function updateFirstPersonCamera(dt) {
     );
     shake = Math.max(0, shake - dt * 1.6);
   }
-  const fovT = aiming ? 0.62 : 1.05 + clamp((airborne ? sp : 0) / SWING_MAX, 0, 1) * 0.25;
+  const fovT = aiming
+    ? 0.62
+    : 1.05 + clamp((airborne ? sp : 0) / SWING_MAX, 0, 1) * 0.25;
   camera.fov += (fovT - camera.fov) * (1 - Math.exp(-dt * fovRate()));
 }
 
@@ -5253,7 +5582,17 @@ function armRoom(ox, oy, oz, dx, dy, dz, dist, m, big) {
 }
 // ... from the camera pivot
 function camProbe(dx, dy, dz, dist, m, big) {
-  return armRoom(camTarget.x, camTarget.y, camTarget.z, dx, dy, dz, dist, m, big);
+  return armRoom(
+    camTarget.x,
+    camTarget.y,
+    camTarget.z,
+    dx,
+    dy,
+    dz,
+    dist,
+    m,
+    big,
+  );
 }
 // Falling, the camera drops onto the roofs behind you at 30 m/s and more:
 // waiting until it's in one meant jumping ~10 m closer in a single frame.
@@ -5351,7 +5690,8 @@ function armClear(tp, dist) {
   for (let s = 0.8; s <= dist + 0.01; s += 0.6) {
     const x = camTarget.x + dx * s,
       z = camTarget.z + dz * s;
-    if (camTarget.y + dy * s < terrainH(x, z) + 0.7) return Math.max(0, s - 0.6);
+    if (camTarget.y + dy * s < terrainH(x, z) + 0.7)
+      return Math.max(0, s - 0.6);
   }
   return dist;
 }
@@ -5451,18 +5791,21 @@ function updateCamera(dt) {
   // fall is followed exactly and only changes of speed are softened.)
   const fdy = dt > 0 ? (pos.y - camPrevY) / dt : 0;
   camPrevY = pos.y;
-  if (Math.abs(fdy) > 80) camVyS = 0; // teleported / respawned
+  if (Math.abs(fdy) > 80)
+    camVyS = 0; // teleported / respawned
   else camVyS += (fdy - camVyS) * (1 - Math.exp(-dt * 10));
   if (airborne) {
     // feed forward only the part of the speed the body really has this frame
     // (a sudden stop / reversal must not carry the pivot past the body)
-    const ff = camVyS * fdy > 0 ? (Math.abs(camVyS) < Math.abs(fdy) ? camVyS : fdy) : 0;
+    const ff =
+      camVyS * fdy > 0 ? (Math.abs(camVyS) < Math.abs(fdy) ? camVyS : fdy) : 0;
     camPivotY += ff * dt;
     camPivotY += (pos.y - camPivotY) * (1 - Math.exp(-dt * 5));
     camPivotY = clamp(camPivotY, pos.y - 2.5, pos.y + 2.5);
   } else {
     // on foot, follow the step-smoothed height (never a stale one: in a car, or far off)
-    const footY = !vehicle && visY !== null && Math.abs(visY - pos.y) < 1 ? visY : pos.y;
+    const footY =
+      !vehicle && visY !== null && Math.abs(visY - pos.y) < 1 ? visY : pos.y;
     // (softer just after a swing, so landing settles instead of jolting)
     const kf = vehicle ? 20 : 20 - 12 * swingCam;
     camPivotY += (footY - camPivotY) * (1 - Math.exp(-dt * kf));
@@ -5486,7 +5829,8 @@ function updateCamera(dt) {
     rz = -Math.sin(yaw);
   const sideMax = Math.max(
     0,
-    firstSolid(pos.x, py + h, pos.z, rx, 0, rz, 0.15, side + 0.4, 0.18, big) - 0.22,
+    firstSolid(pos.x, py + h, pos.z, rx, 0, rz, 0.15, side + 0.4, 0.18, big) -
+      0.22,
   );
   side = Math.min(side, sideMax);
   camSide += (side - camSide) * (1 - Math.exp(-dt * 10));
@@ -5612,7 +5956,8 @@ function updateCamera(dt) {
       want = tp - p;
       if (armClear(tp, dist) >= dist) break;
     }
-    terrRaise += (want - terrRaise) * Math.min(1, dt * (want > terrRaise ? 9 : 2));
+    terrRaise +=
+      (want - terrRaise) * Math.min(1, dt * (want > terrRaise ? 9 : 2));
     p = Math.min(1.1, p + terrRaise);
     // ...and come in closer if the snow's still in the way
     terrD = armClear(p, dist);
@@ -5688,7 +6033,8 @@ function updateCamera(dt) {
     let len = wl,
       elev = Math.atan2(wy, Math.hypot(wx, wz)),
       az = Math.atan2(wx, wz);
-    if (ol < 0.05) camP0 = p0; // (coming out of first person: start in place)
+    if (ol < 0.05)
+      camP0 = p0; // (coming out of first person: start in place)
     else {
       const oe = Math.atan2(camOff.y, Math.hypot(camOff.x, camOff.z)),
         oa = Math.atan2(camOff.x, camOff.z);
@@ -5705,17 +6051,28 @@ function updateCamera(dt) {
     if (falling) {
       // come in ahead of the roofs, never faster than FALL_ZOOM_MAX
       fallClock += dt;
-      const room = Math.max(CLOSEST, fallRoom(v, ux, uy, uz, Math.max(dist, len), m));
+      const room = Math.max(
+        CLOSEST,
+        fallRoom(v, ux, uy, uz, Math.max(dist, len), m),
+      );
       len = Math.max(Math.min(len, room), ol - FALL_ZOOM_MAX * dt);
       camOcc = Math.min(camOcc, len);
     }
-    camP.set(camTarget.x + ux * len, camTarget.y + uy * len, camTarget.z + uz * len);
+    camP.set(
+      camTarget.x + ux * len,
+      camTarget.y + uy * len,
+      camTarget.z + uz * len,
+    );
     // never inside a building: come in along the line the camera is really on,
     // so the view gets closer but doesn't tip
     if (!falling && pointBlocked(camP.x, camP.y, camP.z, 0.25, big)) {
       len = camProbe(ux, uy, uz, len, Math.max(m, 0.25), big);
       camOcc = Math.min(camOcc, len);
-      camP.set(camTarget.x + ux * len, camTarget.y + uy * len, camTarget.z + uz * len);
+      camP.set(
+        camTarget.x + ux * len,
+        camTarget.y + uy * len,
+        camTarget.z + uz * len,
+      );
     }
   } else {
     camP0 = p0;
@@ -5729,14 +6086,41 @@ function updateCamera(dt) {
   // last line of defence: never leave the camera inside a building — pull it
   // in along the view line to the probed free distance
   // (the swing camera has already done this, along its own line)
-  if (!home && !riding && pointBlocked(camera.position.x, camera.position.y, camera.position.z, 0.12, big)) {
-    camera.position.set(camTarget.x + dx * d, camTarget.y + dy * d + camLift, camTarget.z + dz * d);
-    if (pointBlocked(camera.position.x, camera.position.y, camera.position.z, 0.12, big))
-      camera.position.set(camTarget.x + dx * d, camTarget.y + dy * d, camTarget.z + dz * d);
+  if (
+    !home &&
+    !riding &&
+    pointBlocked(
+      camera.position.x,
+      camera.position.y,
+      camera.position.z,
+      0.12,
+      big,
+    )
+  ) {
+    camera.position.set(
+      camTarget.x + dx * d,
+      camTarget.y + dy * d + camLift,
+      camTarget.z + dz * d,
+    );
+    if (
+      pointBlocked(
+        camera.position.x,
+        camera.position.y,
+        camera.position.z,
+        0.12,
+        big,
+      )
+    )
+      camera.position.set(
+        camTarget.x + dx * d,
+        camTarget.y + dy * d,
+        camTarget.z + dz * d,
+      );
     camOcc = Math.min(camOcc, d);
   }
   {
-    const gy = landH(camera.position.x, camera.position.z) + (realm ? 0.6 : 0.15); // last-resort only
+    const gy =
+      landH(camera.position.x, camera.position.z) + (realm ? 0.6 : 0.15); // last-resort only
     if (camera.position.y < gy) camera.position.y = gy;
   }
   // remember where the camera sits before the shake is added, so next frame
@@ -5811,9 +6195,15 @@ const DISTRICTS = {
   bridge: ["THE BRIDGE", "Over the bay"],
   london: ["LONDON", "Mind the maze of streets"],
   kathmandu: ["KATHMANDU", "Alleys, temples and the old Palace Square"],
-  swayambhu: ["SWAYAMBHU", "The great stupa on the forest hill — keep to the stairs"],
+  swayambhu: [
+    "SWAYAMBHU",
+    "The great stupa on the forest hill — keep to the stairs",
+  ],
   river: ["THE THAMES", "Crossing the river"],
-  himalaya: ["THE HIMALAYAS", "Everest base camp — yetis roam the ice beyond the camp"],
+  himalaya: [
+    "THE HIMALAYAS",
+    "Everest base camp — yetis roam the ice beyond the camp",
+  ],
 };
 let curDistrict = null,
   districtTimer = null,
@@ -5850,7 +6240,10 @@ function updateSprintTip(dt, walking, running) {
   walkStreak = walking ? walkStreak + dt : 0;
   if (walkStreak >= 3) {
     markSprintTip();
-    toast("HOLD SHIFT TO SPRINT<small>Keep Shift held while walking to run faster</small>", 5000);
+    toast(
+      "HOLD SHIFT TO SPRINT<small>Keep Shift held while walking to run faster</small>",
+      5000,
+    );
   }
 }
 
@@ -5865,7 +6258,14 @@ function updateSound(dt) {
   if (vehicle && vehicle.kind === "plane") {
     const vs = specOf(vehicle);
     if (vehicle.crashT === undefined)
-      veh = { name: vs.name, speed: vehicle.speed, max: vs.vmax, throttle: vehicle.throttle, boost: vehicle.boosting, plane: true };
+      veh = {
+        name: vs.name,
+        speed: vehicle.speed,
+        max: vs.vmax,
+        throttle: vehicle.throttle,
+        boost: vehicle.boosting,
+        plane: true,
+      };
   } else if (vehicle) {
     const vs = specOf(vehicle);
     const fwd = keys.KeyW || keys.ArrowUp,
@@ -5885,7 +6285,10 @@ function updateSound(dt) {
   // up in the mountains the wind never stops (gusting)
   if (realm) {
     const t = performance.now() / 1000;
-    windSpeed = Math.max(windSpeed, 13 + 7 * Math.sin(t * 0.37) * Math.sin(t * 0.13 + 1));
+    windSpeed = Math.max(
+      windSpeed,
+      13 + 7 * Math.sin(t * 0.37) * Math.sin(t * 0.13 + 1),
+    );
   }
   let traf = null;
   if (!home) {
@@ -5932,7 +6335,9 @@ function updateHud(dt) {
       d = Math.hypot(dx, dz);
     let rel = Math.atan2(dx, dz) - yaw;
     rel = Math.atan2(Math.sin(rel), Math.cos(rel));
-    const arrow = ["↑", "↗", "→", "↘", "↓", "↙", "←", "↖"][(Math.round(rel / (Math.PI / 4)) + 8) % 8];
+    const arrow = ["↑", "↗", "→", "↘", "↓", "↙", "←", "↖"][
+      (Math.round(rel / (Math.PI / 4)) + 8) % 8
+    ];
     loc = `Altitude ${altitudeAt(pos.y).toLocaleString()} m · ${o.label} ${arrow} ${d > 1000 ? (d / 1000).toFixed(1) + " km" : Math.round(d) + " m"}`;
   }
   if (vehicle && vehicle.kind === "plane" && vehicle.crashT === undefined) {
@@ -5942,7 +6347,9 @@ function updateHud(dt) {
     loc =
       `Altitude ${alt.toLocaleString()} m · ${v.onGround ? "on the ground" : agl.toLocaleString() + " m above the ground"} · Throttle ${Math.round(v.throttle * 100)}%` +
       (v.boosting ? " · AFTERBURNER" : "") +
-      (v.stall ? ' · <b style="color:#ff6a55">STALL — nose down, more throttle</b>' : "");
+      (v.stall
+        ? ' · <b style="color:#ff6a55">STALL — nose down, more throttle</b>'
+        : "");
   }
   if (!loc && !vehicle && aboveGround() > 8 && onGround) loc = "Rooftop";
   if (!loc && !vehicle && swimming)
@@ -5975,11 +6382,11 @@ function updateHud(dt) {
     ? curDistrict
     : realm
       ? "himalaya"
-    : seaAt(pos.x, pos.z)
-      ? onBridge(pos.x, pos.z) && !vehicleIsBoat()
-        ? "bridge"
-        : "sea"
-      : districtAt(pos.x, pos.z);
+      : seaAt(pos.x, pos.z)
+        ? onBridge(pos.x, pos.z) && !vehicleIsBoat()
+          ? "bridge"
+          : "sea"
+        : districtAt(pos.x, pos.z);
   if (dname !== curDistrict) {
     curDistrict = dname;
     const [t, s] = DISTRICTS[dname];
@@ -6001,7 +6408,8 @@ function updateHud(dt) {
           : v.onGround
             ? `<kbd>A</kbd><kbd>D</kbd> steer · <kbd>↑</kbd> lift the nose past ${Math.round(v.spec.vRot * 3.6)} km/h · <kbd>Space</kbd> brakes`
             : "<kbd>W</kbd><kbd>S</kbd> throttle · <kbd>↑</kbd><kbd>↓</kbd> nose up / down · <kbd>A</kbd><kbd>D</kbd> bank" +
-              (v.spec.boostK ? " · <kbd>Shift</kbd> afterburner" : "") + " · <kbd>E</kbd> eject";
+              (v.spec.boostK ? " · <kbd>Shift</kbd> afterburner" : "") +
+              " · <kbd>E</kbd> eject";
   } else if (vehicle) pr = "<kbd>E</kbd> Get out";
   else if (swing)
     pr =
@@ -6043,8 +6451,15 @@ const cityMap = makeCityMap({
   landH,
   edges,
   buildings: mapBuildings,
-  parks: (landmarks.londonSquares || []).map((s) => ({ x: s.x, z: s.z, r: s.r - 1 })),
-  squares: [...(landmarks.ktmSquares || []), ...(landmarks.ktmDurbar ? [landmarks.ktmDurbar] : [])].map((q) => ({ x: q.x, z: q.z, r: q.r + 2 })),
+  parks: (landmarks.londonSquares || []).map((s) => ({
+    x: s.x,
+    z: s.z,
+    r: s.r - 1,
+  })),
+  squares: [
+    ...(landmarks.ktmSquares || []),
+    ...(landmarks.ktmDurbar ? [landmarks.ktmDurbar] : []),
+  ].map((q) => ({ x: q.x, z: q.z, r: q.r + 2 })),
   river,
   riverW: RW * 2,
 });
@@ -6053,7 +6468,10 @@ const baked = bakeCityMap(cityMap);
   // doors you can go in: orange for buildings, blue for homes
   const c = baked.getContext("2d");
   for (const b of mapBuildings)
-    for (const [door, r, colour] of [[b.door, 3.2, "#d9760b"], [b.homeDoor, 1.8, "#2b8fd0"]]) {
+    for (const [door, r, colour] of [
+      [b.door, 3.2, "#d9760b"],
+      [b.homeDoor, 1.8, "#2b8fd0"],
+    ]) {
       if (!door) continue;
       const [x, y] = cityMap.toMap(door[0], door[1]);
       c.beginPath();
@@ -6077,7 +6495,8 @@ function drawMinimap() {
   if (home) return;
   {
     const v = playerVel();
-    miniZoom += (clamp(1 - Math.hypot(v.x, v.z) / 85, 0.55, 0.9) - miniZoom) * 0.05;
+    miniZoom +=
+      (clamp(1 - Math.hypot(v.x, v.z) / 85, 0.55, 0.9) - miniZoom) * 0.05;
   }
   const msc = realm ? 1.5 : miniZoom; // (the mountain map is 8 m to a pixel: zoomed in)
   const W = MINI,
@@ -6100,9 +6519,22 @@ function drawMinimap() {
   // only the patch of the baked map around the player (not the whole image every frame)
   {
     const r = Math.ceil((R / msc) * 1.42) + 2;
-    const sx0 = Math.max(0, Math.floor(px - r)), sz0 = Math.max(0, Math.floor(pz - r));
-    const sx1 = Math.min(mapImg.width, Math.ceil(px + r)), sz1 = Math.min(mapImg.height, Math.ceil(pz + r));
-    if (sx1 > sx0 && sz1 > sz0) mctx.drawImage(mapImg, sx0, sz0, sx1 - sx0, sz1 - sz0, sx0 - px, sz0 - pz, sx1 - sx0, sz1 - sz0);
+    const sx0 = Math.max(0, Math.floor(px - r)),
+      sz0 = Math.max(0, Math.floor(pz - r));
+    const sx1 = Math.min(mapImg.width, Math.ceil(px + r)),
+      sz1 = Math.min(mapImg.height, Math.ceil(pz + r));
+    if (sx1 > sx0 && sz1 > sz0)
+      mctx.drawImage(
+        mapImg,
+        sx0,
+        sz0,
+        sx1 - sx0,
+        sz1 - sz0,
+        sx0 - px,
+        sz0 - pz,
+        sx1 - sx0,
+        sz1 - sz0,
+      );
     if (state.night) {
       // (not so bright at night)
       mctx.fillStyle = "rgba(14, 24, 62, 0.34)";
@@ -6116,7 +6548,10 @@ function drawMinimap() {
     const trace = () => {
       mctx.beginPath();
       mctx.moveTo(0, 0);
-      for (const [x, z] of [[nav.x, nav.z], ...pts.slice(nav.i + 1, nav.i + 1 + 400)]) {
+      for (const [x, z] of [
+        [nav.x, nav.z],
+        ...pts.slice(nav.i + 1, nav.i + 1 + 400),
+      ]) {
         const [tx, tz] = toMap(x, z);
         mctx.lineTo(tx - px, tz - pz);
       }
@@ -6287,7 +6722,11 @@ const navState = {
   },
   // no following roads up in the mountains, or in a plane, a boat or a parachute
   get straight() {
-    return realm || !!chute || (!!vehicle && (vehicle.kind === "plane" || vehicle.kind === "boat"));
+    return (
+      realm ||
+      !!chute ||
+      (!!vehicle && (vehicle.kind === "plane" || vehicle.kind === "boat"))
+    );
   },
 };
 let navRealm = false;
@@ -6304,8 +6743,13 @@ function updateNav(dt) {
   const what = updateNavigation(dt, navState);
   if (what && going) {
     const small = document.createElement("small");
-    small.textContent = what === "arrived" ? going.label : `${going.label} has gone`;
-    toast((what === "arrived" ? "YOU'VE ARRIVED" : "DIRECTIONS STOPPED") + small.outerHTML, 2600);
+    small.textContent =
+      what === "arrived" ? going.label : `${going.label} has gone`;
+    toast(
+      (what === "arrived" ? "YOU'VE ARRIVED" : "DIRECTIONS STOPPED") +
+        small.outerHTML,
+      2600,
+    );
   }
 }
 // Where a place in the world is on the screen (null: behind you).
@@ -6314,7 +6758,12 @@ function navProject(x, z) {
   _navP.set(x, terrainH(x, z) + 6, z);
   const w = engine.getRenderWidth(),
     h = engine.getRenderHeight(),
-    s = V3.Project(_navP, BABYLON.Matrix.IdentityReadOnly, scene.getTransformMatrix(), camera.viewport.toGlobal(w, h));
+    s = V3.Project(
+      _navP,
+      BABYLON.Matrix.IdentityReadOnly,
+      scene.getTransformMatrix(),
+      camera.viewport.toGlobal(w, h),
+    );
   if (s.z < 0 || s.z > 1) return null;
   return [
     clamp((s.x * canvas.clientWidth) / w, 60, canvas.clientWidth - 60),
@@ -6323,7 +6772,8 @@ function navProject(x, z) {
 }
 const navHud = { hidden: false, x: 0, z: 0, yaw: 0, project: navProject };
 function showNav() {
-  navHud.hidden = bigMapOpen || !!home || homeBusy || playerDead || inConversation();
+  navHud.hidden =
+    bigMapOpen || !!home || homeBusy || playerDead || inConversation();
   navHud.x = pos.x;
   navHud.z = pos.z;
   navHud.yaw = yaw;
@@ -6346,21 +6796,41 @@ const MAP_LABELS = [
   { x: 1470, z: -260, t: "The Thames", water: true },
 ];
 // What that part of the world is called.
-const AREA = { city: "Midtown", paris: "Saint-Clair", london: "London", river: "The Thames", kathmandu: "Kathmandu", swayambhu: "Swayambhu", airport: "Airport" };
+const AREA = {
+  city: "Midtown",
+  paris: "Saint-Clair",
+  london: "London",
+  river: "The Thames",
+  kathmandu: "Kathmandu",
+  swayambhu: "Swayambhu",
+  airport: "Airport",
+};
 function areaName(x, z) {
   if (seaAt(x, z)) return "At sea";
   const name = AREA[districtAt(x, z)];
   if (name) return name;
   // (the shores in between: the nearest district)
   let best = null;
-  for (const l of MAP_LABELS) if (!l.water && (!best || Math.hypot(l.x - x, l.z - z) < Math.hypot(best.x - x, best.z - z))) best = l;
+  for (const l of MAP_LABELS)
+    if (
+      !l.water &&
+      (!best ||
+        Math.hypot(l.x - x, l.z - z) < Math.hypot(best.x - x, best.z - z))
+    )
+      best = l;
   return `Near ${best.t}`;
 }
 // Everywhere worth finding that doesn't move.
 const MAP_PLACES = [
   ["palace", "temple", landmarks.ktmDurbar, "Palace Square", "Kathmandu"],
   ["stupa", "temple", SWAY, "Great stupa", "On top of Swayambhu hill"],
-  ["pass", "mountain", WORLD_GATE, "Himalaya pass", "Walk or fly north to Everest"],
+  [
+    "pass",
+    "mountain",
+    WORLD_GATE,
+    "Himalaya pass",
+    "Walk or fly north to Everest",
+  ],
   ["clock", "clock", landmarks.clockTower, "Clock tower", "London"],
   ["wheel", "wheel", landmarks.wheel, "Big wheel", "London"],
   ["broadway", "flag", landmarks.times, "Broadway plaza", "Midtown"],
@@ -6368,29 +6838,70 @@ const MAP_PLACES = [
   ["start", "flag", START, "Bay viewpoint", "Where you start"],
 ]
   .filter((p) => p[2])
-  .map(([key, icon, at, name, desc]) => ({ key, cat: "place", icon, x: at.x, z: at.z, name, desc }));
+  .map(([key, icon, at, name, desc]) => ({
+    key,
+    cat: "place",
+    icon,
+    x: at.x,
+    z: at.z,
+    name,
+    desc,
+  }));
 MAP_PLACES.push({
-  key: "airport", cat: "travel", icon: "plane", x: AIRPORT_RESPAWN.x, z: AIRPORT_RESPAWN.z,
-  name: "Airport", desc: "Walk up to a plane and press E",
+  key: "airport",
+  cat: "travel",
+  icon: "plane",
+  x: AIRPORT_RESPAWN.x,
+  z: AIRPORT_RESPAWN.z,
+  name: "Airport",
+  desc: "Walk up to a plane and press E",
 });
 // (two moorings to a jetty: the marker goes between them)
 for (let i = 0; i + 1 < MOORINGS.length; i += 2) {
   const x = (MOORINGS[i].x + MOORINGS[i + 1].x) / 2,
     z = (MOORINGS[i].z + MOORINGS[i + 1].z) / 2;
-  const near = [[PARIS, "Saint-Clair jetty"], [KTM_CORE, "Kathmandu jetty"], [{ x: 0, z: 300 }, "Midtown jetty"]]
-    .sort((a, b) => Math.hypot(a[0].x - x, a[0].z - z) - Math.hypot(b[0].x - x, b[0].z - z))[0][1];
-  MAP_PLACES.push({ key: "jetty" + i, cat: "travel", icon: "boat", x, z, name: near, desc: "Motorboats" });
+  const near = [
+    [PARIS, "Saint-Clair jetty"],
+    [KTM_CORE, "Kathmandu jetty"],
+    [{ x: 0, z: 300 }, "Midtown jetty"],
+  ].sort(
+    (a, b) =>
+      Math.hypot(a[0].x - x, a[0].z - z) - Math.hypot(b[0].x - x, b[0].z - z),
+  )[0][1];
+  MAP_PLACES.push({
+    key: "jetty" + i,
+    cat: "travel",
+    icon: "boat",
+    x,
+    z,
+    name: near,
+    desc: "Motorboats",
+  });
 }
 enterables.forEach((e, i) => {
   const [x, z] = xfp(e.xf, 0, e.minZ);
-  MAP_PLACES.push({ key: "building" + i, cat: "building", icon: "building", x, z, name: e.name, desc: areaName(x, z) });
+  MAP_PLACES.push({
+    key: "building" + i,
+    cat: "building",
+    icon: "building",
+    x,
+    z,
+    name: e.name,
+    desc: areaName(x, z),
+  });
 });
 initBigMap({
   city: cityMap,
   labels: MAP_LABELS,
   places: MAP_PLACES,
   homes: homes.map((h) => ({ x: h.tx, z: h.tz })),
-  people: () => characterMarkers().map((m) => ({ key: "person " + m.id, x: m.x, z: m.z, name: m.label })),
+  people: () =>
+    characterMarkers().map((m) => ({
+      key: "person " + m.id,
+      x: m.x,
+      z: m.z,
+      name: m.label,
+    })),
   mission: () => navState.mission,
   him: () => (realm ? himMap : null),
   climbers: climberSpots,
@@ -6554,7 +7065,12 @@ function sleepCity(on) {
     z1 = HIM.z + HIM.ext;
   const hr = himalayaRoot();
   for (const m of scene.meshes) {
-    if (!m.isWorldMatrixFrozen || m.infiniteDistance || (m.instances && m.instances.length)) continue;
+    if (
+      !m.isWorldMatrixFrozen ||
+      m.infiniteDistance ||
+      (m.instances && m.instances.length)
+    )
+      continue;
     if (hr && m.isDescendantOf(hr)) continue;
     const b = m.getBoundingInfo().boundingBox,
       lo = b.minimumWorld,
@@ -6578,7 +7094,12 @@ async function himalayaTransition(entering) {
   fadeEl.classList.add("on");
   await wait(380);
   if (entering) {
-    showRealmLoading("THE HIMALAYAS", himalayaBuilt() ? "Sagarmatha · the roof of the world" : "Sagarmatha · the roof of the world · building the range");
+    showRealmLoading(
+      "THE HIMALAYAS",
+      himalayaBuilt()
+        ? "Sagarmatha · the roof of the world"
+        : "Sagarmatha · the roof of the world · building the range",
+    );
     await wait(60);
     await buildHimalaya((p, label) => setRealmProgress(p * 0.9, label));
   } else {
@@ -6604,13 +7125,20 @@ async function himalayaTransition(entering) {
   airVel.x = airVel.z = 0;
   pushX = pushZ = 0;
   yaw = facing = at.yaw;
-  camera.position.set(pos.x - Math.sin(yaw) * 5, pos.y + 2.5, pos.z - Math.cos(yaw) * 5);
+  camera.position.set(
+    pos.x - Math.sin(yaw) * 5,
+    pos.y + 2.5,
+    pos.z - Math.cos(yaw) * 5,
+  );
   applyTimeOfDay();
   updateCamera(1);
   // let everything up there compile before showing it
   const t0 = performance.now();
   while (!scene.isReady() && performance.now() - t0 < 9000) {
-    setRealmProgress(0.9 + 0.1 * Math.min(1, (performance.now() - t0) / 9000), entering ? "Catching your breath" : "");
+    setRealmProgress(
+      0.9 + 0.1 * Math.min(1, (performance.now() - t0) / 9000),
+      entering ? "Catching your breath" : "",
+    );
     await wait(120);
   }
   setRealmProgress(1, entering ? "Catching your breath" : "");
@@ -6621,7 +7149,10 @@ async function himalayaTransition(entering) {
       fadeEl.classList.remove("on");
       homeBusy = false;
       if (entering)
-        toast("THE HIMALAYAS<small>Base camp is safe — beyond it, yetis and snow leopards hunt. The trail south of camp takes you home.</small>", 4200);
+        toast(
+          "THE HIMALAYAS<small>Base camp is safe — beyond it, yetis and snow leopards hunt. The trail south of camp takes you home.</small>",
+          4200,
+        );
     }),
   );
 }
@@ -6638,7 +7169,8 @@ const hpWrap = document.createElement("div");
 hpWrap.style.cssText =
   "position:fixed;left:34px;bottom:330px;width:230px;height:9px;background:rgba(0,0,0,.55);border-radius:5px;overflow:hidden;z-index:15;pointer-events:none;box-shadow:0 1px 6px rgba(0,0,0,.4)";
 const hpBar = document.createElement("div");
-hpBar.style.cssText = "height:100%;width:100%;background:#58c25a;transition:width .15s";
+hpBar.style.cssText =
+  "height:100%;width:100%;background:#58c25a;transition:width .15s";
 hpWrap.appendChild(hpBar);
 document.body.appendChild(hpWrap);
 const hurtEl = document.createElement("div");
@@ -6670,10 +7202,17 @@ function updateHealth(dt) {
   if (v !== hpShown) {
     hpShown = v;
     hpBar.style.width = v + "%";
-    hpBar.style.background = v > 50 ? "#58c25a" : v > 25 ? "#e0b13a" : "#d8423a";
+    hpBar.style.background =
+      v > 50 ? "#58c25a" : v > 25 ? "#e0b13a" : "#d8423a";
   }
-  hpWrap.style.opacity = playerHP >= 99.5 && performance.now() - hurtAt > 8000 ? "0" : "1";
-  const f = Math.round((hurtFlash * 0.8 + (playerHP < 30 ? 0.25 + 0.1 * Math.sin(performance.now() / 180) : 0)) * 100) / 100;
+  hpWrap.style.opacity =
+    playerHP >= 99.5 && performance.now() - hurtAt > 8000 ? "0" : "1";
+  const f =
+    Math.round(
+      (hurtFlash * 0.8 +
+        (playerHP < 30 ? 0.25 + 0.1 * Math.sin(performance.now() / 180) : 0)) *
+        100,
+    ) / 100;
   if (f !== hurtShown) {
     hurtShown = f;
     hurtEl.style.opacity = String(Math.max(0, f));
@@ -6707,7 +7246,10 @@ function die() {
   if (span) span.textContent = "YOU WERE TAKEN DOWN";
   fadeEl.classList.add("on");
   setTimeout(() => {
-    const r = (realm && wildlifeRespawn(pos)) || missionRespawn() || crashRespawn || wildlifeRespawn(pos) || { x: pos.x, z: pos.z, yaw };
+    const r = (realm && wildlifeRespawn(pos)) ||
+      missionRespawn() ||
+      crashRespawn ||
+      wildlifeRespawn(pos) || { x: pos.x, z: pos.z, yaw };
     crashRespawn = null;
     player.setEnabled(true); // (hidden in a plane crash)
     blob.setEnabled(true);
@@ -6758,7 +7300,6 @@ function shotClear(a, b) {
   return true;
 }
 
-
 // ---- hand-to-hand (melee.js): what it needs from the player
 initMelee({
   pos,
@@ -6771,14 +7312,23 @@ initMelee({
       fz = Math.cos(yaw);
     let x = 0,
       z = 0;
-    if (keys.KeyW || keys.ArrowUp) (x += fx), (z += fz);
-    if (keys.KeyS || keys.ArrowDown) (x -= fx), (z -= fz);
-    if (keys.KeyD || keys.ArrowRight) (x += fz), (z -= fx);
-    if (keys.KeyA || keys.ArrowLeft) (x -= fz), (z += fx);
+    if (keys.KeyW || keys.ArrowUp) ((x += fx), (z += fz));
+    if (keys.KeyS || keys.ArrowDown) ((x -= fx), (z -= fz));
+    if (keys.KeyD || keys.ArrowRight) ((x += fz), (z -= fx));
+    if (keys.KeyA || keys.ArrowLeft) ((x -= fz), (z += fx));
     return { x, z };
   },
   canFight: () =>
-    !vehicle && !home && !homeBusy && !swing && !zip && !swimming && !playerDead && downTimer <= 0 && !inConversation() && aboveGround() < 1.2,
+    !vehicle &&
+    !home &&
+    !homeBusy &&
+    !swing &&
+    !zip &&
+    !swimming &&
+    !playerDead &&
+    downTimer <= 0 &&
+    !inConversation() &&
+    aboveGround() < 1.2,
   onGround: () => onGround,
   swimming: () => swimming,
   fists: () => weapon === "fists",
@@ -6820,7 +7370,10 @@ const heroWorn = heroLoading.then(wearHero).catch((e) => {
   gun.parent = armR.el;
   gun.position.set(0, -0.33, 0.04);
 });
-await Promise.race([Promise.all([heroWorn, crowdLoading]), new Promise((r) => setTimeout(r, 10000))]);
+await Promise.race([
+  Promise.all([heroWorn, crowdLoading]),
+  new Promise((r) => setTimeout(r, 10000)),
+]);
 
 // ---------------------------------------------------------------- loop
 let mapTimer = 0;
@@ -6862,8 +7415,7 @@ engine.runRenderLoop(() => {
     } else if (vehicle) {
       if (vehicle.kind === "plane") leavePlane();
       else exitVehicle(true);
-    }
-    else if (downTimer <= 0) {
+    } else if (downTimer <= 0) {
       const u = nearestUsable();
       if (u) enterVehicle(u.e ? stealTraffic(u) : u);
       else if (onGround && !swing) {
@@ -6879,7 +7431,8 @@ engine.runRenderLoop(() => {
   if (counterQueued) {
     counterQueued = false;
     // nobody winding up on you: it's a block for as long as it's held
-    if (!meleeCounter()) meleeBlock(!!keys.KeyR || (fistRight && weapon === "fists"));
+    if (!meleeCounter())
+      meleeBlock(!!keys.KeyR || (fistRight && weapon === "fists"));
   }
   updateHealth(dt);
   if (swingQueued) {
@@ -6892,7 +7445,11 @@ engine.runRenderLoop(() => {
   }
 
   // up the pass north of Swayambhu → the Himalayas; down the trail from base camp → home
-  if (!homeBusy && !playerDead && !(vehicle && (vehicleIsBoat() || vehicle.kind === "plane"))) {
+  if (
+    !homeBusy &&
+    !playerDead &&
+    !(vehicle && (vehicleIsBoat() || vehicle.kind === "plane"))
+  ) {
     const t = himTrigger(pos.x, pos.z, realm);
     if (t) himalayaTransition(t === "enter");
   }
@@ -6942,7 +7499,14 @@ engine.runRenderLoop(() => {
   updateMission(dt, { pos, vehicle, inside: !!home || realm });
   if (!home && !realm) updateCrowd(dt, pos, camera); // (once everyone has moved)
   // (animals only know the ground: a plane in the air is out of their world)
-  if (!home) updateWildlife(dt, { pos: vehicle && vehicle.kind === "plane" && !vehicle.onGround ? SKY_POS : pos, vehicle });
+  if (!home)
+    updateWildlife(dt, {
+      pos:
+        vehicle && vehicle.kind === "plane" && !vehicle.onGround
+          ? SKY_POS
+          : pos,
+      vehicle,
+    });
   if (!homeBusy) trackVelocity(dt);
   updateCamera(dt);
   // first person: the hands hang off the camera, so they (and the shot / web
@@ -7027,7 +7591,8 @@ window.addEventListener("resize", () => engine.resize());
   // poll readiness ourselves (a bounded number of times: Babylon's own
   // whenReady keeps polling forever if anything never becomes ready)
   const t0 = performance.now();
-  const bar = el && el.querySelector(".lbar i"), lab = el && el.querySelector(".lstep");
+  const bar = el && el.querySelector(".lbar i"),
+    lab = el && el.querySelector(".lstep");
   if (lab) lab.textContent = "Warming up the graphics";
   const check = () => {
     if (revealed) return;

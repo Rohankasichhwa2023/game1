@@ -33,13 +33,13 @@ import {
   rayBox,
   xfp,
   xfl,
-  makeXF,
   removeSolid,
   terrainH,
   terrainSlope,
   addTerrainFlat,
   landH,
   groundAt,
+  SWAY,
   beginStatic,
   flushStatic,
   updateAmbient,
@@ -54,8 +54,6 @@ import {
   edges,
   districtAt,
   PARIS,
-  CITY,
-  SHORE_X,
   WORLD,
   landmarks,
   roadDist,
@@ -183,6 +181,10 @@ import {
   AIRPORT_RESPAWN,
 } from "./planes.js";
 import { perfBegin, perfEnd, togglePerfOverlay, setPerfNote } from "./perf.js";
+import { makeCityMap, bakeCityMap, drawPin, drawYou, SEA, ROUTE, PIN } from "./mapdraw.js";
+import { initRoads, updateNavigation, setDestination, ownDestination, nav } from "./navigate.js";
+import { initBigMap, openBigMap, closeBigMap, refreshBigMap, bigMapKey } from "./bigmap.js";
+import { updateNavHud } from "./navhud.js";
 import {
   initMelee,
   updateMelee,
@@ -297,76 +299,48 @@ const PARIS_START = (() => {
     ],
   };
 })();
-// Spawn in Kathmandu: on the pavement of an arterial a few steps before a busy
-// junction near Durbar Square, facing into it. The starter bikes stand on the
-// pavement behind you, the cars are parked at the kerb.
-// You start in the middle of Durbar Square's stone courtyard, looking up at
-// the palace and its five-tier pagoda tower — temples, crowds and the hill
-// town all round, the bikes and a supercar parked at the courtyard's edge,
-// and Martha (Mission 1) a few steps away by the road.
+// You start on the grass of Saint-Clair's north shore, just east of the bridge
+// to Kathmandu, looking over the bay: the bridge and the hill town to the left,
+// Midtown's skyline to the right. The bikes stand on the grass to your right,
+// the cars at the kerb of the boulevard behind them (clear of that view).
 const START = (() => {
-  const d = landmarks.ktmDurbar;
-  if (!d) return startRoadside();
-  const at = (lx, lz) => xfp(makeXF(d.x, d.z, d.yaw), lx, lz);
-  const [x, z] = at(-4, -15);
-  const side = d.yaw + Math.PI / 2; // parked across the courtyard front
-  const car = (key, lx, lz, h) => {
-    const [px, pz] = at(lx, lz);
-    return { key, x: px, z: pz, h };
-  };
-  return {
-    x,
-    z,
-    yaw: d.yaw, // facing the palace (local +z)
-    parked: [
-      car("superbike", 3.5, -19, side + 0.3),
-      car("bike", 5.2, -20.5, side + 0.3),
-      car("supercar", -14, -22, side),
-      car("suv", 13, -22.5, side + Math.PI),
-    ],
-  };
-})();
-// (the old spawn: on an arterial just before a busy junction near the square)
-function startRoadside() {
-  const goal = landmarks.ktmDurbar || KTM_CORE;
-  const dG = (n) => Math.hypot(n.x - goal.x, n.z - goal.z);
-  let best = null,
-    bd = Infinity;
-  for (const n of nodes) {
-    if (n.edges.length < 3 || n.edges.some((e) => e.district !== "kathmandu"))
-      continue;
-    const e = n.edges.find((x) => x.kind === "artery" && x.len > 30);
-    if (!e || dG(n) >= bd) continue;
-    bd = dG(n);
-    best = { n, e };
+  const x = PARIS.x + 22,
+    z = PARIS.z + 352,
+    yaw = 1.23; // about 70° east of north
+  const sn = Math.sin(yaw),
+    cs = Math.cos(yaw);
+  const bike = (key, ahead, right) => ({
+    key,
+    x: x + sn * ahead + cs * right,
+    z: z + cs * ahead - sn * right,
+    h: yaw + Math.PI / 2, // side by side, facing the road
+  });
+  const parked = [bike("superbike", 1.2, 5), bike("bike", 3.2, 5.6)];
+  // the nearest bit of the outer boulevard, and its kerb on our side
+  let road = null;
+  for (const e of edges) {
+    if (e.kind !== "outer") continue;
+    for (let s = 0; s <= e.len; s += 1) {
+      const q = pathAt(e, s, {}),
+        d = Math.hypot(q.x - (x + 4), q.z - (z - 18));
+      if (!road || d < road.d) road = { e, s, d };
+    }
   }
-  if (!best) return PARIS_START;
-  const { n, e } = best;
-  const back = Math.min(16, e.len / 2),
-    atA = e.a === n,
-    s0 = atA ? back : e.len - back,
-    dir = atA ? -1 : 1; // dir: +1 = walking toward the node along +s
-  const at = (s, off) => {
-    const q = pathAt(e, s, {});
-    const fx = q.tx * dir,
-      fz = q.tz * dir;
-    return { x: q.x + fz * off, z: q.z - fx * off, h: Math.atan2(fx, fz) };
-  };
-  const walk = e.w / 2 + e.sw * 0.55,
-    kerb = e.w / 2 - 1.15;
-  const p = at(s0, walk);
-  return {
-    x: p.x,
-    z: p.z,
-    yaw: p.h,
-    parked: [
-      { key: "superbike", ...at(s0 - dir * 3.2, walk) },
-      { key: "bike", ...at(s0 - dir * 5.0, walk) },
-      { key: "supercar", ...at(s0 - dir * 9, kerb) },
-      { key: "suv", ...at(s0 - dir * 15.5, kerb) },
-    ],
-  };
-}
+  if (road)
+    for (const [key, along] of [["supercar", 4], ["suv", -4]]) {
+      const { e } = road,
+        q = pathAt(e, clamp(road.s + along, 0, e.len), {});
+      const side = q.tz * (x - q.x) - q.tx * (z - q.z) >= 0 ? 1 : -1,
+        kerb = (e.w / 2 - 1.15) * side;
+      parked.push({
+        key,
+        x: q.x + q.tz * kerb,
+        z: q.z - q.tx * kerb,
+        h: Math.atan2(q.tx * side, q.tz * side), // the way that side's traffic goes
+      });
+    }
+  return { x, z, yaw, parked };
+})();
 await loadStep(20, "Paving the roads");
 beginStatic(); // static props are batched into thin instances (see engine.js)
 buildRoadMeshes();
@@ -398,8 +372,8 @@ buildBridgeStructures();
 buildAirport();
 mapBuildings.push(...airportMap);
 const MOORINGS = buildDocks([
-  { x: KTM.x0 - 45, z: 830 },    // Kathmandu's west shore (nearest the start)
-  { x: PARIS.x, z: PARIS.z + 368 }, // Saint-Clair's north shore
+  { x: KTM.x0 - 45, z: 830 },    // Kathmandu's west shore
+  { x: PARIS.x, z: PARIS.z + 368 }, // Saint-Clair's north shore (nearest the start)
   { x: -150, z: 470 },           // Midtown's north-west corner
 ]);
 await loadStep(80, "Putting it all together");
@@ -1105,7 +1079,7 @@ window.addEventListener("keydown", (e) => {
     if (!e.repeat) toast(cycleCrowd(), 2600);
     return;
   }
-  if (e.code === "Space") e.preventDefault();
+  if (e.code === "Space" && !bigMapOpen) e.preventDefault(); // (on the map it presses buttons)
   // in a fist fight Space dodges (flip / cartwheel) instead of jumping
   if (e.code === "Space" && !e.repeat && !bigMapOpen && meleeWantsDodge()) {
     meleeDodge();
@@ -1118,7 +1092,7 @@ window.addEventListener("keydown", (e) => {
   }
   if (bigMapOpen) {
     if (e.code === "Escape") toggleBigMap(false);
-    if (e.code === "KeyC") centerBigMap();
+    else bigMapKey(e);
     return;
   }
   keys[e.code] = true;
@@ -6058,132 +6032,66 @@ function animateBillboards(dt) {
 // ---------------------------------------------------------------- minimap
 const mm = el("minimap");
 const mctx = mm.getContext("2d");
-const baked = document.createElement("canvas");
-baked.width = WORLD.x1 - WORLD.x0;
-baked.height = WORLD.z1 - WORLD.z0;
-const toMapCity = (x, z) => [x - WORLD.x0, WORLD.z1 - z];
+// (drawn by mapdraw.js: the full map draws the city afresh at every zoom, the
+// minimap uses this one picture of it, a pixel per metre)
+const cityMap = makeCityMap({
+  WORLD,
+  PARIS,
+  KTM,
+  SWAY,
+  landSdf,
+  landH,
+  edges,
+  buildings: mapBuildings,
+  parks: (landmarks.londonSquares || []).map((s) => ({ x: s.x, z: s.z, r: s.r - 1 })),
+  squares: [...(landmarks.ktmSquares || []), ...(landmarks.ktmDurbar ? [landmarks.ktmDurbar] : [])].map((q) => ({ x: q.x, z: q.z, r: q.r + 2 })),
+  river,
+  riverW: RW * 2,
+});
+const baked = bakeCityMap(cityMap);
+{
+  // doors you can go in: orange for buildings, blue for homes
+  const c = baked.getContext("2d");
+  for (const b of mapBuildings)
+    for (const [door, r, colour] of [[b.door, 3.2, "#d9760b"], [b.homeDoor, 1.8, "#2b8fd0"]]) {
+      if (!door) continue;
+      const [x, y] = cityMap.toMap(door[0], door[1]);
+      c.beginPath();
+      c.arc(x, y, r, 0, Math.PI * 2);
+      c.fillStyle = colour;
+      c.fill();
+      c.lineWidth = r * 0.4;
+      c.strokeStyle = "#fff";
+      c.stroke();
+    }
+}
+const toMapCity = cityMap.toMap;
 // (up in the Himalayas the minimap and the full map show the range instead)
 let toMap = toMapCity,
   mapImg = baked,
-  himMap = null;
-{
-  const c = baked.getContext("2d");
-  c.fillStyle = "#1c2a1f";
-  c.fillRect(0, 0, baked.width, baked.height);
-  c.fillStyle = "#17181e";
-  const [cx0, cz0] = toMap(CITY.x0, CITY.z1);
-  c.fillRect(cx0, cz0, CITY.x1 - CITY.x0 + 30, CITY.z1 - CITY.z0);
-  const [px, pz] = toMap(PARIS.x, PARIS.z);
-  c.fillStyle = "#211f1c";
-  c.beginPath();
-  c.arc(px, pz, 216, 0, Math.PI * 2);
-  c.fill();
-  const [lx0, lz0] = toMap(752, 620);
-  c.fillStyle = "#1d1b1e";
-  c.fillRect(lx0, lz0, WORLD.x1 - 752, 1240);
-  const [kx0, kz0] = toMap(KTM.x0, KTM.z1);
-  c.fillStyle = "#2a231e";
-  c.fillRect(kx0, kz0, KTM.x1 - KTM.x0, KTM.z1 - KTM.z0);
-  c.fillStyle = "#4a463f";
-  for (const q of [
-    ...(landmarks.ktmSquares || []),
-    ...(landmarks.ktmDurbar ? [landmarks.ktmDurbar] : []),
-  ]) {
-    const [qx, qz] = toMap(q.x, q.z);
-    c.beginPath();
-    c.arc(qx, qz, q.r + 2, 0, Math.PI * 2);
-    c.fill();
-  }
-  // the sea round the islands (from the same coastline as the 3D world), with
-  // a light edge of beach; painted per 2 m pixel block
-  {
-    const img = c.getImageData(0, 0, baked.width, baked.height),
-      d = img.data,
-      W = baked.width,
-      H = baked.height;
-    for (let my = 0; my < H; my += 2)
-      for (let mx = 0; mx < W; mx += 2) {
-        const v = landSdf(mx + WORLD.x0, WORLD.z1 - my);
-        if (v < -6) continue;
-        const [r, g, b] = v > 0 ? [31, 95, 128] : [138, 124, 92];
-        for (let yy = my; yy < Math.min(H, my + 2); yy++)
-          for (let xx = mx; xx < Math.min(W, mx + 2); xx++) {
-            const k = (yy * W + xx) * 4;
-            d[k] = r;
-            d[k + 1] = g;
-            d[k + 2] = b;
-          }
-      }
-    c.putImageData(img, 0, 0);
-  }
-  c.strokeStyle = "#2a6d8f";
-  c.lineWidth = RW * 2;
-  c.lineCap = "round";
-  c.lineJoin = "round";
-  c.beginPath();
-  river.forEach(([x, z], i) => {
-    const [mx, mz] = toMap(x, z);
-    i ? c.lineTo(mx, mz) : c.moveTo(mx, mz);
-  });
-  c.stroke();
-  c.fillStyle = "#2f5a2a";
-  for (const s of landmarks.londonSquares || []) {
-    const [sx, sz] = toMap(s.x, s.z);
-    c.beginPath();
-    c.arc(sx, sz, s.r - 1, 0, Math.PI * 2);
-    c.fill();
-  }
-  c.lineCap = "round";
-  c.lineJoin = "round";
-  for (const pass of [0, 1]) {
-    for (const e of edges) {
-      c.strokeStyle = pass ? "#6d7178" : "#3a3d44";
-      c.lineWidth = pass ? e.w : e.w + e.sw * 2;
-      c.beginPath();
-      for (let i = 0; i < e.xs.length; i++) {
-        const [x, z] = toMap(e.xs[i], e.zs[i]);
-        i ? c.lineTo(x, z) : c.moveTo(x, z);
-      }
-      c.stroke();
-    }
-  }
-  for (const b of mapBuildings) {
-    c.fillStyle = b.color;
-    c.beginPath();
-    b.pts.forEach(([x, z], i) => {
-      const [mx, mz] = toMap(x, z);
-      i ? c.lineTo(mx, mz) : c.moveTo(mx, mz);
-    });
-    c.closePath();
-    c.fill();
-    if (b.door) {
-      const [dx, dz] = toMap(b.door[0], b.door[1]);
-      c.fillStyle = "#ffe08a";
-      c.beginPath();
-      c.arc(dx, dz, 3, 0, Math.PI * 2);
-      c.fill();
-    }
-    if (b.homeDoor) {
-      const [dx, dz] = toMap(b.homeDoor[0], b.homeDoor[1]);
-      c.fillStyle = "#8fd3ff";
-      c.beginPath();
-      c.arc(dx, dz, 1.8, 0, Math.PI * 2);
-      c.fill();
-    }
-  }
-}
+  himMap = null,
+  miniZoom = 0.9; // pixels per metre: the faster you go, the more it shows
+const MINI = 230; // its size on the page (px); it's drawn sharper on sharper screens
 function drawMinimap() {
   mm.style.display = home ? "none" : "";
   if (home) return;
-  const msc = realm ? 1.5 : 0.9; // (the mountain map is 8 m to a pixel: zoomed in)
-  const W = mm.width,
+  {
+    const v = playerVel();
+    miniZoom += (clamp(1 - Math.hypot(v.x, v.z) / 85, 0.55, 0.9) - miniZoom) * 0.05;
+  }
+  const msc = realm ? 1.5 : miniZoom; // (the mountain map is 8 m to a pixel: zoomed in)
+  const W = MINI,
     R = W / 2;
+  const sharp = Math.min(2, window.devicePixelRatio || 1),
+    size = Math.round(MINI * sharp);
+  if (mm.width !== size) mm.width = mm.height = size;
+  mctx.setTransform(size / MINI, 0, 0, size / MINI, 0, 0);
   mctx.save();
   mctx.clearRect(0, 0, W, W);
   mctx.beginPath();
   mctx.arc(R, R, R, 0, Math.PI * 2);
   mctx.clip();
-  mctx.fillStyle = "#16171d";
+  mctx.fillStyle = realm ? "#dfe8ef" : SEA;
   mctx.fillRect(0, 0, W, W);
   mctx.translate(R, R);
   mctx.rotate(-yaw);
@@ -6195,12 +6103,44 @@ function drawMinimap() {
     const sx0 = Math.max(0, Math.floor(px - r)), sz0 = Math.max(0, Math.floor(pz - r));
     const sx1 = Math.min(mapImg.width, Math.ceil(px + r)), sz1 = Math.min(mapImg.height, Math.ceil(pz + r));
     if (sx1 > sx0 && sz1 > sz0) mctx.drawImage(mapImg, sx0, sz0, sx1 - sx0, sz1 - sz0, sx0 - px, sz0 - pz, sx1 - sx0, sz1 - sz0);
+    if (state.night) {
+      // (not so bright at night)
+      mctx.fillStyle = "rgba(14, 24, 62, 0.34)";
+      mctx.fillRect(-r, -r, r * 2, r * 2);
+    }
+  }
+  // the way to your destination (or the mission's): along the roads, just the part in view
+  if (nav.route) {
+    const { pts, cum, len } = nav.route,
+      far = cum[nav.i] + (R / msc) * 3;
+    const trace = () => {
+      mctx.beginPath();
+      mctx.moveTo(0, 0);
+      for (const [x, z] of [[nav.x, nav.z], ...pts.slice(nav.i + 1, nav.i + 1 + 400)]) {
+        const [tx, tz] = toMap(x, z);
+        mctx.lineTo(tx - px, tz - pz);
+      }
+      // (and from the end of the road to the place itself)
+      if (far > len) {
+        const [tx, tz] = toMap(nav.dest.x, nav.dest.z);
+        mctx.lineTo(tx - px, tz - pz);
+      }
+      mctx.stroke();
+    };
+    const style = nav.own ? ROUTE.own : ROUTE.mission;
+    mctx.lineCap = mctx.lineJoin = "round";
+    mctx.strokeStyle = style.edge;
+    mctx.lineWidth = 8 / msc;
+    trace();
+    mctx.strokeStyle = style.line;
+    mctx.lineWidth = 4.6 / msc;
+    trace();
   }
   const dot = (x, z, r, col) => {
     const [tx, tz] = toMap(x, z);
     const dx = tx - px,
       dz = tz - pz;
-    if (Math.abs(dx) > 160 || Math.abs(dz) > 160) return;
+    if (Math.abs(dx) > 260 || Math.abs(dz) > 260) return;
     mctx.fillStyle = col;
     mctx.beginPath();
     mctx.arc(dx, dz, r, 0, Math.PI * 2);
@@ -6276,14 +6216,17 @@ function drawMinimap() {
       const a = Math.atan2(dz, dx),
         r = Math.min(d, rim) - 11;
       mctx.save();
-      mctx.setLineDash([5, 6]);
-      mctx.lineWidth = 2.5;
-      mctx.strokeStyle = "rgba(255,207,74,0.55)";
-      mctx.beginPath();
-      mctx.moveTo(Math.cos(a) * 14, Math.sin(a) * 14);
-      mctx.lineTo(Math.cos(a) * (r - 8), Math.sin(a) * (r - 8));
-      mctx.stroke();
-      mctx.setLineDash([]);
+      // (the guide line only when there's no route to follow)
+      if (!nav.route && !nav.own) {
+        mctx.setLineDash([5, 6]);
+        mctx.lineWidth = 3;
+        mctx.strokeStyle = ROUTE.mission.line;
+        mctx.beginPath();
+        mctx.moveTo(Math.cos(a) * 14, Math.sin(a) * 14);
+        mctx.lineTo(Math.cos(a) * (r - 8), Math.sin(a) * (r - 8));
+        mctx.stroke();
+        mctx.setLineDash([]);
+      }
       mctx.translate(Math.cos(a) * r, Math.sin(a) * r);
       mctx.rotate(a);
       mctx.scale(pulse, pulse);
@@ -6302,286 +6245,179 @@ function drawMinimap() {
       mctx.restore();
     }
   }
+  // your own destination: a red pin (at the rim when it's off the map)
+  if (nav.dest && nav.own) {
+    const [ox, oz] = toMap(nav.dest.x, nav.dest.z);
+    const d = Math.hypot(ox - px, oz - pz),
+      k = Math.min(1, (R / msc - 18 / msc) / (d || 1));
+    mctx.save();
+    mctx.translate((ox - px) * k, (oz - pz) * k);
+    mctx.rotate(yaw); // (upright)
+    mctx.scale(1 / msc, 1 / msc);
+    drawPin(mctx, 0, k < 1 ? 11 : 0, 23, PIN);
+    mctx.restore();
+  }
   mctx.restore();
-  mctx.save();
-  mctx.translate(R, R);
-  mctx.rotate((vehicle ? vehicle.heading : facing) - yaw);
-  mctx.fillStyle = "#fff";
-  mctx.strokeStyle = "#222";
-  mctx.lineWidth = 1.5;
+  drawYou(mctx, R, R, 9.5, (vehicle ? vehicle.heading : facing) - yaw);
+  // north, on the rim
+  const nr = R - 14,
+    nx = R - nr * Math.sin(yaw),
+    ny = R - nr * Math.cos(yaw);
+  mctx.fillStyle = "rgba(18, 26, 38, 0.82)";
   mctx.beginPath();
-  mctx.moveTo(0, -10);
-  mctx.lineTo(7, 8);
-  mctx.lineTo(0, 4);
-  mctx.lineTo(-7, 8);
-  mctx.closePath();
+  mctx.arc(nx, ny, 10, 0, Math.PI * 2);
   mctx.fill();
-  mctx.stroke();
-  mctx.restore();
-  const nr = R - 16;
   mctx.fillStyle = "#fff";
-  mctx.font = "bold 15px Segoe UI, sans-serif";
+  mctx.font = "bold 13px Segoe UI, sans-serif";
   mctx.textAlign = "center";
   mctx.textBaseline = "middle";
-  mctx.fillText("N", R - nr * Math.sin(yaw), R - nr * Math.cos(yaw));
+  mctx.fillText("N", nx, ny + 0.5);
+}
+
+// ---------------------------------------------------------------- finding the way
+// (navigate.js works out the route, navhud.js shows the arrow and the marker)
+initRoads(edges, (x, z) => !seaAt(x, z));
+// where you are on the map (inside a home — built far off the map — its front door)
+const mapSpot = () => (home ? { x: home.tx, z: home.tz } : pos);
+const navState = {
+  x: 0,
+  z: 0,
+  get mission() {
+    return realm ? himObjective(pos) : missionObjective();
+  },
+  // no following roads up in the mountains, or in a plane, a boat or a parachute
+  get straight() {
+    return realm || !!chute || (!!vehicle && (vehicle.kind === "plane" || vehicle.kind === "boat"));
+  },
+};
+let navRealm = false;
+function updateNav(dt) {
+  if (navRealm !== realm) {
+    // (the city and the mountains are far apart: start again)
+    navRealm = realm;
+    setDestination(null);
+  }
+  const going = ownDestination(),
+    p = mapSpot();
+  navState.x = p.x;
+  navState.z = p.z;
+  const what = updateNavigation(dt, navState);
+  if (what && going) {
+    const small = document.createElement("small");
+    small.textContent = what === "arrived" ? going.label : `${going.label} has gone`;
+    toast((what === "arrived" ? "YOU'VE ARRIVED" : "DIRECTIONS STOPPED") + small.outerHTML, 2600);
+  }
+}
+// Where a place in the world is on the screen (null: behind you).
+const _navP = new V3();
+function navProject(x, z) {
+  _navP.set(x, terrainH(x, z) + 6, z);
+  const w = engine.getRenderWidth(),
+    h = engine.getRenderHeight(),
+    s = V3.Project(_navP, BABYLON.Matrix.IdentityReadOnly, scene.getTransformMatrix(), camera.viewport.toGlobal(w, h));
+  if (s.z < 0 || s.z > 1) return null;
+  return [
+    clamp((s.x * canvas.clientWidth) / w, 60, canvas.clientWidth - 60),
+    clamp((s.y * canvas.clientHeight) / h, 70, canvas.clientHeight - 20),
+  ];
+}
+const navHud = { hidden: false, x: 0, z: 0, yaw: 0, project: navProject };
+function showNav() {
+  navHud.hidden = bigMapOpen || !!home || homeBusy || playerDead || inConversation();
+  navHud.x = pos.x;
+  navHud.z = pos.z;
+  navHud.yaw = yaw;
+  updateNavHud(navHud);
 }
 
 // ---------------------------------------------------------------- full map (M)
-// Reuses the baked minimap image (1 px = 1 m, north up). Scroll to zoom,
-// drag to pan, C to centre on the player, M / Esc to close.
-const bigEl = el("bigmap"),
-  big = el("bigmapCanvas"),
-  bctx = big.getContext("2d");
+// (bigmap.js; M or Esc closes it)
 let bigMapOpen = false,
-  bigZoom = 1,
-  bigFit = 1,
-  bigCx = 0,
-  bigCz = 0,
-  bigDrag = null,
   bigTimer = 0;
 const MAP_LABELS = [
-  { x: 330, z: 0, t: "MIDTOWN", s: "Babylon City" },
-  { x: PARIS.x, z: PARIS.z + 120, t: "SAINT-CLAIR", s: "Residential quarter" },
-  { x: -1215, z: 0, t: "AIRPORT", s: "Fly a plane: walk up, press E" },
-  { x: -330, z: 470, t: "THE BAY", s: "Boats at the jetties" },
-  { x: SHORE_X + 10, z: -420, t: "OPEN SEA", s: "" },
-  { x: 1000, z: 120, t: "LONDON", s: "Old town" },
-  { x: 1470, z: -260, t: "THE THAMES", s: "" },
-  { x: KTM_CORE.x, z: KTM.z1 - 40, t: "KATHMANDU", s: "Old Newar town" },
-  { x: 190, z: 1430, t: "SWAYAMBHU", s: "The great stupa" },
-  { x: WORLD_GATE.x, z: WORLD_GATE.z - 40, t: "HIMALAYA PASS", s: "Walk or fly north: Everest" },
+  { x: 300, z: 60, t: "Midtown" },
+  { x: PARIS.x, z: PARIS.z + 160, t: "Saint-Clair" },
+  { x: 1000, z: 120, t: "London" },
+  { x: KTM_CORE.x, z: KTM.z1 - 70, t: "Kathmandu" },
+  { x: SWAY.x, z: SWAY.z - 130, t: "Swayambhu" },
+  { x: -1215, z: 340, t: "Airport" },
+  { x: -330, z: 500, t: "The bay", water: true },
+  { x: -860, z: 1000, t: "Open sea", water: true },
+  { x: 1470, z: -260, t: "The Thames", water: true },
 ];
-// up in the range: the peaks (Everest with a gold star), base camp, the gate, the climbers
-function drawHimLabels(r) {
-  bctx.textAlign = "center";
-  bctx.textBaseline = "middle";
-  const z = bigZoom;
-  for (const c of climberSpots()) {
-    const [sx, sy] = bigToScreen(c.x, c.z);
-    bctx.fillStyle = "#1a1a1a";
-    bctx.beginPath();
-    bctx.arc(sx, sy, r + 2.5, 0, Math.PI * 2);
-    bctx.fill();
-    bctx.fillStyle = "#ff8a2a";
-    bctx.beginPath();
-    bctx.arc(sx, sy, r + 1.2, 0, Math.PI * 2);
-    bctx.fill();
-  }
-  const mark = (x, zz, label, col) => {
-    const [sx, sy] = bigToScreen(x, zz);
-    bctx.fillStyle = "#1a1a1a";
-    bctx.fillRect(sx - 6, sy - 6, 12, 12);
-    bctx.fillStyle = col;
-    bctx.fillRect(sx - 4, sy - 4, 8, 8);
-    bctx.font = "700 13px Segoe UI, sans-serif";
-    bctx.fillStyle = "rgba(0,0,0,.7)";
-    bctx.fillText(label, sx + 1, sy + 17);
-    bctx.fillStyle = "#fff";
-    bctx.fillText(label, sx, sy + 16);
-  };
-  mark(himMap.camp.x, himMap.camp.z, "BASE CAMP", "#fff");
-  mark(himMap.gate.x, himMap.gate.z, "TRAIL HOME", "#7fd0ff");
-  for (const l of himMap.labels) {
-    const [sx, sy] = bigToScreen(l.x, l.z);
-    const big1 = l.everest,
-      fs = Math.round(clamp(z * (big1 ? 20 : 13), big1 ? 20 : 12, big1 ? 34 : 20));
-    // a summit triangle
-    bctx.fillStyle = big1 ? "#ffcf4a" : "#f4f1ea";
-    bctx.strokeStyle = "#1a1a1a";
-    bctx.lineWidth = 2;
-    const t = big1 ? 11 : 7;
-    bctx.beginPath();
-    bctx.moveTo(sx, sy - t);
-    bctx.lineTo(sx + t, sy + t * 0.7);
-    bctx.lineTo(sx - t, sy + t * 0.7);
-    bctx.closePath();
-    bctx.stroke();
-    bctx.fill();
-    bctx.font = `800 ${fs}px Segoe UI, sans-serif`;
-    const name = big1 ? "★ " + l.t : l.t;
-    bctx.fillStyle = "rgba(0,0,0,.6)";
-    bctx.fillText(name, sx + 2, sy - t - fs * 0.6 + 2);
-    bctx.fillStyle = big1 ? "#ffcf4a" : "#f4f1ea";
-    bctx.fillText(name, sx, sy - t - fs * 0.6);
-    bctx.font = `600 ${Math.round(fs * 0.62)}px Segoe UI, sans-serif`;
-    bctx.fillStyle = big1 ? "#ffe9a8" : "rgba(244,241,234,.85)";
-    bctx.fillText(big1 ? l.s + " · the highest point on Earth" : l.s, sx, sy + t + fs * 0.55);
-  }
+// What that part of the world is called.
+const AREA = { city: "Midtown", paris: "Saint-Clair", london: "London", river: "The Thames", kathmandu: "Kathmandu", swayambhu: "Swayambhu", airport: "Airport" };
+function areaName(x, z) {
+  if (seaAt(x, z)) return "At sea";
+  const name = AREA[districtAt(x, z)];
+  if (name) return name;
+  // (the shores in between: the nearest district)
+  let best = null;
+  for (const l of MAP_LABELS) if (!l.water && (!best || Math.hypot(l.x - x, l.z - z) < Math.hypot(best.x - x, best.z - z))) best = l;
+  return `Near ${best.t}`;
 }
-function bigToScreen(x, z) {
-  const [mx, mz] = toMap(x, z);
-  return [
-    big.width / 2 + (mx - bigCx) * bigZoom,
-    big.height / 2 + (mz - bigCz) * bigZoom,
-  ];
+// Everywhere worth finding that doesn't move.
+const MAP_PLACES = [
+  ["palace", "temple", landmarks.ktmDurbar, "Palace Square", "Kathmandu"],
+  ["stupa", "temple", SWAY, "Great stupa", "On top of Swayambhu hill"],
+  ["pass", "mountain", WORLD_GATE, "Himalaya pass", "Walk or fly north to Everest"],
+  ["clock", "clock", landmarks.clockTower, "Clock tower", "London"],
+  ["wheel", "wheel", landmarks.wheel, "Big wheel", "London"],
+  ["broadway", "flag", landmarks.times, "Broadway plaza", "Midtown"],
+  ["plaza", "flag", landmarks.parisPlaza, "Saint-Clair plaza", "Saint-Clair"],
+  ["start", "flag", START, "Bay viewpoint", "Where you start"],
+]
+  .filter((p) => p[2])
+  .map(([key, icon, at, name, desc]) => ({ key, cat: "place", icon, x: at.x, z: at.z, name, desc }));
+MAP_PLACES.push({
+  key: "airport", cat: "travel", icon: "plane", x: AIRPORT_RESPAWN.x, z: AIRPORT_RESPAWN.z,
+  name: "Airport", desc: "Walk up to a plane and press E",
+});
+// (two moorings to a jetty: the marker goes between them)
+for (let i = 0; i + 1 < MOORINGS.length; i += 2) {
+  const x = (MOORINGS[i].x + MOORINGS[i + 1].x) / 2,
+    z = (MOORINGS[i].z + MOORINGS[i + 1].z) / 2;
+  const near = [[PARIS, "Saint-Clair jetty"], [KTM_CORE, "Kathmandu jetty"], [{ x: 0, z: 300 }, "Midtown jetty"]]
+    .sort((a, b) => Math.hypot(a[0].x - x, a[0].z - z) - Math.hypot(b[0].x - x, b[0].z - z))[0][1];
+  MAP_PLACES.push({ key: "jetty" + i, cat: "travel", icon: "boat", x, z, name: near, desc: "Motorboats" });
 }
-function centerBigMap() {
-  [bigCx, bigCz] = toMap(pos.x, pos.z);
-  drawBigMap();
-}
+enterables.forEach((e, i) => {
+  const [x, z] = xfp(e.xf, 0, e.minZ);
+  MAP_PLACES.push({ key: "building" + i, cat: "building", icon: "building", x, z, name: e.name, desc: areaName(x, z) });
+});
+initBigMap({
+  city: cityMap,
+  labels: MAP_LABELS,
+  places: MAP_PLACES,
+  homes: homes.map((h) => ({ x: h.tx, z: h.tz })),
+  people: () => characterMarkers().map((m) => ({ key: "person " + m.id, x: m.x, z: m.z, name: m.label })),
+  mission: () => navState.mission,
+  him: () => (realm ? himMap : null),
+  climbers: climberSpots,
+  here: () => {
+    const p = mapSpot();
+    return { x: p.x, z: p.z, heading: vehicle ? vehicle.heading : facing };
+  },
+  straight: () => navState.straight,
+  area: areaName,
+  changed: () => updateNav(0),
+  close: () => toggleBigMap(false),
+});
 function toggleBigMap(force) {
   bigMapOpen = force ?? !bigMapOpen;
-  bigEl.classList.toggle("realm", realm);
-  bigEl.querySelector(".bm-title").textContent = realm ? "THE HIMALAYAS" : "MAP";
-  bigEl.classList.toggle("show", bigMapOpen);
   setMissionUIHidden(bigMapOpen); // the mission card / waypoint shouldn't sit over the map
-  if (!bigMapOpen) return;
+  if (!bigMapOpen) {
+    closeBigMap();
+    return;
+  }
   for (const k in keys) keys[k] = false;
   firing = false;
   aiming = false;
   webHeld = false;
   zipHeld = false;
   if (locked()) document.exitPointerLock();
-  big.width = window.innerWidth;
-  big.height = window.innerHeight;
-  bigFit = Math.min(big.width / mapImg.width, big.height / mapImg.height) * 0.94;
-  bigZoom = bigFit;
-  bigCx = mapImg.width / 2;
-  bigCz = mapImg.height / 2;
-  drawBigMap();
+  openBigMap();
 }
-function drawBigMap() {
-  const W = big.width,
-    H = big.height,
-    z = bigZoom;
-  bctx.fillStyle = "#0e0f13";
-  bctx.fillRect(0, 0, W, H);
-  bctx.save();
-  bctx.translate(W / 2, H / 2);
-  bctx.scale(z, z);
-  bctx.translate(-bigCx, -bigCz);
-  bctx.imageSmoothingEnabled = z < 2;
-  bctx.drawImage(mapImg, 0, 0);
-  bctx.restore();
-
-  const dot = (x, zz, r, col) => {
-    const [sx, sy] = bigToScreen(x, zz);
-    if (sx < -10 || sy < -10 || sx > W + 10 || sy > H + 10) return;
-    bctx.fillStyle = col;
-    bctx.beginPath();
-    bctx.arc(sx, sy, r, 0, Math.PI * 2);
-    bctx.fill();
-  };
-  const r = clamp(z * 1.6, 1.5, 5);
-  // story characters: pink dots, named once zoomed in a little
-  for (const m of realm ? [] : characterMarkers()) {
-    dot(m.x, m.z, r * 1.5 + 1.5, "#ffffff");
-    dot(m.x, m.z, r * 1.5, "#ff4fb8");
-    if (z > bigFit * 1.4) {
-      const [sx, sy] = bigToScreen(m.x, m.z);
-      bctx.font = "700 12px Segoe UI, sans-serif";
-      bctx.textAlign = "center";
-      bctx.fillStyle = "rgba(0,0,0,.65)";
-      bctx.fillText(m.label, sx + 1, sy - 11);
-      bctx.fillStyle = "#ff8fd0";
-      bctx.fillText(m.label, sx, sy - 12);
-    }
-  }
-  // mission objective (up in the range: Everest's summit)
-  const obj = realm ? himObjective(pos) : missionObjective();
-  if (obj) {
-    dot(obj.x, obj.z, r * 2.4 + 3, "#1a1a1a");
-    dot(obj.x, obj.z, r * 2.4, "#ffcf4a");
-    const [sx, sy] = bigToScreen(obj.x, obj.z);
-    bctx.font = "800 14px Segoe UI, sans-serif";
-    bctx.textAlign = "center";
-    bctx.fillStyle = "rgba(0,0,0,.7)";
-    bctx.fillText("★ " + obj.label, sx + 1, sy - 15);
-    bctx.fillStyle = "#ffcf4a";
-    bctx.fillText("★ " + obj.label, sx, sy - 16);
-  }
-
-  bctx.textAlign = "center";
-  bctx.textBaseline = "middle";
-  if (realm && himMap) drawHimLabels(r);
-  // enterable buildings — names once zoomed in a little
-  for (const e of realm ? [] : enterables) {
-    const [x, zz] = xfp(e.xf, 0, e.minZ);
-    const [sx, sy] = bigToScreen(x, zz);
-    bctx.fillStyle = "#ffe08a";
-    bctx.beginPath();
-    bctx.arc(sx, sy, Math.max(3, r), 0, Math.PI * 2);
-    bctx.fill();
-    if (z > bigFit * 1.6) {
-      bctx.font = "600 12px Segoe UI, sans-serif";
-      bctx.fillStyle = "rgba(0,0,0,.6)";
-      bctx.fillText(e.name, sx + 1, sy - 13);
-      bctx.fillStyle = "#ffe08a";
-      bctx.fillText(e.name, sx, sy - 14);
-    }
-  }
-  // district labels
-  for (const l of realm ? [] : MAP_LABELS) {
-    const [sx, sy] = bigToScreen(l.x, l.z);
-    bctx.font = `800 ${Math.round(clamp(z * 30, 16, 34))}px Segoe UI, sans-serif`;
-    bctx.fillStyle = "rgba(0,0,0,.55)";
-    bctx.fillText(l.t, sx + 2, sy + 2);
-    bctx.fillStyle = "#f4f1ea";
-    bctx.fillText(l.t, sx, sy);
-    if (l.s) {
-      bctx.font = "500 14px Segoe UI, sans-serif";
-      bctx.fillStyle = "rgba(244,241,234,.8)";
-      bctx.fillText(l.s, sx, sy + Math.round(clamp(z * 30, 16, 34)) * 0.8);
-    }
-  }
-  // the player (north-up: heading 0 points up the screen)
-  const [px, py] = bigToScreen(pos.x, pos.z);
-  bctx.save();
-  bctx.translate(px, py);
-  bctx.rotate(vehicle ? vehicle.heading : facing);
-  bctx.fillStyle = "#fff";
-  bctx.strokeStyle = "#e0322b";
-  bctx.lineWidth = 2.5;
-  bctx.beginPath();
-  bctx.moveTo(0, -13);
-  bctx.lineTo(9, 10);
-  bctx.lineTo(0, 5);
-  bctx.lineTo(-9, 10);
-  bctx.closePath();
-  bctx.fill();
-  bctx.stroke();
-  bctx.restore();
-  // compass
-  bctx.font = "800 20px Segoe UI, sans-serif";
-  bctx.fillStyle = "#fff";
-  bctx.fillText("N ↑", W - 50, 40);
-}
-big.addEventListener(
-  "wheel",
-  (e) => {
-    e.preventDefault();
-    // zoom around the cursor: the map point under it stays put
-    const mx = bigCx + (e.offsetX - big.width / 2) / bigZoom,
-      mz = bigCz + (e.offsetY - big.height / 2) / bigZoom;
-    bigZoom = clamp(bigZoom * (e.deltaY < 0 ? 1.2 : 1 / 1.2), bigFit * 0.8, 8);
-    bigCx = mx - (e.offsetX - big.width / 2) / bigZoom;
-    bigCz = mz - (e.offsetY - big.height / 2) / bigZoom;
-    drawBigMap();
-  },
-  { passive: false },
-);
-big.addEventListener("pointerdown", (e) => {
-  bigDrag = { x: e.clientX, y: e.clientY };
-  big.setPointerCapture(e.pointerId);
-});
-big.addEventListener("pointermove", (e) => {
-  if (!bigDrag) return;
-  bigCx -= (e.clientX - bigDrag.x) / bigZoom;
-  bigCz -= (e.clientY - bigDrag.y) / bigZoom;
-  bigDrag = { x: e.clientX, y: e.clientY };
-  drawBigMap();
-});
-big.addEventListener("pointerup", () => {
-  bigDrag = null;
-});
-el("bigmapClose").addEventListener("click", () => toggleBigMap(false));
-window.addEventListener("resize", () => {
-  if (bigMapOpen) {
-    big.width = window.innerWidth;
-    big.height = window.innerHeight;
-    drawBigMap();
-  }
-});
 
 // ---------------------------------------------------------------- start + debug params
 // ?night=1  ?time=<hours>  ?ride=car|bike  ?b=<enterable>&f=<floor>  ?jump=1  ?at=x,z,yaw  ?pitch= ?dist=
@@ -6596,7 +6432,7 @@ window.__city = {
   fire,
   edges,
 };
-yaw = START.yaw; // look into the junction
+yaw = START.yaw; // look out over the bay
 {
   const q = new URLSearchParams(location.search);
   const bi = q.get("b");
@@ -7137,11 +6973,16 @@ engine.runRenderLoop(() => {
     mapTimer = 0;
     drawMinimap();
   }
-  if (bigMapOpen && (bigTimer += dt) > 0.2) {
+  updateNav(dt);
+  showNav();
+  if (bigMapOpen && (bigTimer += dt) > 0.25) {
     bigTimer = 0;
-    drawBigMap();
-  } // live player position
-  if (home) renderIndoors();
+    refreshBigMap();
+  } // (you and others may be moving)
+  // the map covers everything: no need to draw the world behind it (so it's smooth to use)
+  if (bigMapOpen) {
+    /* nothing to see */
+  } else if (home) renderIndoors();
   else scene.render();
   perfEnd(homeBusy);
 });

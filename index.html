@@ -458,90 +458,432 @@
             background: rgba(10, 12, 20, .8);
         }
 
+        /* ---- the full map (M): a panel of places beside the map (bigmap.js) ---- */
         #bigmap {
             position: fixed;
             inset: 0;
             display: none;
-            background: #0e0f13;
-            z-index: 20;
-            color: #fff;
+            background: #151b24;
+            z-index: 30;
+            color: #eef2f6;
             user-select: none;
         }
 
         #bigmap.show {
-            display: block;
+            display: flex;
         }
 
-        #bigmap.realm .bm-legend {
+        #bigmap button {
+            font: inherit;
+            color: inherit;
+            cursor: pointer;
+        }
+
+        #bigmap button:focus-visible {
+            outline: 3px solid #7db4ff;
+            outline-offset: 1px;
+        }
+
+        #bigmap svg {
+            width: 1.15em;
+            height: 1.15em;
+            fill: currentColor;
+            flex: none;
+        }
+
+        .bm-side {
+            flex: 0 0 clamp(270px, 24vw, 350px);
+            display: flex;
+            flex-direction: column;
+            min-height: 0;
+            padding: 18px 0 0;
+            box-shadow: 2px 0 16px rgba(0, 0, 0, .35);
+            z-index: 1;
+            font-size: 15px;
+            line-height: 1.35;
+        }
+
+        .bm-side h2 {
+            margin: 0 20px 12px;
+            font-size: 26px;
+            font-weight: 700;
+            line-height: 1.1;
+        }
+
+        #bmCard {
+            margin: 0 14px 14px;
+            padding: 14px;
+            border-radius: 12px;
+            background: #222c3a;
+        }
+
+        .bm-head {
+            display: flex;
+            align-items: center;
+            gap: 11px;
+        }
+
+        .bm-text {
+            flex: 1;
+            min-width: 0;
+        }
+
+        .bm-name {
+            font-weight: 600;
+            overflow-wrap: anywhere;
+        }
+
+        .bm-head .bm-name {
+            font-size: 18px;
+            line-height: 1.2;
+        }
+
+        .bm-desc,
+        .bm-note,
+        .bm-hint {
+            color: #a9b7c6;
+            font-size: 13.5px;
+        }
+
+        .bm-list .bm-hint {
+            margin: 4px 20px 14px;
+        }
+
+        .bm-far {
+            margin-top: 10px;
+            font-size: 17px;
+            font-weight: 600;
+        }
+
+        .bm-row {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 8px;
+            margin-top: 12px;
+        }
+
+        #bigmap .bm-btn {
+            flex: 1 1 auto;
+            padding: 9px 14px;
+            border: 0;
+            border-radius: 8px;
+            background: #2374f2;
+            color: #fff;
+            font-weight: 600;
+        }
+
+        #bigmap .bm-btn:hover {
+            background: #3f88f8;
+        }
+
+        #bigmap .bm-btn.stop {
+            background: #c92f3a;
+        }
+
+        #bigmap .bm-btn.stop:hover {
+            background: #dc4650;
+        }
+
+        #bigmap .bm-btn.plain {
+            background: #37455a;
+        }
+
+        #bigmap .bm-btn.plain:hover {
+            background: #465771;
+        }
+
+        #bigmap .bm-x {
+            align-self: flex-start;
+            width: 30px;
+            height: 30px;
+            padding: 0;
+            border: 0;
+            border-radius: 50%;
+            background: none;
+            color: #a9b7c6;
+        }
+
+        #bigmap .bm-x:hover {
+            background: #37455a;
+            color: #fff;
+        }
+
+        /* a round icon, the same as its marker on the map */
+        .bm-badge {
+            display: flex;
+            flex: none;
+            align-items: center;
+            justify-content: center;
+            width: 30px;
+            height: 30px;
+            border-radius: 50%;
+            color: #fff;
+        }
+
+        .bm-head .bm-badge {
+            width: 40px;
+            height: 40px;
+            font-size: 19px;
+        }
+
+        #bmTabs {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            margin: 0 14px 10px;
+        }
+
+        #bigmap.realm #bmTabs {
             display: none;
         }
 
+        #bmTabs button {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            padding: 5px 11px 5px 9px;
+            border: 0;
+            border-radius: 99px;
+            background: #222c3a;
+            font-size: 13.5px;
+        }
+
+        #bmTabs button svg {
+            color: var(--c, #a9b7c6);
+            filter: brightness(1.45);
+        }
+
+        #bmTabs button:hover {
+            background: #2f3c4f;
+        }
+
+        #bmTabs button[aria-pressed="true"] {
+            background: #eef2f6;
+            color: #151b24;
+            font-weight: 600;
+        }
+
+        #bmTabs button[aria-pressed="true"] svg {
+            color: var(--c, #151b24);
+            filter: none;
+        }
+
+        .bm-list {
+            flex: 1;
+            min-height: 0;
+            overflow-y: auto;
+            padding-bottom: 8px;
+            scrollbar-width: thin;
+            scrollbar-color: #465771 transparent;
+        }
+
+        .bm-group {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin: 10px 20px 4px;
+            color: #c6d1dc;
+            font-size: 13.5px;
+            font-weight: 600;
+        }
+
+        .bm-group::before {
+            content: "";
+            width: 9px;
+            height: 9px;
+            border-radius: 50%;
+            background: var(--c);
+        }
+
+        #bigmap .bm-item {
+            display: flex;
+            align-items: center;
+            gap: 11px;
+            width: 100%;
+            padding: 7px 20px;
+            border: 0;
+            background: none;
+            text-align: left;
+        }
+
+        #bigmap .bm-item:hover {
+            background: #222c3a;
+        }
+
+        #bigmap .bm-item.on {
+            background: #2b3d58;
+        }
+
+        #bigmap .bm-item:focus-visible {
+            outline-offset: -3px;
+        }
+
+        .bm-dist {
+            color: #a9b7c6;
+            font-size: 13.5px;
+            font-variant-numeric: tabular-nums;
+            white-space: nowrap;
+        }
+
+        .bm-keys {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 4px 14px;
+            padding: 11px 20px 13px;
+            border-top: 1px solid #2c3848;
+            color: #a9b7c6;
+            font-size: 13px;
+        }
+
+        .bm-keys kbd {
+            margin-right: 4px;
+            padding: 0 6px;
+            border-radius: 4px;
+            background: #37455a;
+            color: #eef2f6;
+            font: inherit;
+            font-weight: 600;
+        }
+
+        .bm-view {
+            position: relative;
+            flex: 1;
+            min-width: 0;
+        }
+
         #bigmapCanvas {
+            position: absolute;
+            inset: 0;
             width: 100%;
             height: 100%;
             display: block;
             cursor: grab;
+            touch-action: none;
         }
 
-        #bigmapCanvas:active {
-            cursor: grabbing;
+        #bigmapCanvas.drag {
+            cursor: grabbing !important;
         }
 
-        .bm-title {
-            position: absolute;
-            top: 22px;
-            left: 32px;
-            font-size: 30px;
-            font-weight: 800;
-            letter-spacing: 4px;
-            text-shadow: 0 2px 6px rgba(0, 0, 0, .6);
-            pointer-events: none;
+        .bm-view button,
+        .bm-north {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: 42px;
+            height: 42px;
+            padding: 0;
+            border: 0;
+            background: #fff;
+            font-size: 18px;
+        }
+
+        #bigmap .bm-view button {
+            color: #1d2733;
+        }
+
+        #bigmap .bm-view button:hover {
+            background: #e3ecf8;
         }
 
         #bigmapClose {
             position: absolute;
-            top: 70px;
-            right: 30px;
-            width: 40px;
-            height: 40px;
-            border: 0;
+            top: 18px;
+            right: 18px;
             border-radius: 50%;
-            background: rgba(255, 255, 255, .14);
-            color: #fff;
-            font-size: 18px;
-            cursor: pointer;
+            box-shadow: 0 2px 10px rgba(15, 30, 50, .35);
         }
 
-        #bigmapClose:hover {
-            background: rgba(255, 255, 255, .26);
-        }
-
-        .bm-legend {
+        .bm-north {
             position: absolute;
-            left: 28px;
-            bottom: 24px;
-            padding: 12px 16px;
-            background: rgba(14, 15, 19, .82);
-            border-radius: 8px;
-            font-size: 14px;
-            line-height: 1.9;
-            pointer-events: none;
-        }
-
-        .bm-legend i {
-            display: inline-block;
-            width: 11px;
-            height: 11px;
+            top: 72px;
+            right: 18px;
+            flex-direction: column;
             border-radius: 50%;
-            margin-right: 9px;
-            vertical-align: -1px;
-            box-sizing: border-box;
+            box-shadow: 0 2px 10px rgba(15, 30, 50, .35);
+            color: #1d2733;
+            font-size: 13px;
+            font-weight: 800;
+            line-height: 1;
         }
 
-        .bm-help {
-            margin-top: 4px;
-            opacity: .75;
+        .bm-north::before {
+            content: "";
+            margin-bottom: 2px;
+            border: 5px solid transparent;
+            border-top: 0;
+            border-bottom: 9px solid #e4323b;
+        }
+
+        .bm-tools {
+            position: absolute;
+            right: 18px;
+            bottom: 18px;
+            display: grid;
+            gap: 1px;
+            overflow: hidden;
+            border-radius: 12px;
+            background: #cbd5df;
+            box-shadow: 0 2px 10px rgba(15, 30, 50, .35);
+        }
+
+        /* ---- directions while you play (navhud.js) ---- */
+        #navChip {
+            left: 284px;
+            bottom: 86px;
+            display: none;
+            align-items: center;
+            gap: 12px;
+            max-width: 250px;
+            padding: 9px 16px 10px 12px;
+            border-left: 4px solid #4b93ff;
+            border-radius: 8px;
+            background: rgba(16, 22, 32, .8);
+            text-shadow: none;
+        }
+
+        #navArrow {
+            flex: none;
+            width: 30px;
+            height: 30px;
+            fill: currentColor;
+        }
+
+        #navDist {
+            font-size: 20px;
+            font-weight: 700;
+            line-height: 1.15;
+            font-variant-numeric: tabular-nums;
+        }
+
+        #navName {
+            overflow: hidden;
+            font-size: 14px;
+            opacity: .85;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        #navMark {
+            display: none;
+            transform: translate(-50%, -100%);
+            color: #8cc0ff;
             font-size: 13px;
+            font-weight: 700;
+            text-align: center;
+            white-space: nowrap;
+            text-shadow: 0 1px 4px rgba(0, 0, 0, .9);
+        }
+
+        #navMark svg {
+            display: block;
+            width: 30px;
+            height: 30px;
+            margin: 2px auto 0;
+            fill: #2f80ff;
+            stroke: #fff;
+            stroke-width: 1.6;
         }
 
         #clock {
@@ -678,18 +1020,45 @@
     <canvas id="minimap" class="hud" width="230" height="230"></canvas>
     <div id="hint" class="hud"><b>Tab</b> controls &nbsp;·&nbsp; <b>M</b> map</div>
 
-    <div id="bigmap">
-        <canvas id="bigmapCanvas"></canvas>
-        <div class="bm-title">MAP</div>
-        <button id="bigmapClose" type="button" aria-label="Close map">✕</button>
-        <div class="bm-legend">
-            <div><i style="background:#fff;border:2px solid #e0322b"></i>You</div>
-            <div><i style="background:#ffe08a"></i>Enterable building</div>
-            <div><i style="background:#c4902f;border-radius:2px"></i>Enterable (footprint)</div>
-            <div><i style="background:#8fd3ff"></i>Enterable home (door)</div>
-            <div><i style="background:#ff4fb8;border:2px solid #fff"></i>Story character</div>
-            <div><i style="background:#ffcf4a;border:2px solid #1a1a1a"></i>Mission objective</div>
-            <div class="bm-help">Scroll to zoom · drag to pan · <b>C</b> centre on you · <b>M</b>/<b>Esc</b> close</div>
+    <!-- directions: which way to go next, and how far is left (navhud.js) -->
+    <div id="navChip" class="hud">
+        <svg id="navArrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 1.500L21 21.500l-9-4.500-9 4.500z" /></svg>
+        <div style="min-width:0">
+            <div id="navDist"></div>
+            <div id="navName"></div>
+        </div>
+    </div>
+    <div id="navMark" class="hud">
+        <span id="navMarkText"></span>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M12 1.800a7.200 7.200 0 0 0-7.200 7.200c0 5.300 7.200 13.200 7.200 13.200s7.200-7.900 7.200-13.200A7.200 7.200 0 0 0 12 1.800zm0 4.600a2.600 2.600 0 1 1 0 5.200 2.600 2.600 0 0 1 0-5.200z" /></svg>
+    </div>
+
+    <!-- the full map (bigmap.js fills in the card, the tabs and the list) -->
+    <div id="bigmap" role="dialog" aria-labelledby="bmTitle">
+        <div class="bm-side">
+            <h2 id="bmTitle">Map</h2>
+            <div id="bmCard"></div>
+            <div id="bmTabs"></div>
+            <div id="bmList" class="bm-list"></div>
+            <div class="bm-keys">
+                <span><kbd>Drag</kbd>move</span>
+                <span><kbd>Scroll</kbd>zoom</span>
+                <span><kbd>C</kbd>find me</span>
+                <span><kbd>Z</kbd>whole map</span>
+                <span><kbd>X</kbd>stop directions</span>
+                <span><kbd>M</kbd>close</span>
+            </div>
+        </div>
+        <div class="bm-view">
+            <canvas id="bigmapCanvas"></canvas>
+            <button id="bigmapClose" type="button" aria-label="Close map" title="Close (M)">✕</button>
+            <div class="bm-north" title="North is up">N</div>
+            <div class="bm-tools">
+                <button id="bmIn" type="button" aria-label="Zoom in" title="Zoom in (+)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.500 4h3v6.500H20v3h-6.500V20h-3v-6.500H4v-3h6.500z" /></svg></button>
+                <button id="bmOut" type="button" aria-label="Zoom out" title="Zoom out (−)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10.500h16v3H4z" /></svg></button>
+                <button id="bmMe" type="button" aria-label="Find me" title="Find me (C)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l7.400 19L12 17.200 4.600 21z" /></svg></button>
+                <button id="bmAll" type="button" aria-label="Show the whole map" title="Whole map (Z)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h7v2.500H5.500V10H3zM14 3h7v7h-2.500V5.500H14zM3 14h2.500v4.500H10V21H3zM18.500 14H21v7h-7v-2.500h4.500z" /></svg></button>
+            </div>
         </div>
     </div>
     <div id="clickToPlay" class="hud">Click to look around</div>
@@ -787,7 +1156,8 @@
                     </section>
                     <section class="c-card">
                         <h3><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-pin" /></svg>Explore</h3>
-                        <p><b>Buildings:</b> go inside the ones marked amber on the map.<br>
+                        <p><b>Directions:</b> press M, pick a place, then Go here.<br>
+                            <b>Buildings:</b> go inside the ones marked orange on the map.<br>
                             <b>Himalayas:</b> walk up the pass north of Swayambhu.</p>
                     </section>
                 </div>

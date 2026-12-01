@@ -1388,7 +1388,7 @@ export function characterMarkers() {
   const out = [];
   for (const c of chars) {
     if (c.p.state === "away" || c.p.dead) continue;
-    out.push({ x: c.p.x, z: c.p.z, label: c.mem.known ? c.def.short : c.def.role });
+    out.push({ id: c.def.id, x: c.p.x, z: c.p.z, label: c.mem.known ? c.def.short : c.def.role });
   }
   return out;
 }

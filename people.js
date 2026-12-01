@@ -535,7 +535,8 @@ export function updatePeds(dtFrame, ctx) {
       p.root.rotation.y = p.heading;
       poseArms(p, dt, -0.4, -0.4, 1.2, 1.2);
       p.headPivot.rotation.set(0, 0, 0);
-      if (p.dead) continue;                 // killed: stays where they fell
+      p.bob = 0;
+      if (p.dead) continue;                // killed: stays where they fell
       if (p.timer <= 0) {
         p.root.rotation.x = 0;
         if (p.persona.brave > 0.75 && onFoot && Math.hypot(pos.x - p.x, pos.z - p.z) < 6) { p.state = "annoyed"; p.timer = rr(2, 3); }
@@ -810,11 +811,16 @@ export function updatePeds(dtFrame, ctx) {
 
 function setLod(p, lod) {
   p.lod = lod;
-  const near = !lod;
+  showParts(p);
+}
+// Show the parts for how far away they are — or none of them while crowd.js
+// has put a Mixamo model on them (p.model).
+export function showParts(p) {
+  const near = !p.lod && !p.model;
   p.body.setEnabled(near); p.headPivot.setEnabled(near);
   for (const a of p.arms) a.setEnabled(near);      // (the phone hangs off an arm)
   for (const l of p.legs) l.setEnabled(near);
-  p.far.setEnabled(!near);
+  if (p.far) p.far.setEnabled(!!p.lod && !p.model);
 }
 
 // ---------------------------------------------------------------- animation
@@ -837,6 +843,7 @@ function animate(p, dt, d) {
   const sw = Math.sin(p.phase) * (run ? 0.9 : 0.35);
   let L = [sw, -sw, 0.08, 0.08];                         // natural arm swing, opposite the legs
   if (run && !["flee"].includes(p.state)) L = [sw * 0.7 + 1.1, -sw * 0.7 + 1.1, 0.15, 0.15];   // jogger: bent arms
+  const natural = L;
 
   switch (p.state) {
     case "surrender": L = [2.9, 2.9, 0.35, 0.35]; lean = -0.05; break;
@@ -909,6 +916,8 @@ function animate(p, dt, d) {
       }
       break;
   }
+  // are the arms doing something in particular? (crowd.js; crossing the road is just walking)
+  p.posed = L !== natural && p.state !== "cross";
   // a walking ped who stopped (follow / waiting) shouldn't swing
   if (!moving && ["walk", "follow", "cross"].includes(p.state) && !(p.state === "cross" && p.cross && p.cross.phase === "go")) L = [0.05, 0.05, 0.08, 0.08];
 
@@ -925,7 +934,7 @@ function animate(p, dt, d) {
   if (p.crouch > 0.2) { p.legs[0].rotation.x = -1.3 * p.crouch / 0.55; p.legs[1].rotation.x = 0.5; }
   else { p.legs[0].rotation.x = legSw; p.legs[1].rotation.x = -legSw; }
   if (brawl && p.bKick) p.legs[1].rotation.x = -p.bKick;
-  const bob = moving ? Math.abs(Math.cos(p.phase)) * (run ? 0.07 : 0.04) : 0;
+  const bob = p.bob = moving ? Math.abs(Math.cos(p.phase)) * (run ? 0.07 : 0.04) : 0;
   // (yOff: standing on something that isn't the ground — a boat's deck)
   p.root.position.set(p.x, (p.yOff ?? terrainH(p.x, p.z)) + bob - p.crouch * 0.6 + (brawl ? p.bLift || 0 : 0), p.z);
   p.root.rotation.y = p.heading + (brawl ? p.bTwist || 0 : 0);

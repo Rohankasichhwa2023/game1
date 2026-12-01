@@ -1,0 +1,435 @@
+<!DOCTYPE html>
+<!-- Turns Mixamo .fbx downloads into the models the game loads:
+       Player  one character + its animations → models/player.glb (hero.js)
+       NPCs    several characters, sharing a few animations → a light
+               models/npc1.glb, npc2.glb ... each (crowd.js; see reduce.js)
+     Everything happens in this page: nothing is uploaded. Open it through the
+     same local server as the game. -->
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mixamo model converter</title>
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+            "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
+            "meshoptimizer": "https://cdn.jsdelivr.net/npm/meshoptimizer@0.22.0/meshopt_simplifier.module.js"
+        }
+    }
+    </script>
+    <style>
+        :root { color-scheme: dark; }
+        body { margin: 0 auto; padding: 32px 24px 64px; max-width: 860px; background: #14181c; color: #dfe6ea; font: 15px/1.5 "Segoe UI", system-ui, sans-serif; }
+        h1 { margin: 0 0 4px; font-size: 24px; }
+        h2 { margin: 32px 0 8px; font-size: 16px; }
+        p { margin: 4px 0; color: #9fb0ba; }
+        fieldset { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 16px 0 0; padding: 10px 14px; border: 1px solid #43545f; border-radius: 10px; }
+        fieldset label { cursor: pointer; }
+        legend { padding: 0 6px; color: #8699a4; font-size: 13px; }
+        label.drop { display: block; margin: 20px 0 0; padding: 36px 16px; border: 2px dashed #43545f; border-radius: 10px; text-align: center; cursor: pointer; }
+        label.drop.over, label.drop:hover, label.drop:focus-within { border-color: #e2874b; background: #1b2126; }
+        label.drop input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+        table { width: 100%; border-collapse: collapse; }
+        th, td { padding: 7px 10px 7px 0; border-bottom: 1px solid #27323a; text-align: left; vertical-align: top; }
+        th { color: #8699a4; font-size: 13px; font-weight: 600; }
+        td.name { overflow-wrap: anywhere; }
+        select, button { font: inherit; color: inherit; background: #222b32; border: 1px solid #43545f; border-radius: 6px; padding: 5px 8px; }
+        button { margin-top: 24px; padding: 11px 22px; border: 0; background: #d96f30; color: #fff; font-weight: 600; cursor: pointer; }
+        button:disabled { background: #333d45; color: #8294a0; cursor: default; }
+        .yes { color: #7bd88f; }
+        .no { color: #ffc23d; }
+        .opt { color: #8699a4; }
+        .bad { color: #ff8371; }
+        #msg { margin-top: 14px; min-height: 24px; white-space: pre-line; }
+        code { color: #ffcf9e; }
+    </style>
+</head>
+
+<body>
+    <h1>Mixamo model converter</h1>
+    <p id="intro"></p>
+
+    <fieldset id="modes">
+        <legend>What are you making?</legend>
+        <label><input type="radio" name="mode" value="player" checked> Player</label>
+        <label><input type="radio" name="mode" value="npc"> NPCs (people in the street)</label>
+    </fieldset>
+
+    <label class="drop" id="drop">
+        <input type="file" id="files" multiple accept=".fbx">
+        Drop all your .fbx files here, or click to choose them
+    </label>
+
+    <h2>Your files</h2>
+    <table>
+        <thead><tr><th>File</th><th>Contains</th><th>Use it as</th></tr></thead>
+        <tbody id="list"><tr><td colspan="3" class="opt">Nothing yet</td></tr></tbody>
+    </table>
+
+    <h2>Checklist</h2>
+    <table>
+        <thead><tr><th>Name</th><th>Search Mixamo for</th><th>In Place</th><th>Used for</th><th>Status</th></tr></thead>
+        <tbody id="check"></tbody>
+    </table>
+
+    <button id="build" disabled>Build player.glb</button>
+    <div id="msg" role="status"></div>
+
+    <script type="module">
+        import * as THREE from "three";
+        import { FBXLoader } from "three/addons/loaders/FBXLoader.js";
+        import { GLTFExporter } from "three/addons/exporters/GLTFExporter.js";
+        import { mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
+        import { CLIPS, NPCS, NPC_CLIPS, clipFor, boneName } from "../heroClips.js";
+        import { reduceCharacter, CELL_EDGE } from "./reduce.js";
+
+        const $ = (id) => document.getElementById(id);
+        const MAX_TEXTURE = 1024; // px: keeps the file small and the game fast
+        const NPC_TRIANGLES = 5000, NPC_TEXTURE = 512; // each NPC: about this many triangles, and px per texture
+
+        // ---- what's being made: the characters it needs, and the clips
+        const tPose = "Download it with Pose: T-pose";
+        const MODES = {
+            player: {
+                intro: "Add your character's .fbx and its animation .fbx files, check what each one is for, then build. Files stay on this computer.",
+                button: "Build player.glb",
+                characters: [{ id: "character", need: true, mixamo: "(Characters tab)", use: "The model. " + tPose }],
+                clips: CLIPS,
+                build: buildPlayer,
+            },
+            npc: {
+                intro: "Add the NPC characters' .fbx files and the animations they share, check what each one is for, then build. Each character becomes a light model of its own. Files stay on this computer.",
+                button: "Build the NPC models",
+                characters: NPCS.map((id, i) => ({ id, need: i === 0, mixamo: "(Characters tab)", use: `NPC ${i + 1}. ${tPose}` })),
+                clips: CLIPS.filter((c) => NPC_CLIPS.includes(c.id)).map((c) => ({
+                    ...c,
+                    need: true,
+                    use: { idle: "Standing", walk: "Walking", jog: "Jogging", run: "Running fast (blended with the jog)" }[c.id],
+                })),
+                build: buildNpcs,
+            },
+        };
+        // (some browsers keep the last choice when the page is refreshed)
+        let mode = MODES[document.querySelector("#modes input:checked").value];
+        const items = []; // { name, group, skinned, clip, use, error }
+        const say = (text, cls = "") => {
+            $("msg").textContent = text;
+            $("msg").className = cls;
+        };
+        const cell = (row, text, cls = "") => {
+            const td = row.insertCell();
+            td.textContent = text;
+            td.className = cls;
+            return td;
+        };
+
+        // ---- reading files
+        async function addFiles(files) {
+            const list = [...files];
+            for (const [n, file] of list.entries()) {
+                say(`Reading ${file.name} (${n + 1} of ${list.length})`);
+                await new Promise((r) => setTimeout(r, 20)); // (let the page show it)
+                const item = { name: file.name, use: "" };
+                try {
+                    if (!/\.fbx$/i.test(file.name)) throw new Error("Not an .fbx file");
+                    item.group = new FBXLoader().parse(await file.arrayBuffer(), "");
+                    item.group.traverse((o) => { if (o.isSkinnedMesh) item.skinned = true; });
+                    // (a file can hold an empty take as well: the longest one is the animation)
+                    item.clip = [...item.group.animations].sort((a, b) => b.duration - a.duration)[0] || null;
+                    if (item.clip && item.clip.duration < 0.1) item.clip = null;
+                } catch (e) {
+                    console.error(file.name, e);
+                    item.error = e.message || String(e);
+                }
+                const old = items.findIndex((i) => i.name === item.name);
+                if (old >= 0) items[old] = item;
+                else items.push(item);
+            }
+            guess();
+            draw();
+            say("");
+        }
+        // what each file is most likely for (leaving alone what's been chosen already)
+        function guess() {
+            const taken = (u) => items.some((i) => i.use === u);
+            for (const { id } of mode.characters) {
+                if (taken(id)) continue;
+                const skins = items.filter((i) => i.skinned && !i.use);
+                const c = skins.find((i) => !i.clip) || skins.find((i) => !clipFor(i.name)) || (mode === MODES.player && skins[0]);
+                if (c) c.use = id;
+            }
+            for (const i of items) {
+                const id = !i.use && i.clip && clipFor(i.name);
+                if (id && !taken(id) && mode.clips.some((c) => c.id === id)) i.use = id;
+            }
+        }
+
+        // ---- the two tables
+        function draw() {
+            const list = $("list");
+            list.textContent = "";
+            for (const it of items) {
+                const row = list.insertRow();
+                cell(row, it.name, "name");
+                if (it.error) {
+                    cell(row, it.error, "bad");
+                    cell(row, "");
+                    continue;
+                }
+                cell(row, [it.skinned && "character", it.clip && `animation, ${it.clip.duration.toFixed(1)} s`].filter(Boolean).join(" + ") || "nothing usable");
+                const sel = document.createElement("select");
+                sel.setAttribute("aria-label", `Use ${it.name} as`);
+                sel.add(new Option("(not used)", ""));
+                if (it.skinned) for (const c of mode.characters) sel.add(new Option(c.id, c.id));
+                if (it.clip) for (const c of mode.clips) sel.add(new Option(c.id, c.id));
+                sel.value = it.use;
+                sel.onchange = () => {
+                    for (const o of items) if (o !== it && o.use === sel.value) o.use = ""; // one file each
+                    it.use = sel.value;
+                    draw();
+                };
+                row.insertCell().append(sel);
+            }
+            if (!items.length) cell(list.insertRow(), "Nothing yet", "opt").colSpan = 3;
+
+            const check = $("check");
+            check.textContent = "";
+            for (const c of [...mode.characters, ...mode.clips]) {
+                const row = check.insertRow(), have = items.some((i) => i.use === c.id);
+                cell(row, c.id);
+                cell(row, c.mixamo);
+                cell(row, c.inPlace ? "tick it" : "");
+                cell(row, c.use);
+                cell(row, have ? "added" : c.need ? "missing" : "optional", have ? "yes" : c.need ? "no" : "opt");
+            }
+            $("intro").textContent = mode.intro;
+            $("build").textContent = mode.button;
+            const have = (id) => items.some((i) => i.use === id);
+            // (NPCs can't do without standing and walking; the player can)
+            $("build").disabled = !mode.characters.some((c) => have(c.id)) || (mode === MODES.npc && !(have("idle") && have("walk")));
+        }
+        $("modes").onchange = (e) => {
+            mode = MODES[e.target.value];
+            for (const it of items) it.use = "";
+            guess();
+            draw();
+            say("");
+        };
+
+        // ---- building
+        // Textures inside an .fbx load a moment after it's read.
+        async function texturesReady(group) {
+            const maps = new Set();
+            group.traverse((o) => {
+                for (const m of [o.material].flat()) if (m) for (const k of ["map", "normalMap", "emissiveMap"]) if (m[k]) maps.add(m[k]);
+            });
+            const loaded = (t) => t.image && t.image.width > 0 && t.image.complete !== false;
+            for (let i = 0; i < 100 && ![...maps].every(loaded); i++) await new Promise((r) => setTimeout(r, 100));
+            return loaded;
+        }
+        function standardMaterial(m, loaded, dropped) {
+            const tex = (k) => {
+                if (!m[k]) return null;
+                if (loaded(m[k])) return m[k];
+                dropped.add(m[k].name || `${m.name} ${k}`);
+                return null;
+            };
+            const map = tex("map");
+            const out = new THREE.MeshStandardMaterial({
+                name: m.name,
+                map,
+                normalMap: tex("normalMap"),
+                color: map ? 0xffffff : m.color,
+                roughness: 0.8,
+                metalness: 0,
+                side: m.side,
+            });
+            const seeThrough = m.transparent || m.alphaMap || /hair|lash|brow|beard/i.test(m.name);
+            if (map && seeThrough) out.alphaTest = 0.5; // cut out round the hairs
+            else if (!map && m.transparent && m.opacity < 0.5) {
+                out.transparent = true; // a clear shell, e.g. over the eyes
+                out.opacity = m.opacity;
+            }
+            return out;
+        }
+
+        // The chosen clips for one character: bone turns (and the hips' movement)
+        // only, on its own bones. Also which files didn't match its skeleton.
+        function clipsFor(root) {
+            const bones = new Map();
+            root.traverse((o) => {
+                const n = boneName(o.name);
+                if (!o.isMesh && n && !bones.has(n)) bones.set(n, o.name);
+            });
+            if (!bones.has("Hips")) throw new Error("This character has no Mixamo skeleton. Download it from mixamo.com (or upload it there first, to be rigged).");
+            const clips = [], empty = [];
+            for (const c of mode.clips) {
+                const it = items.find((i) => i.use === c.id);
+                if (!it) continue;
+                const tracks = [];
+                for (const t of it.clip.tracks) {
+                    const dot = t.name.lastIndexOf("."), bone = boneName(t.name.slice(0, dot)), prop = t.name.slice(dot + 1);
+                    if (!bones.has(bone) || !(prop === "quaternion" || (prop === "position" && bone === "Hips"))) continue;
+                    const copy = t.clone();
+                    copy.name = `${bones.get(bone)}.${prop}`;
+                    tracks.push(copy);
+                }
+                if (tracks.length) clips.push(new THREE.AnimationClip(c.id, it.clip.duration, tracks));
+                else empty.push(it.name);
+            }
+            return { clips, empty };
+        }
+        // Writes a .glb to Downloads; resolves to its size in MB.
+        async function save(root, animations, name, maxTextureSize) {
+            const glb = await new GLTFExporter().parseAsync(root, { binary: true, onlyVisible: false, animations, maxTextureSize });
+            const a = document.createElement("a");
+            a.href = URL.createObjectURL(new Blob([glb], { type: "model/gltf-binary" }));
+            a.download = name;
+            a.click();
+            setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+            return (glb.byteLength / 1048576).toFixed(1);
+        }
+        function leftOut(dropped, empty) {
+            let text = "";
+            if (dropped.size) text += `\nThese textures weren't inside the .fbx, so they were left out: ${[...dropped].join(", ")}`;
+            if (empty.length) text += `\nThese animations don't match the skeleton, so they were left out: ${empty.join(", ")}`;
+            return text;
+        }
+
+        // ---- NPCs: all of a character's textures side by side in one picture
+        function drawAtlas({ cells, cols, rows }, loaded, dropped) {
+            const S = NPC_TEXTURE, edge = CELL_EDGE * S, canvas = document.createElement("canvas");
+            canvas.width = cols * S;
+            canvas.height = rows * S;
+            const g = canvas.getContext("2d");
+            g.imageSmoothingQuality = "high";
+            cells.forEach((c, i) => {
+                const x = (i % cols) * S, y = Math.floor(i / cols) * S, ok = c.map && loaded(c.map);
+                if (c.map && !ok) dropped.add(c.map.name || "a texture");
+                // (solid underneath, unless it's cut out round its hairs)
+                if (!c.cutOut || !ok) {
+                    g.fillStyle = c.color ? "#" + c.color.getHexString() : "#999999";
+                    g.fillRect(x, y, S, S);
+                }
+                if (!ok) return;
+                // once to fill the spare edge, then where the UVs expect it
+                g.drawImage(c.map.image, x, y, S, S);
+                if (c.cutOut) g.clearRect(x + edge, y + edge, S - 2 * edge, S - 2 * edge);
+                g.drawImage(c.map.image, x + edge, y + edge, S - 2 * edge, S - 2 * edge);
+            });
+            const t = new THREE.CanvasTexture(canvas);
+            t.colorSpace = THREE.SRGBColorSpace;
+            return t;
+        }
+        async function buildNpcs() {
+            const dropped = new Set(), empty = new Set(), made = [], failed = [];
+            for (const { id } of mode.characters) {
+                const it = items.find((i) => i.use === id);
+                if (!it) continue;
+                say(`Making ${id}.glb from ${it.name} (this can take a few seconds)`);
+                await new Promise((r) => setTimeout(r, 30));
+                try {
+                    const loaded = await texturesReady(it.group);
+                    const light = await reduceCharacter(it.group, NPC_TRIANGLES);
+                    light.mesh.material = new THREE.MeshStandardMaterial({
+                        name: id,
+                        map: drawAtlas(light, loaded, dropped),
+                        roughness: 0.85,
+                        metalness: 0,
+                        alphaTest: light.cells.some((c) => c.cutOut) ? 0.5 : 0,
+                    });
+                    const { clips, empty: none } = clipsFor(light.root);
+                    none.forEach((n) => empty.add(n));
+                    const mb = await save(light.root, clips, `${id}.glb`, Infinity);
+                    made.push(`${id}.glb (${it.name}): ${mb} MB, ${Math.round(light.before).toLocaleString()} triangles cut to ${Math.round(light.after).toLocaleString()}`);
+                } catch (e) {
+                    console.error(it.name, e);
+                    failed.push(`${it.name}: ${e.message || e}`);
+                }
+                await new Promise((r) => setTimeout(r, 1000)); // (browsers can drop downloads that come too close together)
+            }
+            let text = "";
+            if (made.length)
+                text += `Done:\n${made.join("\n")}\nIf the browser asks whether this page can download several files, allow it.\nMove the files from your Downloads into the game's models folder, then reload the game.`;
+            if (failed.length) text += `\nThese didn't work:\n${failed.join("\n")}`;
+            text += leftOut(dropped, [...empty]);
+            say(text.trim(), failed.length ? "bad" : dropped.size || empty.size ? "no" : "yes");
+        }
+
+        // ---- the player
+        async function buildPlayer() {
+            const char = items.find((i) => i.use === "character");
+            const root = char.group;
+            say("Preparing the character");
+            const loaded = await texturesReady(root);
+
+            // the model: lighter geometry, simple materials, nothing else from the file
+            const done = new Map(), dropped = new Set(), extra = [];
+            root.traverse((o) => {
+                if (o.isLight || o.isCamera) extra.push(o);
+                if (!o.isMesh) return;
+                const convert = (m) => {
+                    if (m.isMeshStandardMaterial) return m; // (already done: building again)
+                    if (!done.has(m)) done.set(m, standardMaterial(m, loaded, dropped));
+                    return done.get(m);
+                };
+                o.material = Array.isArray(o.material) ? o.material.map(convert) : convert(o.material);
+                if (!o.geometry.index) {
+                    try {
+                        o.geometry = mergeVertices(o.geometry);
+                    } catch (e) {
+                        console.warn("Kept the geometry as it was:", o.name, e);
+                    }
+                }
+            });
+            for (const o of extra) o.removeFromParent();
+
+            const { clips, empty } = clipsFor(root);
+            say("Writing player.glb (this can take a few seconds)");
+            await new Promise((r) => setTimeout(r, 30));
+            const mb = await save(root, clips, "player.glb", MAX_TEXTURE);
+            say(
+                `Done: player.glb, ${mb} MB, with ${clips.length} animations (${clips.map((c) => c.name).join(", ") || "none"}).\nMove it from your Downloads into the game's models folder, then reload the game.` + leftOut(dropped, empty),
+                dropped.size || empty.length ? "no" : "yes",
+            );
+        }
+
+        $("build").onclick = async () => {
+            const busy = (on) => {
+                $("build").disabled = on;
+                for (const el of document.querySelectorAll("#modes input, #files, #list select")) el.disabled = on;
+            };
+            busy(true);
+            try {
+                await mode.build();
+            } catch (e) {
+                console.error(e);
+                say(`That didn't work: ${e.message || e}`, "bad");
+            }
+            busy(false);
+        };
+        $("files").onchange = (e) => {
+            // (copied first: clearing the box, so the same file can be picked again, empties its list)
+            const picked = [...e.target.files];
+            e.target.value = "";
+            addFiles(picked);
+        };
+        const drop = $("drop");
+        addEventListener("dragover", (e) => {
+            e.preventDefault();
+            drop.classList.add("over");
+        });
+        addEventListener("dragleave", () => drop.classList.remove("over"));
+        addEventListener("drop", (e) => {
+            e.preventDefault();
+            drop.classList.remove("over");
+            addFiles(e.dataTransfer.files);
+        });
+        draw();
+    </script>
+</body>
+
+</html>

@@ -1065,6 +1065,15 @@ function samplePose(a, out) {
   out.cart = wrapAng(out.cart);
 }
 const lerp = (a, b, k) => a + (b - a) * k;
+// How much of each part of the body the fight poses have hold of (0..1): the
+// character model (hero.js) follows the rig there instead of its clips.
+const meleeW = { body: 0, arms: 0, legs: 0 };
+export function meleeWeights() {
+  const pw = F.poseW, gw = F.guardW;
+  meleeW.body = meleeW.arms = Math.max(pw, gw);
+  meleeW.legs = H ? Math.max(pw, gw * (H.speed() > 1 ? 0 : 1)) : 0;
+  return meleeW;
+}
 export function poseMelee(dt) {
   if (!H) return;
   const R = H.rig, can = H.canFight() && !H.swimming();

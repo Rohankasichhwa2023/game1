@@ -164,7 +164,9 @@ import {
   knockDown,
   scare,
   pedHooks,
+  showParts,
 } from "./people.js";
+import { loadCrowd, updateCrowd, cycleCrowd, crowdStatus } from "./crowd.js";
 import * as sfx from "./sound.js";
 import {
   buildAirport,
@@ -180,7 +182,7 @@ import {
   planeGround,
   AIRPORT_RESPAWN,
 } from "./planes.js";
-import { perfBegin, perfEnd, togglePerfOverlay } from "./perf.js";
+import { perfBegin, perfEnd, togglePerfOverlay, setPerfNote } from "./perf.js";
 import {
   initMelee,
   updateMelee,
@@ -199,8 +201,10 @@ import {
   meleeEyeY,
   meleeTimeScale,
   meleeStyle,
+  meleeWeights,
   cycleStyle,
 } from "./melee.js";
+import { loadHero } from "./hero.js";
 import {
   spawnCharacters,
   updateCharacters,
@@ -592,6 +596,15 @@ for (const [w, h, d, x, y, z] of [
   b.position.set(x, y, z);
 }
 const muzzle = pivot(gun, 0, -0.2, 0);
+// The character model (models/player.glb, see hero.js), worn over the rig
+// above: the rig's joints still move it, its shapes are hidden. Null until
+// it's loaded, or if there isn't one.
+let hero = null;
+const rigShapes = player.getChildMeshes(false).filter((m) => !m.isDescendantOf(gun));
+const heroLoading = loadHero(scene, { body, armL, armR, legL, legR }, stuntOff);
+// ... and models for the people closest to you (models/npc1.glb ..., see crowd.js)
+const crowdLoading = loadCrowd(scene, { peds, showParts }).catch((e) => console.error("Couldn't load the NPC models:", e));
+setPerfNote(crowdStatus);
 const blobTex = radialTex("blob", [
   [0, "rgba(0,0,0,0.5)"],
   [0.6, "rgba(0,0,0,0.25)"],
@@ -1086,6 +1099,12 @@ window.addEventListener("keydown", (e) => {
     if (!e.repeat) togglePerfOverlay();
     return;
   }
+  // F4: how many people get Mixamo models (off / 10 / 20 / 30), to compare with F3
+  if (e.code === "F4" && !e.altKey) {
+    e.preventDefault();
+    if (!e.repeat) toast(cycleCrowd(), 2600);
+    return;
+  }
   if (e.code === "Space") e.preventDefault();
   // in a fist fight Space dodges (flip / cartwheel) instead of jumping
   if (e.code === "Space" && !e.repeat && !bigMapOpen && meleeWantsDodge()) {
@@ -1322,6 +1341,11 @@ let lastWebAt = 0;
 let swing = null; // { ax, ay, az, len, reelTo, reelRate, launch, vx, vy, vz, age, shot, shotDur, arm }
 let zip = null; // { ax, ay, az, nx, nz, top, vx, vy, vz, t, age, shot, shotDur, arm, best, bestT }
 const airVel = { x: 0, z: 0 }; // horizontal momentum carried through the air after a swing / zip
+// (for the character model's landing animation, see hero.js)
+let webAir = false, // flying on after letting go of a swing
+  landIn = Infinity, // ... how long until we touch down (s; Infinity: not soon)
+  landInT = 0, // ... when to work that out again
+  webLandings = 0; // how many times we've landed from a swing
 const pvel = { x: 0, y: 0, z: 0 }; // measured player velocity (smoothed), see trackVelocity
 const lastPos = pos.clone();
 const vel = { x: 0, y: 0, z: 0 },
@@ -1765,11 +1789,21 @@ function drawRope(hx, hy, hz, ex, ey, ez, sag, wave, phase) {
   }
   ropeOn = true;
 }
+// Bring a node's matrix, and everything above it, up to date now.
+function forceWorld(n) {
+  if (n.parent) forceWorld(n.parent);
+  n.computeWorldMatrix(true);
+}
 // World position of a hand (forces the arm's matrices so the web starts there this frame).
 function handPos(arm) {
   if (fpWas) {
     const a = arm === armL ? vmL : vmR;
     if (a.sh.isEnabled()) return vmWorld(a.hand);
+  }
+  if (hero) {
+    const palm = arm === armL ? hero.palmL : hero.palmR;
+    forceWorld(palm);
+    return palm.getAbsolutePosition();
   }
   player.computeWorldMatrix(true);
   stuntPivot.computeWorldMatrix(true);
@@ -2092,6 +2126,9 @@ function endSwing(fling) {
   }
   onGround = false;
   swing = null;
+  webAir = true;
+  landIn = Infinity;
+  landInT = 0;
   releaseRope(s);
   if (fling) stuntOnRelease();
 }
@@ -2157,7 +2194,11 @@ function touchDown(fallSpeed, hx, hz) {
       sfx.splash(fallSpeed);
       lastSplashAt = performance.now();
     }
-  } else if (fallSpeed > 7) sfx.land(fallSpeed);
+  } else {
+    if (fallSpeed > 7) sfx.land(fallSpeed);
+    if ((webAir || swing) && (fallSpeed > 3 || Math.hypot(hx, hz) > 5)) webLandings++;
+  }
+  webAir = false;
   landT = Math.max(
     landT,
     clamp(fallSpeed / 24 + Math.hypot(hx, hz) / 70, 0, 1),
@@ -2667,22 +2708,30 @@ function unmixPose() {
   poseMixed = false;
   POSE_JOINTS.forEach(([n, ax], i) => (n.rotation[ax] = poseBase[i]));
 }
-// Will we come down on something within T seconds? Follows the arc ahead: what's
-// straight below jumps between roofs and the street as they pass underneath.
-function landsWithin(T) {
+// How long until we come down on something (Infinity: not within T seconds)?
+// Follows the arc ahead: what's straight below jumps between roofs and the
+// street as they pass underneath.
+function landingIn(T) {
   const v = playerVel();
+  let above = Infinity; // height over what's below, one step earlier
   for (let t = 0.1; t <= T + 0.01; t += 0.1) {
-    const y = pos.y + Math.max(-45 * t, vy * t - 0.5 * GRAV * t * t);
-    if (y <= supportHeight(pos.x + v.x * t, pos.z + v.z * t, pos.y)) return true;
+    const y = pos.y + Math.max(-45 * t, vy * t - 0.5 * GRAV * t * t),
+      h = y - supportHeight(pos.x + v.x * t, pos.z + v.z * t, pos.y);
+    // (it happened part of the way through this step)
+    if (h <= 0) return above < Infinity ? t - (0.1 * -h) / (above - h || 1) : t;
+    above = h;
   }
-  return false;
+  return Infinity;
 }
+const landsWithin = (T) => landingIn(T) < Infinity;
 let diveOn = false,
   diveV = 0, // speed of the dive blend (it's a critically damped spring)
   diveHold = 0, // after pulling out: how long before diving again
   diveAng = DIVE_MIN; // how far over the body goes in a full dive
+const stuntW = { arms: 0, legs: 0 }; // how much the stunt pose has hold of the limbs (for hero.js)
 function resetStunts() {
   trick.kind = null;
+  stuntW.arms = stuntW.legs = 0;
   srot.x = srot.y = srot.z = 0;
   bank = dive = wallAmt = braceT = 0;
   diveOn = poseMixed = false;
@@ -2745,7 +2794,8 @@ function updateStunts(dt) {
   // walls beside / ahead (probed ~12× a second, not every frame)
   wallTimer -= dt;
   diveHold -= dt;
-  const canDive = !w && !onGround && !trick.kind && !chute && vy < -6;
+  const flipping = !!hero && hero.flipping; // (the landing backflip: no poses on top of it)
+  const canDive = !w && !onGround && !trick.kind && !chute && vy < -6 && !flipping;
   if (!canDive) diveOn = false;
   if (wallTimer <= 0) {
     wallTimer = 0.08;
@@ -2756,7 +2806,7 @@ function updateStunts(dt) {
       } else if (!diveOn && diveHold <= 0 && !landsWithin(1.25)) diveOn = true;
     }
     wallSide = 0;
-    if (air && hs > 7 && hAbove > 2 && !trick.kind) {
+    if (air && hs > 7 && hAbove > 2 && !trick.kind && !flipping) {
       const rx = Math.cos(facing),
         rz = -Math.sin(facing),
         y = pos.y + 1;
@@ -2806,6 +2856,8 @@ function updateStunts(dt) {
   // (only while there's a stunt pose: the fight / slope poses that come after
   // this one ease from the joints as they left them)
   poseMixed = Math.max(tk, ao, wr, dive) > 0.01;
+  stuntW.arms = clamp(Math.max(tk, ao), 0, 1);
+  stuntW.legs = clamp(Math.max(tk, wr, dive), 0, 1);
   if (poseMixed)
     POSE_JOINTS.forEach(([n, ax], i) => (poseBase[i] = n.rotation[ax]));
   if (tk > 0.01) {
@@ -2863,6 +2915,9 @@ let swimming = false,
   swimMove = 0,
   swimPhase = 0,
   lastSplashAt = 0;
+let stepF = 1, // stepping forward (1) … back (-1), and right (1) … left (-1), of where we face
+  stepR = 0,
+  stepSlow = false; // squared up to something (aiming, blocking, fighting): side steps
 let airT = 0,
   landT = 0; // air-pose blend (0 grounded … 1 airborne), landing crouch (decays)
 function easeRot(node, axis, v, k) {
@@ -3060,6 +3115,14 @@ function updatePlayer(dt) {
   {
     const mf = meleeFacing();
     if (mf !== null && (meleeLocked() || !gunUp)) facing = mf;
+    // which way we're stepping compared to where we face
+    if (len > 0) {
+      const c = Math.cos(facing),
+        sn = Math.sin(facing);
+      stepF = (mx * sn + mz * c) / len;
+      stepR = (mx * c - mz * sn) / len;
+    }
+    stepSlow = (gunUp || blocking || mf !== null) && (aiming || blocking || stepF < 0.6);
   }
   moveAmt +=
     ((len > 0 ? (running ? 1 : 0.6) : 0) - moveAmt) * Math.min(1, dt * 10);
@@ -3304,6 +3367,69 @@ function poseSlope(dt, moving) {
 }
 const slopeGunUp = () => aiming || aimTimer > 0;
 const strikeLocked = () => meleeLocked() || meleeBlocking();
+
+// Pose the character model (hero.js) for this frame, once the rig is posed: what
+// we're doing picks its clips; `full` (0..1) is how much the whole body follows
+// the rig instead (web zips, riding, parachuting, knocked down, on a steep
+// slope; and swinging, if there's no clip for it), `crouch` the same for an
+// ordinary landing. snapAim: the gun arm goes up this instant (firing).
+const heroState = { melee: null, stunt: stuntW };
+function syncHero(dt, snapAim = false) {
+  if (!hero || !player.isEnabled()) return;
+  const s = heroState,
+    w = swing || zip,
+    m = meleeWeights(),
+    downed = downTimer > 0;
+  s.melee = m;
+  s.onGround = onGround;
+  s.busy = !!(w || vehicle);
+  s.swimming = swimming && !s.busy;
+  s.swimMove = swimMove;
+  s.swimRate = keys.ShiftLeft || keys.ShiftRight ? 1.4 : 1;
+  s.sink = pos.y - player.position.y;
+  s.air = airT;
+  s.vy = vy;
+  s.move = moveAmt;
+  s.phase = walkPhase;
+  s.moveF = stepF;
+  s.moveR = stepR;
+  s.slow = stepSlow;
+  s.aim = !s.busy && !downed && !swimming && (aiming || aimTimer > 0);
+  const onSwing = !!swing && hero.canSwing;
+  if ((s.busy && !onSwing) || downed || (chute && chute.open)) s.full = 1;
+  else if (onSwing || slopeGunUp() || strikeLocked()) s.full = 0;
+  else s.full = Math.max(slHike, slCrawl, slDown);
+  s.crouch = swimming || onSwing ? 0 : Math.min(1, landT * 1.6);
+  // swinging: how far along the arc we are (the web's angle from straight up,
+  // the way we face: − the anchor is ahead … + it's behind), and in which hand
+  s.swing = onSwing ? swing : null;
+  if (onSwing) {
+    s.webArm = swing.arm === armL ? "Left" : "Right";
+    s.swingAng = Math.atan2(
+      (pos.x - swing.ax) * Math.sin(facing) + (pos.z - swing.az) * Math.cos(facing),
+      Math.max(0.5, swing.ay - pos.y - HAND),
+    );
+  }
+  // flying on after one: when we'll touch down
+  if (onGround || s.busy || swimming || home || downed || chute) webAir = false;
+  if (webAir && dt > 0) {
+    landIn -= dt;
+    landInT -= dt;
+    if (landInT <= 0) {
+      landInT = 0.08;
+      landIn = landingIn(0.9);
+    }
+  }
+  s.webAir = webAir;
+  s.landIn = landIn;
+  s.landings = webLandings;
+  s.trick = !!trick.kind;
+  // (no backflip on top of a trick, a dive, a tuck or aiming: just the landing)
+  s.noFlip = s.trick || s.aim || dive > 0.15 || Math.max(stuntW.arms, stuntW.legs) > 0.3;
+  s.fistL = vehicle || (w && w.arm === armL) ? 1 : m.arms;
+  s.fistR = vehicle || (w && w.arm === armR) || gun.isEnabled() ? 1 : m.arms;
+  hero.update(dt, s, snapAim);
+}
 
 // Front crawl: body sunk to the waist and tilted forward (more upright when
 // treading water), arms windmilling in turn, a flutter kick, a gentle bob.
@@ -4744,12 +4870,13 @@ let aimElev = 0;
 function poseToward(x, y, z, dt = 1) {
   const dx = x - pos.x,
     dz = z - pos.z;
-  // the gun hangs off the right shoulder (~0.33 m), so turn a touch further
-  // left for its barrel — not the chest — to line up with the target
+  // the gun hangs off the right shoulder (~0.33 m, or wherever the character
+  // model's is), so turn a touch further left for its barrel — not the chest —
+  // to line up with the target
   const hd = Math.max(0.5, Math.hypot(dx, dz));
-  const want = Math.atan2(dx, dz) - Math.asin(Math.min(0.9, 0.33 / hd));
+  const want = Math.atan2(dx, dz) - Math.asin(Math.min(0.9, (hero ? hero.shoulderX : 0.33) / hd));
   facing += angDiff(want, facing) * Math.min(1, dt * 20);
-  aimElev = Math.atan2(y - (pos.y + 1.46), Math.max(0.5, Math.hypot(dx, dz)));
+  aimElev = Math.atan2(y - (pos.y + (hero ? hero.shoulderY : 1.46)), Math.max(0.5, Math.hypot(dx, dz)));
 }
 
 let shotCooldown = 0;
@@ -4770,17 +4897,8 @@ function fire() {
   armR.sh.rotation.x = -Math.PI / 2 - aimElev;
   armR.sh.rotation.z = 0.05;
   armR.el.rotation.x = 0;
-  for (const n of [
-    player,
-    stuntPivot,
-    stuntOff,
-    body,
-    armR.sh,
-    armR.el,
-    gun,
-    muzzle,
-  ])
-    n.computeWorldMatrix(true);
+  syncHero(0, true);
+  forceWorld(muzzle);
   let m = muzzle.getAbsolutePosition().clone();
   if (fpWas) {
     // first person: the shot goes straight down the line of sight; the tracer
@@ -6842,6 +6960,32 @@ initMelee({
   toast: (html, ms) => toast(html, ms),
 });
 
+// ---- the character model: swapped in for the rig's shapes once it has loaded
+// (waited for behind the loading screen, up to 10 s; after that it just pops in)
+function wearHero(h) {
+  if (!h) return;
+  hero = h;
+  for (const m of rigShapes) m.setEnabled(false);
+  for (const m of h.meshes) {
+    m.layerMask = BOTH_MASK;
+    m.isVisible = !fpWas;
+  }
+  gun.parent = h.gunMount;
+  gun.position.set(0, 0, 0);
+  syncHero(0);
+}
+await loadStep(96, "Your character");
+const heroWorn = heroLoading.then(wearHero).catch((e) => {
+  // (never let the model stop the game from starting: back to the rig's shapes)
+  console.error("Couldn't put the character model on:", e);
+  if (hero) hero.holder.setEnabled(false);
+  hero = null;
+  for (const m of rigShapes) m.setEnabled(true);
+  gun.parent = armR.el;
+  gun.position.set(0, -0.33, 0.04);
+});
+await Promise.race([Promise.all([heroWorn, crowdLoading]), new Promise((r) => setTimeout(r, 10000))]);
+
 // ---------------------------------------------------------------- loop
 let mapTimer = 0;
 // Frame time from the browser's vsync timestamps (the time each frame is
@@ -6936,9 +7080,11 @@ engine.runRenderLoop(() => {
     poseMelee(dt);
     poseSlope(dt, slopeMoving);
     poseChute();
+    syncHero(dt);
     shotCooldown -= dt;
     if (!fpActive()) tryFire();
   }
+  if (vehicle && !homeBusy) syncHero(dt); // (riding a bike / boat)
   if (!home && !realm)
     updatePeds(dt, {
       pos,
@@ -6958,6 +7104,7 @@ engine.runRenderLoop(() => {
     });
   else hideCharacterUI();
   updateMission(dt, { pos, vehicle, inside: !!home || realm });
+  if (!home && !realm) updateCrowd(dt, pos, camera); // (once everyone has moved)
   // (animals only know the ground: a plane in the air is out of their world)
   if (!home) updateWildlife(dt, { pos: vehicle && vehicle.kind === "plane" && !vehicle.onGround ? SKY_POS : pos, vehicle });
   if (!homeBusy) trackVelocity(dt);

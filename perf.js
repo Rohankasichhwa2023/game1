@@ -32,6 +32,12 @@ function ensure() {
   document.body.appendChild(el);
 }
 
+// One more line for the overlay: a function returning its text ("" for none).
+let note = null;
+export function setPerfNote(fn) {
+  note = fn;
+}
+
 export function togglePerfOverlay() {
   ensure();
   shown = !shown;
@@ -68,6 +74,8 @@ export function perfEnd(paused = false) {
     `frame  ${(sumDt / n).toFixed(1)} ms avg · ${worstDt.toFixed(0)} ms worst\n` +
     `cpu    ${(sumWork / n).toFixed(1)} ms\n` +
     `meshes ${drawn} drawn · ${engine.getHardwareScalingLevel() !== 1 ? "scaled " + engine.getHardwareScalingLevel().toFixed(2) : "full res"}`;
+  const extra = note && note();
+  if (extra) el.textContent += "\n" + extra;
   frames = sumDt = worstDt = sumWork = 0;
   winStart = now;
 }

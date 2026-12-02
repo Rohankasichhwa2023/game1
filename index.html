@@ -219,6 +219,7 @@
 
         .c-web { --a: #7fe3ff; }
         .c-fists { --a: #ff9468; }
+        .c-sword { --a: #e6a3ff; }
         .c-gun { --a: #ffd35c; }
         .c-drive { --a: #86e08f; }
         .c-fly { --a: #b3bfff; }
@@ -281,6 +282,7 @@
         /* what you're doing right now (main.js sets data-now) */
         #controls[data-now="web"] .c-web,
         #controls[data-now="fists"] .c-fists,
+        #controls[data-now="sword"] .c-sword,
         #controls[data-now="gun"] .c-gun,
         #controls[data-now="drive"] .c-drive,
         #controls[data-now="fly"] .c-fly {
@@ -290,6 +292,7 @@
 
         #controls[data-now="web"] .c-web h3::after,
         #controls[data-now="fists"] .c-fists h3::after,
+        #controls[data-now="sword"] .c-sword h3::after,
         #controls[data-now="gun"] .c-gun h3::after,
         #controls[data-now="drive"] .c-drive h3::after,
         #controls[data-now="fly"] .c-fly h3::after {
@@ -1089,6 +1092,7 @@
                 <path d="M12 2v20M2 12h20M5 5l14 14M19 5L5 19" />
                 <path d="M12 8l2.8 1.2L16 12l-1.2 2.8L12 16l-2.8-1.2L8 12l1.2-2.8zM12 4l5.7 2.3L20 12l-2.3 5.7L12 20l-5.7-2.3L4 12l2.3-5.7z" />
             </g>
+            <path id="i-sword" d="M20 3l-1 4L9.5 16.5 7.5 14.5 17 5zM6 13l5 5M8.5 15.5L4 20M3 19l2 2" />
             <path id="i-hit" d="M12 2l2.2 5.6L20 5l-2.6 5.8L22 14l-5.8.8L16 21l-4-4.4L8 21l-.2-6.2L2 14l4.6-3.2L4 5l5.8 2.6z" />
             <path id="i-aim" d="M12 2v5M12 17v5M2 12h5M17 12h5M19 12a7 7 0 1 1-14 0a7 7 0 1 1 14 0" />
             <path id="i-wheel" d="M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0M14.5 12a2.5 2.5 0 1 1-5 0a2.5 2.5 0 1 1 5 0M3.5 10.5l6 1M20.5 10.5l-6 1M12 14.5V21" />
@@ -1146,6 +1150,16 @@
                             <dt><kbd>Space</kbd></dt><dd>Dodge</dd>
                             <dt><kbd>G</kbd></dt><dd>Change fighting style</dd>
                         </dl>
+                    </section>
+                    <section class="c-card c-sword">
+                        <h3><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-sword" /></svg>Sword</h3>
+                        <dl>
+                            <dt><svg class="mouse" role="img" aria-label="Left click"><use href="#m-left" /></svg>or<kbd>Q</kbd></dt><dd>Attack (leaps at anyone further off)</dd>
+                            <dt><kbd>R</kbd>tap</dt><dd>Counter when the bolt flashes</dd>
+                            <dt><kbd>R</kbd>hold</dt><dd>Block</dd>
+                            <dt><kbd>Space</kbd></dt><dd>Dodge</dd>
+                        </dl>
+                        <p><b>The Gatekeeper</b> guards Swayambhu's gate. Dodge her spin and her leap.</p>
                     </section>
                     <section class="c-card c-gun">
                         <h3><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-aim" /></svg>Gun</h3>

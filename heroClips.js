@@ -25,7 +25,23 @@ export const CLIPS = [
   { id: "back", need: false, mixamo: "Walking Backwards", inPlace: true, use: "Walking backward while aiming / blocking", also: ["walkingbackwards", "walkingbackward", "walkbackward", "walkbackwards", "standingwalkback"] },
   { id: "left", need: false, mixamo: "Left Strafe Walking", inPlace: true, use: "Stepping left while aiming / blocking", also: ["leftstrafewalking", "leftstrafewalk", "leftstrafe", "strafeleft", "walkstrafeleft"] },
   { id: "right", need: false, mixamo: "Right Strafe Walking", inPlace: true, use: "Stepping right while aiming / blocking", also: ["rightstrafewalking", "rightstrafewalk", "rightstrafe", "straferight", "walkstraferight"] },
+  // ---- the sword (the player's, with F; and the Gatekeeper's). Download them
+  // WITHOUT "In Place": the lunge and the leap carry you forward, and the game
+  // follows them. (Their first frame is also the sword-ready stance.)
+  { id: "guard", need: false, mixamo: "Standing Block Idle", inPlace: false, use: "Sword: blocking", also: ["standingblockidle", "blockidle", "swordblock", "swordblockidle"] },
+  { id: "slash", need: false, mixamo: "Standing Melee Attack Horizontal", inPlace: false, use: "Sword: side slash", also: ["standingmeleeattackhorizontal", "meleeattackhorizontal"] },
+  { id: "chop", need: false, mixamo: "Standing Melee Attack Downward", inPlace: false, use: "Sword: overhead chop (also the counter)", also: ["standingmeleeattackdownward", "meleeattackdownward"] },
+  { id: "backhand", need: false, mixamo: "Standing Melee Attack Backhand", inPlace: false, use: "Sword: backhand", also: ["standingmeleeattackbackhand", "meleeattackbackhand"] },
+  { id: "spin", need: false, mixamo: "Standing Melee Attack 360 Low", inPlace: false, use: "Sword: low spinning sweep", also: ["standingmeleeattacklow", "meleeattacklow"] },
+  { id: "lunge", need: false, mixamo: "Great Sword Slash", inPlace: false, use: "Sword: advancing combo (the combo takedown)", also: ["greatswordslash", "greatswordslashes"] },
+  { id: "leap", need: false, mixamo: "Standing Melee Run Jump Attack", inPlace: false, use: "Sword: running leap at someone further off", also: ["standingmeleerunjumpattack", "meleerunjumpattack", "runjumpattack"] },
 ];
+// The sword clips (all optional: with none, the player has no sword).
+export const SWORD_CLIPS = ["guard", "slash", "chop", "backhand", "spin", "lunge", "leap"];
+
+// The Gatekeeper (villain.js): models/villain.glb, made by the converter's
+// Villain mode from her character (with the sword in her hand) and these clips.
+export const VILLAIN_CLIPS = ["idle", "walk", "jog", "run", ...SWORD_CLIPS];
 
 // The people in the street (crowd.js): each is models/<name>.glb, made by the
 // converter's NPC mode. Add names here for more kinds of people.
@@ -35,6 +51,7 @@ export const NPCS = ["npc1", "npc2", "npc3"];
 export const NPC_CLIPS = ["idle", "walk", "jog", "run"];
 
 // Which clip a file / animation name stands for ("Ch24@Fast Run (1).fbx" → "run"), or null.
+// (digits are dropped: "Standing Melee Attack 360 Low" → "standingmeleeattacklow")
 export function clipFor(name) {
   const n = name
     .replace(/^.*@/, "")

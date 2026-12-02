@@ -3,6 +3,8 @@
        Player  one character + its animations → models/player.glb (hero.js)
        NPCs    several characters, sharing a few animations → a light
                models/npc1.glb, npc2.glb ... each (crowd.js; see reduce.js)
+       Villain the Gatekeeper (her sword in her hand) + her animations →
+               models/villain.glb (villain.js)
      Everything happens in this page: nothing is uploaded. Open it through the
      same local server as the game. -->
 <html lang="en">
@@ -21,30 +23,152 @@
     }
     </script>
     <style>
-        :root { color-scheme: dark; }
-        body { margin: 0 auto; padding: 32px 24px 64px; max-width: 860px; background: #14181c; color: #dfe6ea; font: 15px/1.5 "Segoe UI", system-ui, sans-serif; }
-        h1 { margin: 0 0 4px; font-size: 24px; }
-        h2 { margin: 32px 0 8px; font-size: 16px; }
-        p { margin: 4px 0; color: #9fb0ba; }
-        fieldset { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 16px 0 0; padding: 10px 14px; border: 1px solid #43545f; border-radius: 10px; }
-        fieldset label { cursor: pointer; }
-        legend { padding: 0 6px; color: #8699a4; font-size: 13px; }
-        label.drop { display: block; margin: 20px 0 0; padding: 36px 16px; border: 2px dashed #43545f; border-radius: 10px; text-align: center; cursor: pointer; }
-        label.drop.over, label.drop:hover, label.drop:focus-within { border-color: #e2874b; background: #1b2126; }
-        label.drop input { position: absolute; opacity: 0; width: 1px; height: 1px; }
-        table { width: 100%; border-collapse: collapse; }
-        th, td { padding: 7px 10px 7px 0; border-bottom: 1px solid #27323a; text-align: left; vertical-align: top; }
-        th { color: #8699a4; font-size: 13px; font-weight: 600; }
-        td.name { overflow-wrap: anywhere; }
-        select, button { font: inherit; color: inherit; background: #222b32; border: 1px solid #43545f; border-radius: 6px; padding: 5px 8px; }
-        button { margin-top: 24px; padding: 11px 22px; border: 0; background: #d96f30; color: #fff; font-weight: 600; cursor: pointer; }
-        button:disabled { background: #333d45; color: #8294a0; cursor: default; }
-        .yes { color: #7bd88f; }
-        .no { color: #ffc23d; }
-        .opt { color: #8699a4; }
-        .bad { color: #ff8371; }
-        #msg { margin-top: 14px; min-height: 24px; white-space: pre-line; }
-        code { color: #ffcf9e; }
+        :root {
+            color-scheme: dark;
+        }
+
+        body {
+            margin: 0 auto;
+            padding: 32px 24px 64px;
+            max-width: 860px;
+            background: #14181c;
+            color: #dfe6ea;
+            font: 15px/1.5 "Segoe UI", system-ui, sans-serif;
+        }
+
+        h1 {
+            margin: 0 0 4px;
+            font-size: 24px;
+        }
+
+        h2 {
+            margin: 32px 0 8px;
+            font-size: 16px;
+        }
+
+        p {
+            margin: 4px 0;
+            color: #9fb0ba;
+        }
+
+        fieldset {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px 24px;
+            margin: 16px 0 0;
+            padding: 10px 14px;
+            border: 1px solid #43545f;
+            border-radius: 10px;
+        }
+
+        fieldset label {
+            cursor: pointer;
+        }
+
+        legend {
+            padding: 0 6px;
+            color: #8699a4;
+            font-size: 13px;
+        }
+
+        label.drop {
+            display: block;
+            margin: 20px 0 0;
+            padding: 36px 16px;
+            border: 2px dashed #43545f;
+            border-radius: 10px;
+            text-align: center;
+            cursor: pointer;
+        }
+
+        label.drop.over,
+        label.drop:hover,
+        label.drop:focus-within {
+            border-color: #e2874b;
+            background: #1b2126;
+        }
+
+        label.drop input {
+            position: absolute;
+            opacity: 0;
+            width: 1px;
+            height: 1px;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+
+        th,
+        td {
+            padding: 7px 10px 7px 0;
+            border-bottom: 1px solid #27323a;
+            text-align: left;
+            vertical-align: top;
+        }
+
+        th {
+            color: #8699a4;
+            font-size: 13px;
+            font-weight: 600;
+        }
+
+        td.name {
+            overflow-wrap: anywhere;
+        }
+
+        select,
+        button {
+            font: inherit;
+            color: inherit;
+            background: #222b32;
+            border: 1px solid #43545f;
+            border-radius: 6px;
+            padding: 5px 8px;
+        }
+
+        button {
+            margin-top: 24px;
+            padding: 11px 22px;
+            border: 0;
+            background: #d96f30;
+            color: #fff;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        button:disabled {
+            background: #333d45;
+            color: #8294a0;
+            cursor: default;
+        }
+
+        .yes {
+            color: #7bd88f;
+        }
+
+        .no {
+            color: #ffc23d;
+        }
+
+        .opt {
+            color: #8699a4;
+        }
+
+        .bad {
+            color: #ff8371;
+        }
+
+        #msg {
+            margin-top: 14px;
+            min-height: 24px;
+            white-space: pre-line;
+        }
+
+        code {
+            color: #ffcf9e;
+        }
     </style>
 </head>
 
@@ -56,6 +180,7 @@
         <legend>What are you making?</legend>
         <label><input type="radio" name="mode" value="player" checked> Player</label>
         <label><input type="radio" name="mode" value="npc"> NPCs (people in the street)</label>
+        <label><input type="radio" name="mode" value="villain"> Villain (the Gatekeeper)</label>
     </fieldset>
 
     <label class="drop" id="drop">
@@ -65,13 +190,31 @@
 
     <h2>Your files</h2>
     <table>
-        <thead><tr><th>File</th><th>Contains</th><th>Use it as</th></tr></thead>
-        <tbody id="list"><tr><td colspan="3" class="opt">Nothing yet</td></tr></tbody>
+        <thead>
+            <tr>
+                <th>File</th>
+                <th>Contains</th>
+                <th>Use it as</th>
+            </tr>
+        </thead>
+        <tbody id="list">
+            <tr>
+                <td colspan="3" class="opt">Nothing yet</td>
+            </tr>
+        </tbody>
     </table>
 
     <h2>Checklist</h2>
     <table>
-        <thead><tr><th>Name</th><th>Search Mixamo for</th><th>In Place</th><th>Used for</th><th>Status</th></tr></thead>
+        <thead>
+            <tr>
+                <th>Name</th>
+                <th>Search Mixamo for</th>
+                <th>In Place</th>
+                <th>Used for</th>
+                <th>Status</th>
+            </tr>
+        </thead>
         <tbody id="check"></tbody>
     </table>
 
@@ -83,7 +226,7 @@
         import { FBXLoader } from "three/addons/loaders/FBXLoader.js";
         import { GLTFExporter } from "three/addons/exporters/GLTFExporter.js";
         import { mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
-        import { CLIPS, NPCS, NPC_CLIPS, clipFor, boneName } from "../heroClips.js";
+        import { CLIPS, NPCS, NPC_CLIPS, VILLAIN_CLIPS, SWORD_CLIPS, clipFor, boneName } from "../heroClips.js";
         import { reduceCharacter, CELL_EDGE } from "./reduce.js";
 
         const $ = (id) => document.getElementById(id);
@@ -110,6 +253,29 @@
                     use: { idle: "Standing", walk: "Walking", jog: "Jogging", run: "Running fast (blended with the jog)" }[c.id],
                 })),
                 build: buildNpcs,
+            },
+            villain: {
+                intro: "Add the Gatekeeper's .fbx (the character holding her sword), her idle / walk / run, and the sword animations, check what each one is for, then build. Files stay on this computer.",
+                button: "Build villain.glb",
+                characters: [{ id: "villain", need: true, mixamo: "(Characters tab)", use: "The Gatekeeper, sword in hand. " + tPose }],
+                clips: CLIPS.filter((c) => VILLAIN_CLIPS.includes(c.id)).map((c) => ({
+                    ...c,
+                    need: c.id === "idle" || c.id === "walk",
+                    use: {
+                        idle: "Standing guard at the gate",
+                        walk: "Walking",
+                        jog: "Jogging (closing in)",
+                        run: "Running at you",
+                        guard: "Blocking",
+                        slash: "Side slash",
+                        chop: "Overhead chop",
+                        backhand: "Backhand",
+                        spin: "Low spinning sweep (dodge it)",
+                        lunge: "Advancing combo",
+                        leap: "Running leap (dodge it); also how she kneels when beaten",
+                    }[c.id],
+                })),
+                build: () => buildFull("villain", "villain.glb"),
             },
         };
         // (some browsers keep the last choice when the page is refreshed)
@@ -158,7 +324,7 @@
             for (const { id } of mode.characters) {
                 if (taken(id)) continue;
                 const skins = items.filter((i) => i.skinned && !i.use);
-                const c = skins.find((i) => !i.clip) || skins.find((i) => !clipFor(i.name)) || (mode === MODES.player && skins[0]);
+                const c = skins.find((i) => !i.clip) || skins.find((i) => !clipFor(i.name)) || (mode !== MODES.npc && skins[0]);
                 if (c) c.use = id;
             }
             for (const i of items) {
@@ -208,8 +374,12 @@
             $("intro").textContent = mode.intro;
             $("build").textContent = mode.button;
             const have = (id) => items.some((i) => i.use === id);
-            // (NPCs can't do without standing and walking; the player can)
-            $("build").disabled = !mode.characters.some((c) => have(c.id)) || (mode === MODES.npc && !(have("idle") && have("walk")));
+            // (NPCs can't do without standing and walking, the Gatekeeper without
+            // standing and something to attack with; the player can)
+            $("build").disabled =
+                !mode.characters.some((c) => have(c.id)) ||
+                (mode === MODES.npc && !(have("idle") && have("walk"))) ||
+                (mode === MODES.villain && !(have("idle") && SWORD_CLIPS.some((id) => id !== "guard" && have(id))));
         }
         $("modes").onchange = (e) => {
             mode = MODES[e.target.value];
@@ -359,9 +529,12 @@
             say(text.trim(), failed.length ? "bad" : dropped.size || empty.size ? "no" : "yes");
         }
 
-        // ---- the player
-        async function buildPlayer() {
-            const char = items.find((i) => i.use === "character");
+        // ---- the player (and the Gatekeeper: the same, full detail)
+        function buildPlayer() {
+            return buildFull("character", "player.glb");
+        }
+        async function buildFull(id, fileName) {
+            const char = items.find((i) => i.use === id);
             const root = char.group;
             say("Preparing the character");
             const loaded = await texturesReady(root);
@@ -388,11 +561,11 @@
             for (const o of extra) o.removeFromParent();
 
             const { clips, empty } = clipsFor(root);
-            say("Writing player.glb (this can take a few seconds)");
+            say(`Writing ${fileName} (this can take a few seconds)`);
             await new Promise((r) => setTimeout(r, 30));
-            const mb = await save(root, clips, "player.glb", MAX_TEXTURE);
+            const mb = await save(root, clips, fileName, MAX_TEXTURE);
             say(
-                `Done: player.glb, ${mb} MB, with ${clips.length} animations (${clips.map((c) => c.name).join(", ") || "none"}).\nMove it from your Downloads into the game's models folder, then reload the game.` + leftOut(dropped, empty),
+                `Done: ${fileName}, ${mb} MB, with ${clips.length} animations (${clips.map((c) => c.name).join(", ") || "none"}).\nMove it from your Downloads into the game's models folder, then reload the game.` + leftOut(dropped, empty),
                 dropped.size || empty.length ? "no" : "yes",
             );
         }

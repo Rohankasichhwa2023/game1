@@ -17,6 +17,10 @@
 //            blow lands. Space in a fight DODGEs (front / back flip, cartwheel
 //            to the side) — the only answer to a red-bolt charge.
 //            G changes style: Boxing, Muay Thai, Kung Fu, Taekwondo.
+//            With the SWORD (F, if player.glb has its clips) the moves are the
+//            model's clips: slash → chop → backhand → low spin, the advancing
+//            great-sword combo as the combo takedown, a running leap at anyone
+//            further off, the chop as the counter; R blocks / parries.
 //   People   Have health and POISE: a blow rocks them but they keep fighting
 //            until several land in quick succession and they stagger; they
 //            cover up if you keep piling on, block and slip punches, throw
@@ -25,6 +29,10 @@
 //            KNOCKED OUT — down for a good while, then they come round and get
 //            away. Brave people fight back (a friend / a couple of tough types
 //            nearby may join in); timid ones take the hit and run.
+//
+//   Foes     Enemies who aren't people (the Gatekeeper, villain.js) take part
+//            through `foes`: you can target and hit them, counter their
+//            wind-ups, and their blows go through your guard / dodge / parry.
 //
 // melee.js owns the moves, the brawlers' brains and the HUD; people.js just
 // animates a brawling ped from the pose values set here, and main.js applies
@@ -127,7 +135,72 @@ const STYLES = [
 const TAKEDOWN = M("Ground takedown", { dur: 0.6, hits: [0.55], dmg: 30, units: 4, heavy: true, reach: 1.8, step: 0.1, kf: [[0.3, { y: -0.3, lean: 0.55, kL: 1.0, kR: 1.1, hLx: -0.8, hRx: -0.2, aRx: -2.6, eR: -0.6, aLx: -0.5 }], [0.55, { y: -0.5, lean: 0.8, kL: 1.4, kR: 1.5, hLx: -1.0, hRx: -0.5, aRx: -0.6, eR: -0.1 }], [0.75, { y: -0.45, lean: 0.75, kL: 1.35, kR: 1.45, hLx: -0.95, hRx: -0.45, aRx: -0.7, eR: -0.15 }]] });
 const SPECIAL_AT = 12;    // clean hits in a row for a combo takedown
 const FINISHERS = new Set(STYLES.map((st) => st.finisher));
+const isFinisher = (def) => FINISHERS.has(def) || !!def.finisher;
 const STAM_MAX = 100;
+
+// ---------------------------------------------------------------- the sword
+// Its moves are the character model's clips (hero.js); H.blade() says how long
+// each is, when its blows land and how far it carries you. They're played a
+// little faster than recorded, from just after the clip's slow start until
+// it's back in the stance; a moment after the last blow you can go straight
+// into the next move, or walk off.
+const SWORD_SPEED = 1.5;
+const SWORD = {
+  slash: { dmg: 30, units: 2, push: 1.6 },
+  chop: { dmg: 36, units: 3, heavy: true, push: 2 },
+  backhand: { dmg: 32, units: 2, push: 1.8 },
+  spin: { dmg: 34, units: 3, heavy: true, push: 2.4 },
+  lunge: { dmg: 24, units: 2, heavy: true, push: 1.2, speed: 1.3, finisher: true },
+  leap: { dmg: 44, units: 4, heavy: true, floor: true, push: 3, speed: 1.25 },
+};
+const SWORD_CHAIN = ["slash", "chop", "backhand", "spin"];
+// (a rough swing for the first-person arms; the model plays the real thing)
+const swingKf = (h) => [
+  [h * 0.55, { aRx: -2.7, aRz: 0.5, eR: -0.9, aLx: -1.0, eL: -1.4, twist: 0.45, lean: -0.05 }],
+  [h, { aRx: -1.45, aRz: -0.1, eR: -0.1, aLx: -0.8, eL: -1.2, twist: -0.55, lean: 0.25 }],
+  [Math.min(0.98, h + 0.15), { aRx: -1.2, aRz: -0.2, eR: -0.2, twist: -0.5, lean: 0.2 }],
+];
+let swordFor = null, swordDefs = {};
+// The move for sword clip id (null: no such clip). `takedown`: the same blow,
+// finishing someone who's down.
+function swordDef(id, takedown = false) {
+  const info = H.blade();
+  if (!info || !info[id]) return null;
+  if (swordFor !== info) {
+    swordFor = info;
+    swordDefs = {};
+  }
+  const key = id + (takedown ? "!" : "");
+  if (swordDefs[key]) return swordDefs[key];
+  const c = info[id], o = SWORD[id] || SWORD.slash, speed = o.speed ?? SWORD_SPEED;
+  const first = c.hits[0], last = c.hits[c.hits.length - 1];
+  const from = Math.min(0.2 / c.dur, first * 0.3), cut = Math.max(c.back, Math.min(1, last + 0.3 / c.dur)), span = cut - from;
+  const hits = c.hits.map((h) => (h - from) / span);
+  return (swordDefs[key] = M((takedown ? "Finishing " : "") + id, {
+    ...o,
+    clip: id, from, span, info: c,
+    dur: (c.dur * span) / speed,
+    hits,
+    recover: Math.min(1, (last + 0.3 / c.dur - from) / span),
+    reach: clamp(c.reach + 0.45, 1.7, 3.2),
+    step: 0,
+    takedown,
+    heavy: o.heavy || takedown,
+    kf: swingKf(hits[0]),
+  }));
+}
+// where in its clip a sword move is at time t (0..1)
+const clipU = (a, t = a.t) => a.def.from + clamp(t / (a.def.dur * a.dm), 0, 1) * a.def.span;
+
+// ---------------------------------------------------------------- foes
+// Enemies who aren't people (villain.js), each an object with:
+//   foe: true, x, y (feet), z, heading, label
+//   alive()        can be hit
+//   fighting()     squared up to you (the camera pulls back, you face them)
+//   hit(def, ux, uz, how) → "blocked" | "hit" | "down"   (how: { counter, weak, sword })
+//   threat()       null, or her wind-up: { left (s), red (dodge it), open (counter it now) }
+//   countered()    your counter caught her wind-up
+export const foes = [];
 
 // ---------------------------------------------------------------- enemy attacks
 // wind: telegraph time (the bolt shows; counter any time in it), stand: how
@@ -155,7 +228,7 @@ const F = {
   act: null, queued: null,
   vx: 0, vz: 0, kx: 0, kz: 0, face: null,
   blockHeld: false, blocking: false, invuln: 0,
-  guardW: 0, poseW: 0, cam: 0, engaged: false, glidePh: 0,
+  guardW: 0, poseW: 0, viewW: 0, cam: 0, engaged: false, glidePh: 0,
   hitstop: 0, slowmo: 0, gcool: 0, lastTarget: null, threat: null, fightN: 0,
   stam: STAM_MAX, stamT: 0, blockAt: -9, flash: "", flashT: 0,
 };
@@ -184,9 +257,22 @@ export const meleeCam = () => F.cam;                              // 0..1, the c
 export const meleeVel = () => ({ x: F.vx, z: F.vz });             // root motion this frame (m/s)
 export const meleeFacing = () => F.face;                          // null = leave facing alone
 export const meleeEyeY = () => clamp(S.y * F.poseW, -0.5, 0.7);  // first person: crouches / jumps move the eyes
-export const meleeStyle = () => STYLES[F.style].name;
+export const meleeStyle = () => (H && H.blade() ? "Sword" : STYLES[F.style].name);
 export function meleeView() {                                     // first-person arms (null = keep them down)
-  return F.poseW > 0.05 || (F.guardW > 0.05 && F.engaged) ? V : null;
+  return F.viewW > 0.05 || (F.guardW > 0.05 && F.engaged) ? V : null;
+}
+// The sword for the character model (hero.js): null unless it's the weapon.
+// act: the clip of the move being made (u: how far into it), else the stance
+// (0..1) — blocking, or ready.
+const blade = { out: true, act: null, u: 0, stance: 0, block: false };
+export function meleeBlade() {
+  if (!H || !H.blade()) return null;
+  const a = F.act, clip = a && a.kind === "move" && a.def.clip;
+  blade.act = clip || null;
+  blade.u = clip ? clipU(a) : 0;
+  blade.stance = F.guardW;
+  blade.block = F.blocking;
+  return blade;
 }
 // Hit-stop on every blow (the world freezes for a beat), slow motion on the
 // last knockout of a fight.
@@ -248,6 +334,7 @@ export function meleeDodge() {
   sfx.swish(!tired);
 }
 export function cycleStyle() {
+  if (H.blade()) return;                       // (the sword has the one)
   F.style = (F.style + 1) % STYLES.length;
   F.seq = 0;
   const st = STYLES[F.style];
@@ -255,11 +342,13 @@ export function cycleStyle() {
 }
 
 // ---------------------------------------------------------------- targets
-const groundY = (p) => p.yOff ?? terrainH(p.x, p.z);
+const groundY = (p) => (p.foe ? p.y : p.yOff ?? terrainH(p.x, p.z));
 function validTarget(p) {
+  if (p && p.foe) return p.alive() && Math.abs(p.y - P.y) < 1.4;
   if (!p || p.dead || p.dormant || p.state === "away" || p.state === "down" || !p.root.isEnabled()) return false;
   return Math.abs(groundY(p) - P.y) < 1.4;
 }
+const EVERYONE = [peds, foes];
 // Who a strike goes for: someone in the direction you're pushing (or facing /
 // looking), near ones first, people already fighting you preferred.
 function pickTarget(maxD) {
@@ -269,7 +358,7 @@ function pickTarget(maxD) {
   if (il > 0.1) { dx /= il; dz /= il; }
   else { const y = H.yaw(); dx = Math.sin(y); dz = Math.cos(y); }
   let best = null, bs = Infinity;
-  for (const p of peds) {
+  for (const list of EVERYONE) for (const p of list) {
     const ox = p.x - P.x, oz = p.z - P.z;
     if (Math.abs(ox) > maxD || Math.abs(oz) > maxD || !validTarget(p)) continue;
     const d = Math.hypot(ox, oz);
@@ -277,7 +366,8 @@ function pickTarget(maxD) {
     const c = d > 0.01 ? (ox * dx + oz * dz) / d : 1;
     if (c < 0.25 && d > 1.6) continue;
     let s = d * (1.7 - c);
-    if (p.__b) s *= p.__b.state === "floored" ? 0.85 : 0.6;
+    if (p.foe) s *= 0.5;                        // (the one who's really fighting you)
+    else if (p.__b) s *= p.__b.state === "floored" ? 0.85 : 0.6;
     if (s < bs) { bs = s; best = p; }
   }
   return best;
@@ -285,7 +375,7 @@ function pickTarget(maxD) {
 function inFront(r) {
   const f = H.facing(), fx = Math.sin(f), fz = Math.cos(f);
   let best = null, bd = r;
-  for (const p of peds) {
+  for (const list of EVERYONE) for (const p of list) {
     const ox = p.x - P.x, oz = p.z - P.z;
     if (Math.abs(ox) > r || Math.abs(oz) > r || !validTarget(p)) continue;
     const d = Math.hypot(ox, oz);
@@ -295,6 +385,7 @@ function inFront(r) {
   }
   return best;
 }
+// whoever's winding up on you and readable now (a brawler, or a foe)
 function counterable() {
   let best = null, bt = Infinity;
   for (const b of brawlers) {
@@ -303,32 +394,59 @@ function counterable() {
     if (left > counterWin(b.atk)) continue;     // too early to read it
     if (left < bt) { bt = left; best = b; }
   }
+  for (const f of foes) {
+    const t = f.alive() && f.threat();
+    if (!t || t.red || !t.open || Math.hypot(f.x - P.x, f.z - P.z) > 4) continue;
+    if (t.left < bt) { bt = t.left; best = f; }
+  }
   return best;
 }
 
 // ---------------------------------------------------------------- your moves
 // when in a move you can flow into the next one (after the blow, and some recovery)
-const recoverAt = (def) => Math.max(def.hits[def.hits.length - 1] + 0.18, 0.8);
+const recoverAt = (def) => def.recover ?? Math.max(def.hits[def.hits.length - 1] + 0.18, 0.8);
 function startAttack() {
-  const tgt = pickTarget(4.5);
+  const sword = !!H.blade();
+  const tgt = pickTarget(sword ? 9 : 4.5);
   const st = STYLES[F.style];
   const b = tgt && tgt.__b;
-  let def;
-  if (b && b.state === "floored") def = TAKEDOWN;
+  let def = null;
+  if (sword) {
+    const d = tgt ? Math.hypot(tgt.x - P.x, tgt.z - P.z) : 0;
+    if (b && b.state === "floored") def = swordDef("chop", true);
+    else if (tgt && F.special >= SPECIAL_AT && (def = swordDef("lunge"))) F.special = 0;   // combo takedown
+    else if (tgt && d > 4.2) def = swordDef("leap");                                         // too far for a step in: leap at them
+    if (!def) {
+      if (F.now - F.lastEnd > 1.2) F.seq = 0;
+      for (let k = 0; k < SWORD_CHAIN.length && !def; k++) def = swordDef(SWORD_CHAIN[(F.seq + k) % SWORD_CHAIN.length]);
+      def = def || swordDef("lunge") || swordDef("leap");
+      F.seq++;
+    }
+    if (!def) return;
+  } else if (b && b.state === "floored") def = TAKEDOWN;
   else if (tgt && F.special >= SPECIAL_AT) { def = st.finisher; F.special = 0; }   // combo takedown
   else {
     if (F.now - F.lastEnd > 0.9) F.seq = 0;
     def = st.moves[F.seq % st.moves.length];
     F.seq++;
   }
-  const cost = FINISHERS.has(def) ? 25 : def.heavy || def.kick ? 16 : 10;
+  const cost = isFinisher(def) ? 25 : def.heavy || def.kick ? 16 : 10;
   const tired = F.stam < cost;                  // tired: slow and weak
   spend(cost);
   begin(def, tgt, null, tired);
 }
-const mkMove = (def, target, counter, tired) => ({ kind: "move", def, t: 0, target, done: 0, counter, swished: false, dm: tired ? 1.6 : 1, weak: tired, whiff: false });
+const mkMove = (def, target, counter, tired) => ({ kind: "move", def, t: 0, target, done: 0, counter, swished: false, dm: tired ? 1.6 : 1, weak: tired, whiff: false, tscale: travelScale(def, target) });
+// A move that carries you (sword lunge / leap): stretched or shortened to
+// bring the first blow to whoever it's aimed at.
+function travelScale(def, tgt) {
+  const c = def.info;
+  if (!c || !c.travel || !tgt) return 1;
+  const go = c.travelAt(c.hits[0]) - c.travelAt(def.from);
+  if (go < 0.3) return 1;
+  return clamp((Math.hypot(tgt.x - P.x, tgt.z - P.z) - def.reach * 0.6) / go, 0.35, 1.6);
+}
 function begin(def, tgt, counter, tired = false) {
-  if (tgt) {
+  if (tgt && !(def.info && def.info.travel)) {
     const d = Math.hypot(tgt.x - P.x, tgt.z - P.z), stand = def.reach * 0.8;
     // a few steps away: step in first (a quick shuffle, not a flying leap)
     if (d - stand > 1.0) {
@@ -339,13 +457,17 @@ function begin(def, tgt, counter, tired = false) {
   F.act = mkMove(def, tgt, counter, tired);
 }
 function doCounter(b) {
-  b.state = "countered";
-  b.t = 0;
+  const who = b.foe ? b : b.p;
+  if (b.foe) b.countered();
+  else {
+    b.state = "countered";
+    b.t = 0;
+  }
   endAct();
   F.queued = null;
   F.invuln = 0.65;
-  sfx.blockHit(H.pan(b.p.x, b.p.z));
-  begin(STYLES[F.style].counter, b.p, b);
+  sfx.blockHit(H.pan(who.x, who.z));
+  begin((H.blade() && swordDef("chop")) || STYLES[F.style].counter, who, b);
 }
 function endAct() {
   if (F.act && F.act.kind === "move") F.lastEnd = F.now;
@@ -380,7 +502,18 @@ function stepAct(a, dt) {
     a.t += dt;
     const u = a.t / dur;
     const lastHit = def.hits[def.hits.length - 1];
-    if (a.target && a.done < def.hits.length && validTarget(a.target)) {
+    if (def.info && def.info.travel) {
+      // the clip carries you (stretched to reach them; never into / through them)
+      const c = def.info, f = H.facing(), p = a.target;
+      let v = ((c.travelAt(clipU(a)) - c.travelAt(clipU(a, a.t - dt))) / dt) * a.tscale;
+      if (p && validTarget(p)) {
+        const ox = p.x - P.x, oz = p.z - P.z, d = Math.hypot(ox, oz) || 0.01;
+        if (a.done < def.hits.length) F.face = faceTo(ox, oz, dt, a.done ? 6 : 14);
+        if (d < Math.max(0.9, def.reach * 0.5)) v = Math.min(v, 0);
+      }
+      F.vx = Math.sin(f) * v;
+      F.vz = Math.cos(f) * v;
+    } else if (a.target && a.done < def.hits.length && validTarget(a.target)) {
       // close the last bit of distance by the time the blow lands; never overlap them
       const p = a.target, ox = p.x - P.x, oz = p.z - P.z, d = Math.hypot(ox, oz) || 0.01;
       const stand = def.reach * 0.75, rem = Math.max(dt, def.hits[a.done] * dur - a.t + dt);
@@ -406,6 +539,11 @@ function stepAct(a, dt) {
       resolveHit(a);
       a.done++;
       if (F.act !== a) return;      // blocked: your fist bounced off (that reaction takes over)
+    }
+    // (a sword move's slow return to the stance: walking off cuts it short)
+    if (def.clip && a.done >= def.hits.length && u >= recoverAt(def)) {
+      const i = H.input();
+      if (Math.hypot(i.x, i.z) > 0.1) { endAct(); return; }
     }
     // a whiffed / blocked swing leaves you open a little longer
     const end = a.whiff ? 1.3 : 1;
@@ -442,14 +580,58 @@ function stepAct(a, dt) {
 function resolveHit(a) {
   const def = a.def;
   let p = a.target;
-  if (a.counter && validTarget(a.counter.p)) p = a.counter.p;         // counters always connect
+  const cp = a.counter && (a.counter.foe ? a.counter : a.counter.p);
+  if (cp && validTarget(cp)) p = cp;                                   // counters always connect
   else if (!validTarget(p) || Math.hypot(p.x - P.x, p.z - P.z) > def.reach + 0.7) p = inFront(def.reach + 0.3);
   if (!p) { a.whiff = true; return; }                                  // a whiff (the swish already played)
   const ox = p.x - P.x, oz = p.z - P.z, d = Math.hypot(ox, oz) || 0.01;
   if (!a.counter && d > def.reach + 0.7) { a.whiff = true; return; }
+  // the low spin catches everyone round you
+  if (def.clip === "spin") {
+    for (const q of peds) {
+      if (q === p || Math.abs(q.x - P.x) > def.reach || Math.abs(q.z - P.z) > def.reach || !validTarget(q)) continue;
+      const qd = Math.hypot(q.x - P.x, q.z - P.z) || 0.01;
+      if (qd < def.reach) landHit(q, def, (q.x - P.x) / qd, (q.z - P.z) / qd, false, a.weak);
+    }
+  }
+  if (p.foe) { hitFoe(p, def, a, ox / d, oz / d); return; }
   // they see it coming: blocked or slipped
   if (p.__b && !a.counter && defend(p.__b, def, a, ox / d, oz / d)) return;
   landHit(p, def, ox / d, oz / d, !!a.counter, a.weak);
+}
+// A blow at a foe: she decides whether it gets through.
+function hitFoe(p, def, a, ux, uz) {
+  const how = p.hit(def, ux, uz, { counter: !!a.counter, weak: a.weak, sword: !!def.clip });
+  const pan = H.pan(p.x, p.z), heavy = def.heavy || !!a.counter;
+  F.lastTarget = p;
+  if (how === "blocked") {
+    sfx.blockHit(pan);
+    H.spark(p.x - ux * 0.45, p.y + 1.35, p.z - uz * 0.45, 0.22, 0.07);
+    F.hitstop = 0.05;
+    a.whiff = true;
+    F.combo = 0;
+    F.special = 0;
+    flash("BLOCKED");
+    if (!heavy) {
+      // your blow bounces off her blade: a moment off balance
+      endAct();
+      F.act = { kind: "hurt", t: 0, dur: 0.3, side: rand() < 0.5 ? -1 : 1, ux: -ux * 0.6, uz: -uz * 0.6, light: true };
+      spend(6);
+    }
+    return;
+  }
+  F.combo++;
+  F.comboT = 2.8;
+  F.best = Math.max(F.best, F.combo);
+  if (!isFinisher(def)) F.special++;
+  H.spark(p.x - ux * 0.25, p.y + (def.kick ? 1.1 : 1.4), p.z - uz * 0.25, heavy ? 0.36 : 0.24, heavy ? 0.12 : 0.08);
+  H.shake(heavy ? 0.2 : 0.1);
+  F.hitstop = heavy ? 0.085 : 0.05;
+  if (how === "down") {
+    sfx.knockout(pan);
+    H.shake(0.3);
+    F.slowmo = 0.9;
+  } else sfx.impact(heavy, pan);
 }
 // A brawler squared up and facing you may block (arms up, a little gets
 // through; heavy blows wear the guard down until it breaks) or slip a punch
@@ -460,8 +642,10 @@ function defend(b, def, a, ux, uz) {
   if (-ux * Math.sin(p.heading) - uz * Math.cos(p.heading) < 0.4) return false;   // not looking at you
   const heavy = def.heavy || def.kick, r = rand();
   let act = null;
-  // (slow, tired swings are easy to read)
-  if (st === "cover") act = "block";
+  // (slow, tired swings are easy to read; bare arms can't block a sword, only get out of its way)
+  if (def.clip) {
+    if (!heavy && st !== "cover" && r < b.skill * 0.35 + (a.weak ? 0.3 : 0)) act = "slip";
+  } else if (st === "cover") act = "block";
   else if (r < b.skill * 0.5 + (a.weak ? 0.3 : 0)) act = "block";
   else if (!heavy && r < b.skill * 0.75 + (a.weak ? 0.3 : 0)) act = "slip";
   if (!act) return false;
@@ -522,12 +706,13 @@ function landHit(p, def, ux, uz, counter, weak) {
   const b0 = p.__b, max = b0 ? b0.max : maxHp(p);
   if (p.hp === undefined) p.hp = maxHp(p);
   // takedowns only finish someone who's already in a bad way
-  const ko = (def === TAKEDOWN && p.hp <= max * 0.3) || (FINISHERS.has(def) && p.hp <= max * 0.4);
+  const takedown = def === TAKEDOWN || def.takedown;
+  const ko = (takedown && p.hp <= max * 0.3) || (isFinisher(def) && p.hp <= max * 0.4);
   const heavy = def.heavy || counter || ko;
   F.combo++;
   F.comboT = 2.8;
   F.best = Math.max(F.best, F.combo);
-  if (def !== TAKEDOWN && !ko) F.special++;
+  if (!takedown && !ko) F.special++;
   F.lastTarget = p;
   const y = groundY(p) + (def.kick ? 1.15 : 1.45);
   H.spark(p.x - ux * 0.22, y, p.z - uz * 0.22, heavy ? 0.36 : 0.24, heavy ? 0.12 : 0.08);
@@ -701,25 +886,38 @@ function enemyStrike(b, d, ux, uz) {
   sfx.swish(!!A.heavy, pan);
   const fx = Math.sin(p.heading), fz = Math.cos(p.heading);
   if (d > A.range || ux * fx + uz * fz < 0.3 || Math.abs(P.y - groundY(p)) > 1.2 || H.dead() || !H.canFight()) return;
-  if (F.invuln > 0) return;                                   // dodged / mid-counter
+  if (strikePlayer(A, ux, uz, pan) === "parried") {
+    // PARRY: guard up just in time — they're thrown off balance
+    b.state = "hurt";
+    b.t = 0;
+    b.dur = 0.85;
+    b.vx = -ux * 1.2;
+    b.vz = -uz * 1.2;
+    b.snap = 0;
+  }
+}
+// A blow A ({ dmg, heavy, red }) landing on you, from direction (ux, uz) (the
+// way it pushes you). Your dodge, guard and parry decide what it does:
+// "dodged" | "parried" | "blocked" | "hit" (the attacker reacts to a parry).
+export function strikePlayer(A, ux, uz, pan = 0) {
+  if (!H || H.dead()) return "dodged";
+  if (!H.canFight()) {                                        // (swimming, mid-air ...: no guard, no reaction)
+    sfx.impact(!!A.heavy, pan);
+    H.hurtPlayer(A.dmg * (0.85 + rand() * 0.3), ux, uz);
+    return "hit";
+  }
+  if (F.invuln > 0) return "dodged";                          // dodged / mid-counter
   let mult = 1;
   if (F.blocking && !A.red) {
     const pf = H.facing();
     if (-ux * Math.sin(pf) - uz * Math.cos(pf) > 0.2) {        // facing them: the guard takes it
       if (F.now - F.blockAt < 0.22) {
-        // PARRY: guard up just in time — they're thrown off balance
         sfx.blockHit(pan);
         H.shake(0.1);
         F.hitstop = 0.08;
         spend(-10);
-        b.state = "hurt";
-        b.t = 0;
-        b.dur = 0.85;
-        b.vx = -ux * 1.2;
-        b.vz = -uz * 1.2;
-        b.snap = 0;
         flash("PARRY");
-        return;
+        return "parried";
       }
       const cost = A.dmg * 1.8;
       if (F.stam >= cost) {
@@ -730,7 +928,7 @@ function enemyStrike(b, d, ux, uz) {
         F.kz += uz * 1.6;
         if (A.heavy) H.hurtPlayer(A.dmg * 0.2, ux, uz);         // a big one still hurts through the arms
         flash("BLOCKED");
-        return;
+        return "blocked";
       }
       // too tired to hold it: the guard caves in
       spend(STAM_MAX);
@@ -746,6 +944,7 @@ function enemyStrike(b, d, ux, uz) {
   F.queued = null;
   F.combo = 0;
   F.special = 0;
+  return "hit";
 }
 function updateBrawlers(dt, can) {
   let attacking = 0;
@@ -978,19 +1177,28 @@ export function updateMelee(dt) {
   updateBrawlers(dt, can);
   let fighters = 0;
   for (const b of brawlers) if (!b.timid) fighters++;
-  F.fightN = fighters ? Math.max(F.fightN, fighters) : 0;
   let near = null, nd = 4.5;
   F.engaged = false;
   for (const b of brawlers) {
     if (b.timid) continue;
     if (b.d < 9) F.engaged = true;
-    if (b.d < nd && b.state !== "floored") { nd = b.d; near = b; }
+    if (b.d < nd && b.state !== "floored") { nd = b.d; near = b.p; }
   }
+  for (const f of foes) {
+    if (!f.alive() || !f.fighting()) continue;
+    fighters++;
+    const d = Math.hypot(f.x - P.x, f.z - P.z);
+    if (d < 12) F.engaged = true;
+    if (d < nd + 1.5) { nd = d; near = f; }
+    const t = f.threat();
+    if (t && d < 6 && (!F.threat || t.left < F.threat.left)) F.threat = t;
+  }
+  F.fightN = fighters ? Math.max(F.fightN, fighters) : 0;
   F.engaged = F.engaged && can;
   F.cam += ((F.engaged ? 1 : 0) - F.cam) * Math.min(1, dt * 2.5);
   F.blocking = can && F.blockHeld && !F.act && H.onGround();
   // squared up: keep facing the nearest one (you can still circle round them)
-  if (!F.act && F.face === null && near && can) F.face = faceTo(near.p.x - P.x, near.p.z - P.z, dt, 8);
+  if (!F.act && F.face === null && near && can) F.face = faceTo(near.x - P.x, near.z - P.z, dt, 8);
   // knocked back off a block
   F.vx += F.kx;
   F.vz += F.kz;
@@ -1067,24 +1275,29 @@ function samplePose(a, out) {
 const lerp = (a, b, k) => a + (b - a) * k;
 // How much of each part of the body the fight poses have hold of (0..1): the
 // character model (hero.js) follows the rig there instead of its clips.
+// (with the sword, its stance and its moves are the model's clips: the rig
+// only has the dodges and the stagger)
 const meleeW = { body: 0, arms: 0, legs: 0 };
 export function meleeWeights() {
-  const pw = F.poseW, gw = F.guardW;
+  const pw = F.poseW, gw = H && H.blade() ? 0 : F.guardW;
   meleeW.body = meleeW.arms = Math.max(pw, gw);
   meleeW.legs = H ? Math.max(pw, gw * (H.speed() > 1 ? 0 : 1)) : 0;
   return meleeW;
 }
 export function poseMelee(dt) {
   if (!H) return;
-  const R = H.rig, can = H.canFight() && !H.swimming();
-  const a = can ? F.act : null;
+  const R = H.rig, can = H.canFight() && !H.swimming(), sword = !!H.blade();
+  const a = can ? F.act : null, byClip = !!(a && a.kind === "move" && a.def.clip);
   if (a) samplePose(a, S);
   else if (F.blocking) Object.assign(S, BLOCK);
-  const activeT = a || F.blocking ? 1 : 0;
+  const activeT = (a && !byClip) || (F.blocking && !sword) ? 1 : 0, viewT = a || F.blocking ? 1 : 0;
   F.poseW += (activeT - F.poseW) * Math.min(1, dt * (activeT ? 30 : 12));
+  F.viewW += (viewT - F.viewW) * Math.min(1, dt * (viewT ? 30 : 12));
   F.guardW += ((can && !H.gunUp() && (F.engaged || H.fists()) ? 1 : 0) - F.guardW) * Math.min(1, dt * 6);
-  if (!can) { F.poseW = 0; F.guardW = 0; }
-  const pw = F.poseW, gw = F.guardW;
+  if (!can) { F.poseW = 0; F.viewW = 0; F.guardW = 0; }
+  const pw = F.poseW, gw = sword ? 0 : F.guardW;
+  // first-person arms: the same pose, from the guard
+  for (const j of J) V[j] = lerp(GUARD[j], S[j], F.viewW);
   if (pw < 0.001 && gw < 0.001) {
     R.legL.hip.rotation.z = R.legR.hip.rotation.z = 0;
     R.body.rotation.y = R.body.rotation.z = 0;
@@ -1115,8 +1328,6 @@ export function poseMelee(dt) {
   R.stuntPivot.rotation.x += S.flip * pw;
   R.stuntPivot.rotation.y += S.spin * pw;
   R.stuntPivot.rotation.z += S.cart * pw;
-  // first-person arms: the same pose, from the guard
-  for (const j of J) V[j] = lerp(GUARD[j], S[j], pw);
 }
 
 // ---------------------------------------------------------------- HUD
@@ -1151,7 +1362,7 @@ function updateHud() {
     hudEl.classList.toggle("on", show);
   }
   if (!show) return;
-  let h = `<div class="st">${STYLES[F.style].name} · <kbd>G</kbd></div>`;
+  let h = H.blade() ? `<div class="st">Sword</div>` : `<div class="st">${STYLES[F.style].name} · <kbd>G</kbd></div>`;
   const sp = Math.round(F.stam / 2) * 2, scol = sp < 15 ? "#ff5a4a" : sp < 35 ? "#ffc23d" : "#7bd88f";
   h += `<div class="sm">${sp < 15 ? "TIRED" : "STAMINA"}<span class="bar"><i style="width:${sp}%;background:${scol}"></i></span></div>`;
   if (F.combo >= 2) h += `<div class="cb">${F.combo}<small>HIT COMBO</small></div>`;

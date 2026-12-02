@@ -235,9 +235,17 @@ import {
   meleeTimeScale,
   meleeStyle,
   meleeWeights,
+  meleeBlade,
   cycleStyle,
 } from "./melee.js";
 import { loadHero } from "./hero.js";
+import {
+  loadVillain,
+  updateVillain,
+  villainShootables,
+  villainPush,
+  villainFighting,
+} from "./villain.js";
 import {
   spawnCharacters,
   updateCharacters,
@@ -653,6 +661,13 @@ const heroLoading = loadHero(scene, { body, armL, armR, legL, legR }, stuntOff);
 const crowdLoading = loadCrowd(scene, { peds, showParts }).catch((e) =>
   console.error("Couldn't load the NPC models:", e),
 );
+// ... and the Gatekeeper at Swayambhu's gate (models/villain.glb, see villain.js)
+const villainLoading = loadVillain(scene, {
+  toast: (html, ms) => toast(html, ms),
+  pan: (x, z) => panOf(x, z),
+  spark: (x, y, z, size, life) => spark(new V3(x, y, z), size, life),
+  shake: (a) => (shake = Math.max(shake, a)),
+}).catch((e) => console.error("Couldn't load the Gatekeeper:", e));
 setPerfNote(crowdStatus);
 const blobTex = radialTex("blob", [
   [0, "rgba(0,0,0,0.5)"],
@@ -1200,7 +1215,7 @@ window.addEventListener("keydown", (e) => {
 });
 window.addEventListener("keyup", (e) => {
   keys[e.code] = false;
-  if (e.code === "KeyR") meleeBlock(!!(fistRight && weapon === "fists"));
+  if (e.code === "KeyR") meleeBlock(!!(fistRight && handToHand()));
 });
 window.addEventListener("blur", () => {
   for (const k in keys) keys[k] = false;
@@ -1220,10 +1235,13 @@ let firing = false,
   lastMouseAt = 0;
 // Left click uses the selected tool: "gun" (shoot, right click aims) or
 // "web" (press = shoot a web line, hold = swing, release = let go; right
-// click = web zip). F toggles.
+// click = web zip), "fists" or "sword" (strike; right click counters /
+// blocks). F toggles. (The sword needs its clips in player.glb.)
 let weapon = "gun",
   webHeld = false,
   zipHeld = false;
+const handToHand = () => weapon === "fists" || weapon === "sword";
+const swordReady = () => !!(hero && hero.sword);
 const locked = () => document.pointerLockElement === canvas;
 // Pointer events (Babylon's preventDefault on pointerdown suppresses mouse
 // events). Buttons come from the bitmask so left+right together works.
@@ -1238,7 +1256,7 @@ const syncButtons = (e) => {
     return;
   }
   const left = (e.buttons & 1) !== 0;
-  if (weapon === "fists") {
+  if (handToHand()) {
     // left: strike · right: counter (press) / block (hold)
     if (left && !fistLeft) meleeQueued = true;
     fistLeft = left;
@@ -1262,7 +1280,42 @@ const syncButtons = (e) => {
   }
 };
 function toggleWeapon() {
-  weapon = weapon === "gun" ? "web" : weapon === "web" ? "fists" : "gun";
+  // (squared up to the Gatekeeper it's the sword, until the fight is over)
+  if (swordFight) {
+    toast("SWORD ONLY<small>while you're fighting the Gatekeeper</small>", 1400);
+    return;
+  }
+  setWeapon(
+    weapon === "gun"
+      ? "web"
+      : weapon === "web"
+        ? "fists"
+        : weapon === "fists" && swordReady()
+          ? "sword"
+          : "gun",
+  );
+}
+// The Gatekeeper fights sword to sword: the sword comes out when she engages
+// you, and whatever you had goes back in your hand when it's over.
+let swordFight = false,
+  weaponBefore = null;
+function checkSwordFight() {
+  const on = swordReady() && !vehicle && !home && !realm && villainFighting();
+  if (on === swordFight) return;
+  swordFight = on;
+  if (on) {
+    weaponBefore = weapon;
+    if (weapon !== "sword") {
+      setWeapon("sword");
+      toast("SWORD DRAWN<small>the Gatekeeper fights blade to blade</small>", 1800);
+    }
+  } else if (weaponBefore && weaponBefore !== "sword" && weapon === "sword") {
+    setWeapon(weaponBefore);
+    weaponBefore = null;
+  }
+}
+function setWeapon(w) {
+  weapon = w;
   fistLeft = fistRight = false;
   meleeBlock(false);
   firing = false;
@@ -1276,7 +1329,9 @@ const weaponLabel = () =>
     ? "Gun <small><kbd>F</kbd> switch</small>"
     : weapon === "web"
       ? "Web shooter <small><kbd>F</kbd> switch</small>"
-      : `Fists · ${meleeStyle()} <small><kbd>G</kbd> style · <kbd>F</kbd> switch</small>`;
+      : weapon === "sword"
+        ? "Sword <small><kbd>F</kbd> switch</small>"
+        : `Fists · ${meleeStyle()} <small><kbd>G</kbd> style · <kbd>F</kbd> switch</small>`;
 gun.setEnabled(weapon === "gun");
 canvas.addEventListener("pointerdown", (e) => {
   if (!locked()) {
@@ -3536,8 +3591,10 @@ function syncHero(dt, snapAim = false) {
   // (no backflip on top of a trick, a dive, a tuck or aiming: just the landing)
   s.noFlip =
     s.trick || s.aim || dive > 0.15 || Math.max(stuntW.arms, stuntW.legs) > 0.3;
+  s.blade = meleeBlade(); // (the sword: null unless it's in hand)
   s.fistL = vehicle || (w && w.arm === armL) ? 1 : m.arms;
-  s.fistR = vehicle || (w && w.arm === armR) || gun.isEnabled() ? 1 : m.arms;
+  s.fistR =
+    vehicle || (w && w.arm === armR) || gun.isEnabled() || s.blade ? 1 : m.arms;
   hero.update(dt, s, snapAim);
 }
 
@@ -4606,7 +4663,14 @@ function raycast(o, d, tmin, tmax) {
       hit = { mission: m };
     }
   }
-  // (Swayambhu's wolves, tigers and bears)
+  // (Swayambhu's wolves, tigers and bears, and the Gatekeeper)
+  for (const m of villainShootables()) {
+    const th = rayBox(o, d, m.box, tmin, best);
+    if (th !== null && th < best) {
+      best = th;
+      hit = { mission: m };
+    }
+  }
   for (const m of wildlifeShootables()) {
     const th = rayBox(o, d, m.box, tmin, best);
     if (th !== null && th < best) {
@@ -7312,7 +7376,10 @@ initMelee({
     aboveGround() < 1.2,
   onGround: () => onGround,
   swimming: () => swimming,
-  fists: () => weapon === "fists",
+  fists: () => handToHand(),
+  // the sword's attacks (hero.js), while it's the weapon in hand
+  blade: () =>
+    (weapon === "sword" && !vehicle && !swimming && hero && hero.sword) || null,
   gunUp: () => weapon === "gun" && (aiming || firing || aimTimer > 0),
   speed: () => {
     const v = playerVel();
@@ -7352,7 +7419,7 @@ const heroWorn = heroLoading.then(wearHero).catch((e) => {
   gun.position.set(0, -0.33, 0.04);
 });
 await Promise.race([
-  Promise.all([heroWorn, crowdLoading]),
+  Promise.all([heroWorn, crowdLoading, villainLoading]),
   new Promise((r) => setTimeout(r, 10000)),
 ]);
 
@@ -7413,7 +7480,7 @@ engine.runRenderLoop(() => {
     counterQueued = false;
     // nobody winding up on you: it's a block for as long as it's held
     if (!meleeCounter())
-      meleeBlock(!!keys.KeyR || (fistRight && weapon === "fists"));
+      meleeBlock(!!keys.KeyR || (fistRight && handToHand()));
   }
   updateHealth(dt);
   if (swingQueued) {
@@ -7442,6 +7509,10 @@ engine.runRenderLoop(() => {
   }
   if (!home && !realm) updateTraffic(dt, now, { pos, vehicle, peds });
   if (!homeBusy) updateMelee(dt); // fist fights (before the player moves: it drives lunges)
+  // the Gatekeeper (her blows land through melee.js, so: also before you move)
+  if (!home && !realm && !homeBusy)
+    updateVillain(dt, { pos, vehicle, dead: playerDead });
+  checkSwordFight(); // (her fight: sword in hand)
   if (!homeBusy && loose.length) updateLoose(dt);
   if (!homeBusy) updatePlanes(dt, { vehicle, pos, realm, camera });
   if (!homeBusy && ghosts.length) updateGhosts(dt);
@@ -7450,6 +7521,14 @@ engine.runRenderLoop(() => {
   } else if (vehicle) updateVehicle(dt);
   else {
     updatePlayer(dt);
+    // (you can't walk through the Gatekeeper)
+    const vp = !home && !realm && villainPush(pos);
+    if (vp) {
+      pos.x += vp.x;
+      pos.z += vp.z;
+      player.position.x = pos.x;
+      player.position.z = pos.z;
+    }
     updateStunts(dt);
     poseMelee(dt);
     poseSlope(dt, slopeMoving);

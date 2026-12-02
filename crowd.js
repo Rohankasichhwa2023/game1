@@ -380,7 +380,7 @@ function timesMatrix(q, p, s, b) {
 
 // How far one full stride (two steps) of a clip carries you (in the model's
 // units): how fast the feet slide back while they're on the ground.
-function strideOf(c, sk) {
+export function strideOf(c, sk) {
   const { byName, P: rest } = sk, hips = rest[0];
   let sum = 0, count = 0;
   for (const side of ["Left", "Right"]) {

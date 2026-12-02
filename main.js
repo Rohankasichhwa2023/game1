@@ -3604,6 +3604,7 @@ function enterVehicle(v) {
   hideRope();
   airVel.x = airVel.z = 0;
   vehicle = v;
+  v.wheel = 0; // (steering wheel straight: see steerWheel in vehicles.js)
   sfx.door();
   // (a plane's engine spools up with the throttle instead of a starter rev)
   if (v.kind !== "plane") sfx.engineStart(specOf(v).name);
@@ -4027,15 +4028,6 @@ document.body.appendChild(cloudEl);
 function updatePlane(dt) {
   const v = vehicle;
   beam.setEnabled(false);
-  if (v.crashT !== undefined) {
-    // the wreck burns for a moment; then the screen goes dark
-    v.crashT -= dt;
-    if (v.crashT <= 0) {
-      v.crashT = undefined;
-      planeDead(v);
-    }
-    return;
-  }
   const res = flyPlane(v, dt, keys, realm);
   pos.copyFrom(v.mesh.position);
   if (res.crash) {
@@ -4082,7 +4074,6 @@ function updatePlane(dt) {
 // E in a plane: only once it's stopped on the ground (and somewhere you can walk from)
 function leavePlane() {
   const v = vehicle;
-  if (v.crashT !== undefined) return;
   if (!v.onGround) {
     ejectFrom(v);
     return;
@@ -4111,47 +4102,32 @@ function leavePlane() {
   v.speed = 0;
   exitVehicle();
 }
+// A crash never kills you: into the sea you swim clear as it goes down; on
+// land it blows up and you're thrown clear of the wreck (knocked down for a
+// moment, like coming off a totalled car).
 function crashPlane(v, res) {
   const S = v.spec,
     p = v.mesh.position,
-    sp = v.speed;
+    sp = v.speed,
+    h = v.heading;
   shake = Math.max(shake, 0.75);
-  v.crashAt = new V3(res.x, res.y + 1, res.z);
   v.throttle = 0;
   if (res.water) {
     sfx.splash(Math.min(14, 6 + sp * 0.2));
     lastSplashAt = performance.now();
     forgetPlane(v);
-    sinkMesh(
-      v.mesh,
-      Math.sin(v.heading) * sp * 0.25,
-      Math.cos(v.heading) * sp * 0.25,
-    );
+    sinkMesh(v.mesh, Math.sin(h) * sp * 0.25, Math.cos(h) * sp * 0.25);
     v.speed = 0;
-    if (res.ditch) {
-      // rolled slowly off the edge into the sea: you swim clear as it goes down
-      vehicle = null;
-      player.parent = null;
-      player.setEnabled(true);
-      blob.setEnabled(true);
-      gun.setEnabled(weapon === "gun");
-      camera.minZ = realm ? 0.2 : 0.12;
-      pos.set(
-        p.x - Math.cos(v.heading) * (S.hw + 1.5),
-        0,
-        p.z + Math.sin(v.heading) * (S.hw + 1.5),
-      );
-      vy = 0;
-      onGround = true;
-      facing = v.heading;
-      return;
-    }
-    v.crashT = 1.8;
+    outOfWreck(p.x - Math.cos(h) * (S.hw + 1.5), 0, p.z + Math.sin(h) * (S.hw + 1.5));
+    vy = 0;
+    onGround = true;
+    facing = h;
     return;
   }
   // it blows up; the burnt-out wreck comes to rest where the plane was
-  explode(v.crashAt, S.boom);
-  crashFX(v.crashAt, 30, "vehicle");
+  const at = new V3(res.x, res.y + 1, res.z);
+  explode(at, S.boom);
+  crashFX(at, 30, "vehicle");
   scare(res.x, res.z, 80);
   const g = planeGround(p.x, p.z, realm);
   if (g.water) {
@@ -4165,18 +4141,32 @@ function crashPlane(v, res) {
       /* no smoke */
     }
   }
-  v.crashT = 1.8;
+  v.speed = 0;
+  // thrown clear: beside the wreck, flung on the way it was going
+  const x = p.x - Math.cos(h) * (S.hw + 2),
+    z = p.z + Math.sin(h) * (S.hw + 2),
+    gy = planeGround(x, z, realm);
+  outOfWreck(x, gy.water ? 0 : gy.y + 1, z);
+  const fling = clamp(sp * 0.3, 6, 18);
+  pushX = Math.sin(h) * fling;
+  pushZ = Math.cos(h) * fling;
+  vy = clamp(4 + sp * 0.05, 5, 9);
+  onGround = false;
+  downTimer = 2.2;
+  facing = h;
 }
-function planeDead(v) {
-  // (nobody walks away from that)
+// out of a crashed plane, on foot (or swimming) at (x, y, z)
+function outOfWreck(x, y, z) {
   vehicle = null;
+  beam.setEnabled(false);
   player.parent = null;
-  player.setEnabled(false);
-  blob.setEnabled(false);
+  player.setEnabled(true);
+  body.rotation.x = 0;
+  armR.sh.rotation.z = 0.16;
+  blob.setEnabled(true);
+  gun.setEnabled(weapon === "gun");
   camera.minZ = realm ? 0.2 : 0.12;
-  if (v.crashAt) pos.set(v.crashAt.x, v.crashAt.y, v.crashAt.z);
-  if (!realm) crashRespawn = AIRPORT_RESPAWN;
-  die();
+  pos.set(x, y, z);
 }
 // Flying through the pass: a loading screen, the range switched on (or off),
 // and the plane put back in the air at the other end, still flying — up the
@@ -4514,12 +4504,6 @@ const pcOff = new V3();
 function planeCamera(dt) {
   const v = vehicle,
     S = v.spec;
-  if (v.crashT !== undefined) {
-    // watching it burn (or go under)
-    camera.setTarget(v.crashAt || v.mesh.position);
-    keepCameraLevel();
-    return;
-  }
   planeAxes(v);
   const F = v.F,
     p = v.mesh.position;
@@ -6257,15 +6241,14 @@ function updateSound(dt) {
     windSpeed = 0;
   if (vehicle && vehicle.kind === "plane") {
     const vs = specOf(vehicle);
-    if (vehicle.crashT === undefined)
-      veh = {
-        name: vs.name,
-        speed: vehicle.speed,
-        max: vs.vmax,
-        throttle: vehicle.throttle,
-        boost: vehicle.boosting,
-        plane: true,
-      };
+    veh = {
+      name: vs.name,
+      speed: vehicle.speed,
+      max: vs.vmax,
+      throttle: vehicle.throttle,
+      boost: vehicle.boosting,
+      plane: true,
+    };
   } else if (vehicle) {
     const vs = specOf(vehicle);
     const fwd = keys.KeyW || keys.ArrowUp,
@@ -6340,7 +6323,7 @@ function updateHud(dt) {
     ];
     loc = `Altitude ${altitudeAt(pos.y).toLocaleString()} m · ${o.label} ${arrow} ${d > 1000 ? (d / 1000).toFixed(1) + " km" : Math.round(d) + " m"}`;
   }
-  if (vehicle && vehicle.kind === "plane" && vehicle.crashT === undefined) {
+  if (vehicle && vehicle.kind === "plane") {
     const v = vehicle,
       alt = realm ? altitudeAt(pos.y) : Math.round(pos.y),
       agl = Math.round(pos.y - planeGround(pos.x, pos.z, realm).y);
@@ -6401,15 +6384,13 @@ function updateHud(dt) {
   else if (vehicle && vehicle.kind === "plane") {
     const v = vehicle;
     pr =
-      v.crashT !== undefined
-        ? ""
-        : v.onGround && Math.abs(v.speed) < 3
-          ? "<kbd>E</kbd> Get out · <kbd>W</kbd> throttle up · <kbd>A</kbd><kbd>D</kbd> steer"
-          : v.onGround
-            ? `<kbd>A</kbd><kbd>D</kbd> steer · <kbd>↑</kbd> lift the nose past ${Math.round(v.spec.vRot * 3.6)} km/h · <kbd>Space</kbd> brakes`
-            : "<kbd>W</kbd><kbd>S</kbd> throttle · <kbd>↑</kbd><kbd>↓</kbd> nose up / down · <kbd>A</kbd><kbd>D</kbd> bank" +
-              (v.spec.boostK ? " · <kbd>Shift</kbd> afterburner" : "") +
-              " · <kbd>E</kbd> eject";
+      v.onGround && Math.abs(v.speed) < 3
+        ? "<kbd>E</kbd> Get out · <kbd>W</kbd> throttle up · <kbd>A</kbd><kbd>D</kbd> steer"
+        : v.onGround
+          ? `<kbd>A</kbd><kbd>D</kbd> steer · <kbd>↑</kbd> lift the nose past ${Math.round(v.spec.vRot * 3.6)} km/h · <kbd>Space</kbd> brakes`
+          : "<kbd>W</kbd><kbd>S</kbd> throttle · <kbd>↑</kbd><kbd>↓</kbd> nose up / down · <kbd>A</kbd><kbd>D</kbd> bank" +
+            (v.spec.boostK ? " · <kbd>Shift</kbd> afterburner" : "") +
+            " · <kbd>E</kbd> eject";
   } else if (vehicle) pr = "<kbd>E</kbd> Get out";
   else if (swing)
     pr =

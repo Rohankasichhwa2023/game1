@@ -1948,11 +1948,36 @@ function nextEdge(t, overflow) {
     t.s = e.len - overflow;
   }
 }
+// Grids for "is anything in front of me?": each awake car used to test every
+// other car and every pedestrian in the world, every frame. Built once per
+// frame; a car then only looks in the 3×3 cells round it. The exact distance
+// tests below are unchanged, so the answers are the same — the cells are just
+// big enough (cars: 20 m test + up to ~10 m moved since the grid was built;
+// people: 14 m test, they don't move during this) that nothing is missed.
+const CAR_CELL = 32, PED_CELL = 16;
+const carGrid = new Map(), pedGrid = new Map(), cellPool = [];
+const cellKey = (x, z, s) => Math.floor(x / s) * 65536 + Math.floor(z / s);
+function clearGrid(g) {
+  for (const c of g.values()) {
+    c.length = 0;
+    cellPool.push(c);
+  }
+  g.clear();
+}
+function gridAdd(g, k, o) {
+  let c = g.get(k);
+  if (!c) g.set(k, (c = cellPool.pop() || []));
+  c.push(o);
+}
 // ctx: { pos, vehicle, peds }
 export function updateTraffic(dtFrame, now, ctx) {
   for (let i = traffic.length - 1; i >= 0; i--)
     if (traffic[i].drowned) traffic.splice(i, 1);
   const pSpec = ctx.vehicle ? specOf(ctx.vehicle) : null;
+  clearGrid(carGrid);
+  clearGrid(pedGrid);
+  for (const o of traffic) gridAdd(carGrid, cellKey(o.vx, o.vz, CAR_CELL), o);
+  for (const p of ctx.peds) if (!p.dormant) gridAdd(pedGrid, cellKey(p.x, p.z, PED_CELL), p);
   for (const t of traffic) {
     // far from the player: no avoidance checks, and only every 4th frame (with
     // the time saved up, so they still drive at the right speed)
@@ -2009,25 +2034,37 @@ export function updateTraffic(dtFrame, now, ctx) {
         blocked = true;
     }
     if (!blocked && !far) {
-      for (const o of traffic) {
-        if (o === t || Math.abs(o.vx - t.vx) > 20 || Math.abs(o.vz - t.vz) > 20)
-          continue;
-        if (Math.abs(angDiff(o.heading, t.heading)) > 1.1) continue;
-        if (ahead(o.vx, o.vz, o.spec.hw, 1.0, sp.hd + o.spec.hd + 4.5)) {
-          blocked = true;
-          break;
+      const gx = Math.floor(t.vx / CAR_CELL), gz = Math.floor(t.vz / CAR_CELL);
+      cars: for (let i = -1; i <= 1; i++)
+        for (let j = -1; j <= 1; j++) {
+          const cell = carGrid.get((gx + i) * 65536 + gz + j);
+          if (!cell) continue;
+          for (const o of cell) {
+            if (o === t || Math.abs(o.vx - t.vx) > 20 || Math.abs(o.vz - t.vz) > 20)
+              continue;
+            if (Math.abs(angDiff(o.heading, t.heading)) > 1.1) continue;
+            if (ahead(o.vx, o.vz, o.spec.hw, 1.0, sp.hd + o.spec.hd + 4.5)) {
+              blocked = true;
+              break cars;
+            }
+          }
         }
-      }
     }
     if (!blocked && !far) {
-      for (const p of ctx.peds) {
-        if (p.dormant || Math.abs(p.x - t.vx) > 14 || Math.abs(p.z - t.vz) > 14)
-          continue;
-        if (ahead(p.x, p.z, 0.3, 0.5, sp.hd + 5)) {
-          blocked = true;
-          break;
+      const gx = Math.floor(t.vx / PED_CELL), gz = Math.floor(t.vz / PED_CELL);
+      peds: for (let i = -1; i <= 1; i++)
+        for (let j = -1; j <= 1; j++) {
+          const cell = pedGrid.get((gx + i) * 65536 + gz + j);
+          if (!cell) continue;
+          for (const p of cell) {
+            if (p.dormant || Math.abs(p.x - t.vx) > 14 || Math.abs(p.z - t.vz) > 14)
+              continue;
+            if (ahead(p.x, p.z, 0.3, 0.5, sp.hd + 5)) {
+              blocked = true;
+              break peds;
+            }
+          }
         }
-      }
     }
     if (!blocked) {
       const reach = sp.hd + 3.3;
@@ -2186,6 +2223,28 @@ function boatBlocked(v, x, z, h) {
   // jetties, piers, embankment walls, other boats
   return vehicleOverlap(v, x, z, h, SEA_Y - 0.25, []).depth > 0;
 }
+// Steering wheel. A / D are on/off keys; turning the vehicle at full rate the
+// moment one went down (and straight again the moment it came up) made every
+// turn a sudden jerk. Instead a wheel position (v.wheel, -1…1) moves toward
+// the keys at a steady rate, a bit slower at speed, and quicker when letting
+// go or turning back the other way. What steers is that through a gentle
+// S-curve (half straight ramp, half smoothstep): the turn bites at once but
+// eases in and out rather than snapping to full rate.
+// (Moving at a fixed rate per second, it's the same at any frame rate.)
+// Higher = quicker steering.
+const WHEEL_IN_SLOW = 5.5, WHEEL_IN_FAST = 3.8; // full lock in ~0.18 s parked, ~0.26 s at top speed
+const WHEEL_BACK = 6.5;                         // back toward centre (let go / other way): ~0.15 s
+function steerWheel(v, keys, dt, speedFrac) {
+  const target = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
+  let w = v.wheel || 0;
+  const back = target === 0 || (w !== 0 && Math.sign(target) !== Math.sign(w));
+  const rate = back ? WHEEL_BACK : WHEEL_IN_SLOW + (WHEEL_IN_FAST - WHEEL_IN_SLOW) * clamp(speedFrac, 0, 1);
+  const step = rate * dt;
+  w = target > w ? Math.min(target, w + step) : Math.max(target, w - step);
+  v.wheel = w;
+  const a = Math.abs(w);
+  return Math.sign(w) * (a + a * a * (3 - 2 * a)) * 0.5; // half linear, half smoothstep
+}
 // Arcade boat: throttle / brake / steer like the cars, but it slides through
 // turns (the hull's velocity lags its heading), banks into them, lifts its bow
 // with speed and bobs on the swell. Hitting the shore just bumps it back.
@@ -2193,9 +2252,7 @@ export function driveBoat(v, dt, keys) {
   const c = specOf(v);
   const throttle = keys.KeyW || keys.ArrowUp,
     back = keys.KeyS || keys.ArrowDown;
-  const steer =
-    (keys.KeyD || keys.ArrowRight ? 1 : 0) -
-    (keys.KeyA || keys.ArrowLeft ? 1 : 0);
+  const steer = steerWheel(v, keys, dt, Math.abs(v.speed) / c.max);
   const boosting = (keys.ShiftLeft || keys.ShiftRight) && throttle;
   const top = c.max * (boosting ? c.boost : 1);
   if (throttle)
@@ -2387,9 +2444,7 @@ export function driveVehicle(v, dt, keys, enterables, supportHeight) {
   v.drifting = drifting;
   const throttle = keys.KeyW || keys.ArrowUp,
     back = keys.KeyS || keys.ArrowDown;
-  const steer =
-    (keys.KeyD || keys.ArrowRight ? 1 : 0) -
-    (keys.KeyA || keys.ArrowLeft ? 1 : 0);
+  const steer = steerWheel(v, keys, dt, Math.abs(v.speed) / c.max);
   const boosting = (keys.ShiftLeft || keys.ShiftRight) && throttle;
   const top = c.max * (boosting ? c.boost : 1);
   if (throttle) {

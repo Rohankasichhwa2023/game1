@@ -1039,6 +1039,7 @@ function fingerpost(x, z, tx, tz, title, sub, postMat) {
   arm.parent = node;
   arm.position.y = 2.75;
   arm.rotation.y = Math.atan2(-(tz - z), tx - x);
+  const parts = [post];
   for (const front of [true, false]) {
     const m = new BABYLON.StandardMaterial("fpM", scene);
     m.diffuseTexture = arrowTex("fpT", front, title, sub);
@@ -1049,8 +1050,18 @@ function fingerpost(x, z, tx, tz, title, sub, postMat) {
     if (!front) p.rotation.y = Math.PI;
     p.material = m;
     p.isPickable = false;
+    parts.push(p);
   }
   post.isPickable = false;
+  // It never moves: taken off its nodes (keeping where it is) and frozen, so
+  // it's culled with the rest of the still world instead of being a moving
+  // thing checked and drawn every frame from kilometres away.
+  for (const p of parts) {
+    p.setParent(null);
+    p.freezeWorldMatrix();
+  }
+  arm.dispose();
+  node.dispose();
 }
 function buildWaySigns(postMat) {
   for (const [id, x0, z0, next] of WAY) {

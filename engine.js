@@ -155,11 +155,26 @@ export function emissiveTemplate(name, mesh, color) {
   glow.addIncludedOnlyMesh(mesh);
   return mesh;
 }
-// Merge parts [{mesh, mat}] into one template mesh (one submesh per part).
+// Merge parts [{mesh, mat}] into one template mesh (one submesh per material).
+// Parts sharing a material are merged together first: every submesh is its own
+// draw call for every chunk / instance batch that shows it, and a merge with
+// one submesh per *part* made a hydrant (3 red parts) cost 3 draws, a tree 5
+// and a phone box 10.
 export function mergedTemplate(name, parts, glowIt = false) {
-  for (const p of parts) p.mesh.material = p.mat;
+  const groups = new Map();
+  for (const p of parts) {
+    let g = groups.get(p.mat);
+    if (!g) groups.set(p.mat, (g = []));
+    g.push(p.mesh);
+  }
+  const meshes = [];
+  for (const [mat, list] of groups) {
+    const m = list.length === 1 ? list[0] : BABYLON.Mesh.MergeMeshes(list, true, true);
+    m.material = mat;
+    meshes.push(m);
+  }
   const mesh = BABYLON.Mesh.MergeMeshes(
-    parts.map((p) => p.mesh),
+    meshes,
     true,
     true,
     undefined,
@@ -444,11 +459,32 @@ export function solidCenter(s) {
 // its own mesh that the camera can cull — instead of one mesh per material
 // spanning the whole world that is always drawn. After flushAccs the
 // accumulator's meshes are in a.meshes (a.mesh = the first, for old callers).
+//
+// Each chunk mesh also remembers its "feature size" (feat): the biggest of
+// its pieces' narrow dimensions (a door's width, a lane line's width, a
+// wall's height). Far away, a chunk of doors, railings or lane lines is a
+// few sub-pixel specks but still a full draw call; the active-mesh list
+// below skips it once its biggest piece would be under DETAIL_PX pixels.
 const CHUNK = 400;
 const accs = [];
+const growFeat = (acc, f) => {
+  if (f > acc.feat) acc.feat = f;
+};
+// the middle one of a point list's three bounding-box extents
+function midExtent(pts, get) {
+  let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+  for (const p of pts) {
+    const [x, y, z] = get(p);
+    if (x < x0) x0 = x; if (x > x1) x1 = x;
+    if (y < y0) y0 = y; if (y > y1) y1 = y;
+    if (z < z0) z0 = z; if (z > z1) z1 = z;
+  }
+  const e = [x1 - x0, y1 - y0, z1 - z0].sort((a, b) => a - b);
+  return e[1];
+}
 export function makeAcc(name, mat, tw = 1, th = 1) {
   mat.backFaceCulling = false;
-  const a = { name, mat, tw, th, pos: [], nrm: [], uv: [], idx: [], mesh: null, meshes: [], subs: new Map() };
+  const a = { name, mat, tw, th, pos: [], nrm: [], uv: [], idx: [], mesh: null, meshes: [], subs: new Map(), feat: 0 };
   accs.push(a);
   return a;
 }
@@ -459,7 +495,7 @@ function chunkAcc(acc, x, z) {
   const k = Math.floor(x / CHUNK) * 4096 + Math.floor(z / CHUNK);
   let s = acc.subs.get(k);
   if (!s) {
-    s = { name: acc.name + "_" + k, mat: acc.mat, tw: acc.tw, th: acc.th, pos: [], nrm: [], uv: [], idx: [], mesh: null, parent: acc };
+    s = { name: acc.name + "_" + k, mat: acc.mat, tw: acc.tw, th: acc.th, pos: [], nrm: [], uv: [], idx: [], mesh: null, parent: acc, feat: 0 };
     acc.subs.set(k, s);
     accs.push(s);
   }
@@ -495,6 +531,10 @@ export function addBox(x0, y0, z0, x1, y1, z1, faceFn, o = ZERO) {
     const acc0 = typeof faceFn === "function" ? faceFn(dir, c) : faceFn;
     if (!acc0) continue;
     const acc = chunkAcc(acc0, wx, wz);
+    // this face's narrow side
+    if (dir[1] === "x") growFeat(acc, Math.min(Math.abs(y1 - y0), Math.abs(z1 - z0)));
+    else if (dir[1] === "y") growFeat(acc, Math.min(Math.abs(x1 - x0), Math.abs(z1 - z0)));
+    else growFeat(acc, Math.min(Math.abs(x1 - x0), Math.abs(y1 - y0)));
     let v;
     if (dir[1] === "x")
       v = [
@@ -544,6 +584,7 @@ export function solidBox(x0, y0, z0, x1, y1, z1, faceFn, o) {
 export function addPoly(acc0, pts, ref, uvFn) {
   const [p0, p1, p2] = pts;
   const acc = chunkAcc(acc0, worldX(p0[0], p0[2]), worldZ(p0[0], p0[2]));
+  growFeat(acc, midExtent(pts, (p) => p));
   const e1 = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
   const e2 = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
   let nx = e1[1] * e2[2] - e1[2] * e2[1],
@@ -573,6 +614,8 @@ export function addPoly(acc0, pts, ref, uvFn) {
 // terrain: each corner sits `y` above the ground there.
 export function addFlatQuad(acc0, a, b, c, d, y, uvs) {
   const acc = chunkAcc(acc0, a[0], a[1]);
+  // (a ribbon's width: its shorter side)
+  growFeat(acc, Math.min(Math.hypot(b[0] - a[0], b[1] - a[1]), Math.hypot(d[0] - a[0], d[1] - a[1])));
   const base = acc.pos.length / 3;
   for (let i = 0; i < 4; i++) {
     const p = [a, b, c, d][i];
@@ -595,6 +638,7 @@ export function flushAccs() {
     mesh.material = a.mat;
     mesh.freezeWorldMatrix();
     mesh.isPickable = false;
+    if (a.feat > 0) mesh.__size = a.feat;
     a.mesh = mesh;
     a.pos = a.nrm = a.uv = a.idx = null; // free the JS arrays
     if (a.parent) { a.parent.meshes.push(mesh); if (!a.parent.mesh) a.parent.mesh = mesh; }
@@ -641,7 +685,8 @@ export function staticInstance(tpl, x, y, z, ry = 0, scale = 1, rx = 0, rz = 0) 
   }
   const k = tpl.uniqueId * 1e7 + Math.floor(x / CHUNK) * 4096 + Math.floor(z / CHUNK);
   let b = staticBuckets.get(k);
-  if (!b) staticBuckets.set(k, (b = { tpl, m: [] }));
+  if (!b) staticBuckets.set(k, (b = { tpl, m: [], s: 0 }));
+  b.s = Math.max(b.s, Math.abs(sx), Math.abs(sy), Math.abs(sz));
   const M = BABYLON.Matrix.Compose(
     new BABYLON.Vector3(sx, sy, sz),
     BABYLON.Quaternion.RotationYawPitchRoll(ry, rx, rz),
@@ -652,7 +697,9 @@ export function staticInstance(tpl, x, y, z, ry = 0, scale = 1, rx = 0, rz = 0) 
 }
 export function flushStatic() {
   staticOn = false;
-  for (const { tpl, m } of staticBuckets.values()) {
+  for (const { tpl, m, s } of staticBuckets.values()) {
+    // (its size for distance culling: one copy's, not the whole chunk's)
+    const tplSize = 2 * tpl.getBoundingInfo().boundingSphere.radius * s;
     const mesh = tpl.clone(tpl.name + "_thin", null, true, false);
     // own geometry: the instance matrices live in vertex buffers on the
     // geometry, so chunks sharing the template's would overwrite each other
@@ -667,6 +714,7 @@ export function flushStatic() {
     mesh.thinInstanceRefreshBoundingInfo(false);
     mesh.isPickable = false;
     mesh.freezeWorldMatrix();
+    mesh.__size = tplSize;
     if (glowIncluded().includes(tpl.uniqueId)) glow.addIncludedOnlyMesh(mesh);
     let list = staticByTpl.get(tpl);
     if (!list) staticByTpl.set(tpl, (list = []));
@@ -721,10 +769,23 @@ export function colorTemplate(name, parts) {
 // ones, rebuilt only when something is enabled / disabled / added / removed.
 // Static (frozen) meshes are also pre-culled here against the camera frustum
 // with their bounding sphere, so Babylon only handles what can be on screen.
+//
+// They're also skipped once they'd look too small to matter: a mesh whose
+// biggest piece (its __size, see the accumulators and flushStatic; otherwise
+// its bounding diameter) would be under DETAIL_PX pixels tall from the
+// nearest point of its bounding sphere. Most of what was drawn from street
+// level was hundreds of far-off chunks of doors, railings, lane lines,
+// hydrants and phone boxes, each a draw call for a few specks in the fog.
+// Lights (unlit or glowing meshes) count as LIGHT_K times their size: their
+// glow is seen from much further than the lamp itself.
+const DETAIL_PX = 2.5;
+const LIGHT_K = 4;
+const DETAIL_MIN = 200;                 // never cull anything nearer than this (m)
 {
   let dirty = true;
   const dyn = [];                       // moving meshes: always candidates
   let stat = [], sph = new Float32Array(0);   // frozen meshes + their bounding spheres (x, y, z, r)
+  let size = new Float32Array(0);       // ... and the size of their biggest piece (m; Infinity: never size-culled)
   const cand = { data: [], length: 0 };
   let sinceBuild = 0, gen = 0;
   // Things switching on, appearing or going away all update the list in
@@ -771,9 +832,16 @@ export function colorTemplate(name, parts) {
         else dyn.push(m);
       }
       sph = new Float32Array(stat.length * 4);
+      size = new Float32Array(stat.length);
+      // lights: glowing, or unlit and not dimmed at night (flat unlit
+      // surfaces — roads, lane lines, lawns — are in flatMats: they dim)
+      const glowing = new Set(glowIncluded()), dimmed = new Set(flatMats.map((f) => f.m));
       stat.forEach((m, i) => {
         const b = m.getBoundingInfo().boundingSphere;
         sph[i * 4] = b.centerWorld.x; sph[i * 4 + 1] = b.centerWorld.y; sph[i * 4 + 2] = b.centerWorld.z; sph[i * 4 + 3] = b.radiusWorld;
+        const mat = m.material;
+        const s = m.__size > 0 ? m.__size : m.hasThinInstances ? Infinity : 2 * b.radiusWorld;
+        size[i] = glowing.has(m.uniqueId) || (mat && mat.disableLighting && !dimmed.has(mat)) ? s * LIGHT_K : s;
       });
     }
     const planes = this.frustumPlanes, out = cand.data;
@@ -781,6 +849,8 @@ export function colorTemplate(name, parts) {
     // i.e. it can't be seen: skip it
     const cam = this.activeCamera, fogEnd = this.fogMode === BABYLON.Scene.FOGMODE_LINEAR ? this.fogEnd : Infinity;
     const cx = cam ? cam.globalPosition.x : 0, cy = cam ? cam.globalPosition.y : 0, cz = cam ? cam.globalPosition.z : 0;
+    // how far away a 1 m piece is DETAIL_PX pixels tall (follows zoom and resolution)
+    const detailK = cam && cam.fov > 0 ? this.getEngine().getRenderHeight() / (2 * Math.tan(cam.fov / 2) * DETAIL_PX) : Infinity;
     out.length = 0;
     for (let i = 0; i < dyn.length; i++) out.push(dyn[i]);
     for (let i = 0; i < stat.length; i++) {
@@ -788,7 +858,7 @@ export function colorTemplate(name, parts) {
       if (!m.isWorldMatrixFrozen) { dirty = true; out.push(m); continue; }   // unfrozen since: re-sort next frame
       if (planes) {
         const x = sph[i * 4], y = sph[i * 4 + 1], z = sph[i * 4 + 2], r = sph[i * 4 + 3];
-        const far = fogEnd + r;
+        const far = Math.min(fogEnd, Math.max(DETAIL_MIN, size[i] * detailK)) + r;
         if ((x - cx) * (x - cx) + (y - cy) * (y - cy) + (z - cz) * (z - cz) > far * far) continue;
         let inside = true;
         for (let k = 0; k < 6; k++) {

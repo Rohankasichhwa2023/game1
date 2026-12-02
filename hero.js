@@ -28,8 +28,11 @@ export const HERO = {
   height: 1.85, // how tall the character stands (m)
   lift: 0, // raise (+) / lower (−) the model if the feet sink in or float (m)
   shine: 0.08, // how shiny its materials are (0 matt … 1)
-  swimY: -0.12, // how high the hips are relative to the water: swimming,
-  treadY: -0.45, //   and treading water (m)
+  // how high the hips are relative to the water: swimming (back, shoulders and
+  // head above it, the arms coming out on each stroke), and treading water
+  // (shoulders and head above it) (m)
+  swimY: 0.05,
+  treadY: -0.22,
   gunPos: [0, -0.11, 0.05], // the gun in the right hand (−y: toward the fingertips)
 };
 const LOADER = "https://cdn.jsdelivr.net/npm/babylonjs-loaders@7.54.3/babylonjs.loaders.min.js";

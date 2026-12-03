@@ -10,7 +10,7 @@
 // it, and the player, cars and people walk and drive on it.
 import { KTM } from "./kathmandu.js";
 import { landSdfSmooth, deckAt } from "./water.js";
-import { inHimBox, himH } from "./realm.js";
+import { inHimBox, himH, ISLE, isleRawH } from "./realm.js";
 
 const RISE = 30;          // height at the north edge of town
 const SOUTH_FLAT = 30;    // the first metres inside the south edge stay level
@@ -174,6 +174,8 @@ export function groundAt(x, z, y) {
 export function landH(x, z) {
   // the Himalayas (far out west / north, only reachable by the pass)
   if (x < -4000) return inHimBox(x, z) ? himH(x, z) : 0;
+  // the Stormholm Isles (far out east; the sea floor is under the water, which you swim on)
+  if (x > ISLE.x0 - 200) return Math.max(0, isleRawH(x, z));
   const h = landH0(x, z);
   if (!inNorthBox(x, z)) return h;
   // the pass, blended in from the foot of Swayambhu's hill
@@ -194,7 +196,7 @@ function landH0(x, z) {
 }
 // Slope (rise per metre) along the unit direction (dx, dz).
 export function terrainSlope(x, z, dx, dz) {
-  if (x < -4000 || inNorthBox(x, z)) return (landH(x + dx, z + dz) - landH(x - dx, z - dz)) / 2;   // the Himalayas, the pass
+  if (x < -4000 || x > ISLE.x0 - 200 || inNorthBox(x, z)) return (landH(x + dx, z + dz) - landH(x - dx, z - dz)) / 2;   // the Himalayas, the isles, the pass
   // flat everywhere except Kathmandu's hills and the bridge ramps
   if ((x <= BX0 - 2 || x >= BX1 + 2 || z <= BZ0 - 2 || z >= BZ1 + 2) && !deckAt(x, z) && !deckAt(x + dx, z + dz) && !deckAt(x - dx, z - dz)) return 0;
   return (terrainH(x + dx, z + dz) - terrainH(x - dx, z - dz)) / 2;

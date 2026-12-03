@@ -215,7 +215,7 @@ export function openBigMap() {
   open = true;
   root.classList.add("show");
   root.classList.toggle("realm", !!o.him());
-  $("bmTitle").textContent = o.him() ? "The Himalayas" : "Map";
+  $("bmTitle").textContent = o.him() ? o.him().title || "The Himalayas" : "Map";
   sel = hover = fly = null;
   if (o.him()) tab = "all";
   showTabs();
@@ -280,16 +280,17 @@ function markers() {
   if (goal)
     out.push({
       key: "mission", cat: "mission", icon: "star", colour: STAR, x: goal.x, z: goal.z, name: goal.label,
-      desc: L.him ? "The way up" : "Your mission",
+      desc: L.him ? (L.him.isle ? "The next sight" : "The way up") : "Your mission",
     });
   if (L.him) {
-    const { camp, gate, labels } = L.him;
-    out.push({ key: "camp", cat: "place", icon: "tent", colour: CATS.place.colour, ...camp, name: "Base camp", desc: "Tents and climbers" });
-    out.push({ key: "gate", cat: "place", icon: "flag", colour: CATS.travel.colour, ...gate, name: "Trail home", desc: "Back down to Kathmandu" });
+    const H = L.him,
+      { camp, gate, labels } = H;
+    out.push({ key: "camp", cat: "place", icon: H.isle ? "flag" : "tent", colour: CATS.place.colour, ...camp, name: H.campName || "Base camp", desc: H.campDesc || "Tents and climbers" });
+    out.push({ key: "gate", cat: "place", icon: "flag", colour: CATS.travel.colour, ...gate, name: H.gateName || "Trail home", desc: H.gateDesc || "Back down to Kathmandu" });
     for (const p of labels)
       out.push({
-        key: "peak " + p.t, cat: "place", icon: "mountain", colour: p.everest ? STAR : "#4b6f97", x: p.x, z: p.z,
-        name: p.t.replace(/\S+/g, (w) => w[0] + w.slice(1).toLowerCase()), desc: p.s + (p.everest ? ", the highest point on Earth" : ""),
+        key: "peak " + p.t, cat: "place", icon: p.village ? "flag" : p.sight || p.island ? "pin" : "mountain", colour: p.everest ? STAR : "#4b6f97", x: p.x, z: p.z,
+        name: p.t.replace(/\S+/g, (w) => w[0] + w.slice(1).toLowerCase()), desc: p.s + (p.everest && !H.isle ? ", the highest point on Earth" : p.everest ? ", the highest peak in the isles" : ""),
       });
     return out;
   }
@@ -488,7 +489,7 @@ function showList() {
   part(layer().him ? "Goal" : "Mission", STAR, all.filter((m) => m.cat === "mission"));
   for (const [id, c] of Object.entries(CATS)) {
     if (layer().him) {
-      if (id === "place") part("Camp and peaks", "#4b6f97", all.filter((m) => m.cat === id));
+      if (id === "place") part(layer().him.listName || "Camp and peaks", "#4b6f97", all.filter((m) => m.cat === id));
       continue;
     }
     if (tab === "all" || tab === id) part(c.name, c.colour, all.filter((m) => m.cat === id));
@@ -551,7 +552,7 @@ function paint() {
   const L = layer(), k = canvas.width / W, me = o.here();
   ctx.setTransform(k, 0, 0, k, 0, 0);
   ctx.globalAlpha = 1;
-  ctx.fillStyle = L.him ? "#dfe8ef" : SEA;
+  ctx.fillStyle = L.him ? L.him.bg || "#dfe8ef" : SEA;
   ctx.fillRect(0, 0, W, H);
   ctx.save();
   ctx.translate(W / 2, H / 2);

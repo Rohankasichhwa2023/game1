@@ -132,7 +132,30 @@ import {
   climberSpots,
   WORLD_GATE,
 } from "./himalaya.js";
-import { HIM, REALM } from "./realm.js";
+import { HIM, REALM, ISLE } from "./realm.js";
+import {
+  buildIsles,
+  enterIsles,
+  leaveIsles,
+  updateIsles,
+  isleAtmosphere,
+  isleMapData,
+  isleObjective,
+  isleRespawn,
+  islesBuilt,
+  islesRoot,
+  isleStorm,
+  toggleIsleStorm,
+  toggleIslePipeline,
+  setThunderHandler,
+  updateIsleFolk,
+  isleScare,
+} from "./isles.js";
+// gunfire and explosions frighten people: the town's, and out in the isles the villagers
+function scare(x, z, r) {
+  pedScare(x, z, r);
+  isleScare(x, z, r);
+}
 import { TERRAIN_BOX } from "./terrain.js";
 import { buildBridges, seaAt, deckAt, landSdf, onBridge } from "./water.js";
 import {
@@ -171,7 +194,7 @@ import {
   updatePeds,
   peds,
   knockDown,
-  scare,
+  scare as pedScare,
   pedHooks,
   showParts,
 } from "./people.js";
@@ -255,7 +278,10 @@ import {
   characterMarkers,
 } from "./characters.js";
 
-let realm = false; // up in the Himalayas (himalaya.js: only the range is drawn)
+// Where you are, when it isn't town: "him" up in the Himalayas (himalaya.js),
+// "isle" out in the Stormholm Isles (isles.js) — only that world is drawn.
+// (Anything that only cares "not in town" just tests it as true / false.)
+let realm = false;
 
 // ---------------------------------------------------------------- build the world
 // The build is one long piece of work, so it's done in stages with a short
@@ -935,7 +961,7 @@ let cloudDrift = 0;
 function updateSky(dt) {
   cloudDrift += dt * 0.0035; // a slow drift round the sky
   for (const c of clouds) {
-    if (c.m.isEnabled() === realm) c.m.setEnabled(!realm); // (the range has its own clouds)
+    if (c.m.isEnabled() === !!realm) c.m.setEnabled(!realm); // (the range and the isles have their own clouds)
     const a = c.a + cloudDrift * c.sp;
     c.m.position.set(Math.cos(a) * c.d, c.y, Math.sin(a) * c.d);
   }
@@ -1105,7 +1131,8 @@ function applyTimeOfDay() {
   }
   tintSky(f, warmth, elev);
   tintBackdrop(f, warmth);
-  if (realm) himAtmosphere(f, warmth);
+  if (realm === "him") himAtmosphere(f, warmth);
+  else if (realm === "isle") isleAtmosphere(f, warmth, elev);
   glow.intensity = 0.42 + 0.55 * lit;
   // bloom only once it's getting dark (lamps / windows / headlights matter);
   // in full daylight it was the biggest GPU cost for very little to see
@@ -1212,6 +1239,25 @@ window.addEventListener("keydown", (e) => {
   if (e.code === "KeyV") toggleFirstPerson();
   if (e.code === "KeyG") cycleStyle();
   if (e.code === "KeyR") counterQueued = true; // counter (or block while held)
+  // out in the Stormholm Isles: call up (or clear) a storm; the cinematic grade on / off
+  if (e.code === "KeyO" || e.code === "KeyP") {
+    if (realm !== "isle")
+      toast("ONLY IN THE ISLES<small>Sail or fly east from London, through the sea mist</small>", 2200);
+    else if (e.code === "KeyO")
+      toast(
+        toggleIsleStorm()
+          ? "A STORM IS COMING<small>Rain, lightning, high seas — <kbd>O</kbd> to let it pass</small>"
+          : "THE STORM PASSES<small><kbd>O</kbd> to bring it back</small>",
+        2600,
+      );
+    else
+      toast(
+        toggleIslePipeline()
+          ? "CINEMATIC GRADE ON<small>Bloom, colour grading and vignette — <kbd>P</kbd> to turn off</small>"
+          : "CINEMATIC GRADE OFF<small>Faster on slower machines — <kbd>P</kbd> to turn on</small>",
+        2600,
+      );
+  }
 });
 window.addEventListener("keyup", (e) => {
   keys[e.code] = false;
@@ -4048,7 +4094,7 @@ function updateVehicle(dt) {
   }
   if (performance.now() - lastMouseAt > 1200 && Math.abs(v.speed) > 2)
     yaw += angDiff(v.heading, yaw) * Math.min(1, dt * 2.5);
-  if (realm) {
+  if (realm === "him") {
     // (the snowmobile stays in the walkable part of the range, like you)
     const p = v.mesh.position,
       L = HIM.walk;
@@ -4106,22 +4152,34 @@ function updatePlane(dt) {
   if (!planeRealmBusy) {
     // flying north over the pass (the top of the map, anywhere across it): the
     // loading screen, and you come out flying up the Khumbu valley to Everest
-    if (!realm && pos.z > WORLD.z1 - 20) planeWarp(true);
+    // (over the map itself: out east over the sea you're heading for the isles)
+    if (!realm && pos.z > WORLD.z1 - 20 && pos.x < WORLD.x1 + 400)
+      planeWarp(true);
     // (or the long way round, over the sea to the range itself)
     else if (!realm && L < 9000) planeRealm(true);
     // out of the mountains: back over the pass, heading home
-    else if (realm && L > 9300) planeWarp(false);
+    else if (realm === "him" && L > 9300) planeWarp(false);
   }
   // nothing but ocean out past here: swing it back round toward the islands
-  if (!realm && Math.hypot(pos.x - 300, pos.z - 600) > 14000) {
+  // (the Stormholm Isles: past their outer islets, back toward Eldholm)
+  const far =
+    realm === "isle"
+      ? pos.x - ISLE.x > ISLE.ext - 700 ||
+        Math.abs(pos.z - ISLE.z) > ISLE.ext - 700
+      : !realm && Math.hypot(pos.x - 300, pos.z - 600) > 14000;
+  if (far) {
     if (performance.now() > farToastAt) {
       farToastAt = performance.now() + 9000;
       toast(
-        "TURNING BACK<small>Nothing but ocean out there — the Himalayas lie to the north-west</small>",
+        realm === "isle"
+          ? "TURNING BACK<small>Nothing but ocean beyond the isles — London is back west, through the mist</small>"
+          : "TURNING BACK<small>Nothing but ocean out there — the Himalayas lie to the north-west, the Stormholm Isles due east</small>",
         3200,
       );
     }
-    const d = angDiff(Math.atan2(300 - pos.x, 600 - pos.z), v.heading);
+    const hx = realm === "isle" ? ISLE.x : 300,
+      hz = realm === "isle" ? ISLE.z : 600;
+    const d = angDiff(Math.atan2(hx - pos.x, hz - pos.z), v.heading);
     BABYLON.Quaternion.RotationAxis(
       BABYLON.Axis.Y,
       clamp(d, -1, 1) * 0.6 * dt,
@@ -4143,7 +4201,11 @@ function leavePlane() {
     return;
   }
   const p = v.mesh.position;
-  const out = realm
+  const out =
+    realm === "isle"
+      ? p.x < ISLE.x0 + 20 ||
+        Math.max(Math.abs(p.x - ISLE.x), Math.abs(p.z - ISLE.z)) > ISLE.ext - 20
+      : realm
     ? Math.max(Math.abs(p.x - HIM.x), Math.abs(p.z - HIM.z)) > HIM.walk - 20
     : p.x < WORLD.x0 + 4 ||
       p.x > WORLD.x1 - 4 ||
@@ -4255,8 +4317,9 @@ async function planeWarp(entering) {
   if (entering) enterHimalaya();
   else leaveHimalaya();
   sleepCity(entering);
-  realm = entering;
+  realm = entering ? "him" : false;
   REALM.on = entering;
+  REALM.w = realm;
   himMap = entering ? himMapData() : null;
   toMap = entering ? himMap.toMap : toMapCity;
   mapImg = entering ? himMap.canvas : baked;
@@ -4518,8 +4581,9 @@ async function planeRealm(entering) {
   if (entering) enterHimalaya();
   else leaveHimalaya();
   sleepCity(entering);
-  realm = entering;
+  realm = entering ? "him" : false;
   REALM.on = entering;
+  REALM.w = realm;
   himMap = entering ? himMapData() : null;
   toMap = entering ? himMap.toMap : toMapCity;
   mapImg = entering ? himMap.canvas : baked;
@@ -4934,6 +4998,12 @@ canvas.addEventListener("pointerdown", () => sfx.unlock());
 // keep to the map (or, up in the Himalayas, to the walkable part of the range)
 function clampToWorld() {
   if (home) return;
+  if (realm === "isle") {
+    // (on foot — or swimming — out in the isles: take a boat or a plane home)
+    pos.x = clamp(pos.x, ISLE.x0 + 10, ISLE.x + ISLE.ext - 10);
+    pos.z = clamp(pos.z, ISLE.z - ISLE.ext + 10, ISLE.z + ISLE.ext - 10);
+    return;
+  }
   if (realm) {
     pos.x = clamp(pos.x, HIM.x - HIM.walk, HIM.x + HIM.walk);
     pos.z = clamp(pos.z, HIM.z - HIM.walk, HIM.z + HIM.walk);
@@ -4943,6 +5013,7 @@ function clampToWorld() {
   pos.z = clamp(pos.z, WORLD.z0 + 2, WORLD.z1 - 2);
 }
 function inWater(x, z, y = pos.y) {
+  if (realm === "isle") return !home && seaAt(x, z); // (the isles' sea: wherever the land is under it)
   if (home || realm) return false; // (interiors are built far out in what is now open sea)
   if (seaAt(x, z)) return !(onBridge(x, z) && y >= deckAt(x, z) - 1.6);
   return riverDist(x, z) < RW - 0.3 && roadDist(x, z) > 0;
@@ -6252,6 +6323,14 @@ const DISTRICTS = {
     "THE HIMALAYAS",
     "Everest base camp — yetis roam the ice beyond the camp",
   ],
+  eastsea: [
+    "THE GREY SEA",
+    "Keep heading east — the Stormholm Isles lie beyond the mist",
+  ],
+  isles: [
+    "THE STORMHOLM ISLES",
+    "Fjords, fells and the village of Ravensvik — O for a storm",
+  ],
 };
 let curDistrict = null,
   districtTimer = null,
@@ -6329,12 +6408,16 @@ function updateSound(dt) {
     const v = playerVel();
     windSpeed = Math.hypot(v.x, v.y, v.z);
   }
-  // up in the mountains the wind never stops (gusting)
+  // up in the mountains the wind never stops (gusting); out in the isles a
+  // sea breeze, a gale in a storm
   if (realm) {
-    const t = performance.now() / 1000;
+    const t = performance.now() / 1000,
+      gust = Math.sin(t * 0.37) * Math.sin(t * 0.13 + 1);
     windSpeed = Math.max(
       windSpeed,
-      13 + 7 * Math.sin(t * 0.37) * Math.sin(t * 0.13 + 1),
+      realm === "isle"
+        ? 5 + 4 * gust + isleStorm() * (16 + 6 * gust)
+        : 13 + 7 * gust,
     );
   }
   let traf = null;
@@ -6376,7 +6459,7 @@ function updateHud(dt) {
     }
   }
   if (realm) {
-    const o = himObjective(pos),
+    const o = realmObjective(),
       dx = o.x - pos.x,
       dz = o.z - pos.z,
       d = Math.hypot(dx, dz);
@@ -6385,11 +6468,15 @@ function updateHud(dt) {
     const arrow = ["↑", "↗", "→", "↘", "↓", "↙", "←", "↖"][
       (Math.round(rel / (Math.PI / 4)) + 8) % 8
     ];
-    loc = `Altitude ${altitudeAt(pos.y).toLocaleString()} m · ${o.label} ${arrow} ${d > 1000 ? (d / 1000).toFixed(1) + " km" : Math.round(d) + " m"}`;
+    const far = d > 1000 ? (d / 1000).toFixed(1) + " km" : Math.round(d) + " m";
+    loc =
+      realm === "isle"
+        ? `Stormholm Isles · Next sight: ${o.label} ${arrow} ${far}`
+        : `Altitude ${altitudeAt(pos.y).toLocaleString()} m · ${o.label} ${arrow} ${far}`;
   }
   if (vehicle && vehicle.kind === "plane") {
     const v = vehicle,
-      alt = realm ? altitudeAt(pos.y) : Math.round(pos.y),
+      alt = realm === "him" ? altitudeAt(pos.y) : Math.round(pos.y),
       agl = Math.round(pos.y - planeGround(pos.x, pos.z, realm).y);
     loc =
       `Altitude ${alt.toLocaleString()} m · ${v.onGround ? "on the ground" : agl.toLocaleString() + " m above the ground"} · Throttle ${Math.round(v.throttle * 100)}%` +
@@ -6428,8 +6515,12 @@ function updateHud(dt) {
   const dname = home
     ? curDistrict
     : realm
-      ? "himalaya"
-      : seaAt(pos.x, pos.z)
+      ? realm === "isle"
+        ? "isles"
+        : "himalaya"
+      : pos.x > WORLD.x1 + 300
+        ? "eastsea"
+        : seaAt(pos.x, pos.z)
         ? onBridge(pos.x, pos.z) && !vehicleIsBoat()
           ? "bridge"
           : "sea"
@@ -6529,11 +6620,16 @@ const baked = bakeCityMap(cityMap);
     }
 }
 const toMapCity = cityMap.toMap;
-// (up in the Himalayas the minimap and the full map show the range instead)
+// (up in the Himalayas — or out in the isles — the minimap and the full map
+// show that world instead; himMap holds its map either way)
 let toMap = toMapCity,
   mapImg = baked,
   himMap = null,
   miniZoom = 0.9; // pixels per metre: the faster you go, the more it shows
+// where to head for out there: up the range to Everest, or round the isles' sights
+function realmObjective() {
+  return realm === "isle" ? isleObjective(pos) : himObjective(pos);
+}
 const MINI = 230; // its size on the page (px); it's drawn sharper on sharper screens
 function drawMinimap() {
   mm.style.display = home ? "none" : "";
@@ -6543,7 +6639,10 @@ function drawMinimap() {
     miniZoom +=
       (clamp(1 - Math.hypot(v.x, v.z) / 85, 0.55, 0.9) - miniZoom) * 0.05;
   }
-  const msc = realm ? 1.5 : miniZoom; // (the mountain map is 8 m to a pixel: zoomed in)
+  // (the mountain map is 8 m to a pixel: zoomed in; the isles' is 16 m, so more
+  // so on foot and less in a boat or a plane)
+  const msc =
+    realm === "isle" ? (vehicle ? 1.4 : 2.8) : realm ? 1.5 : miniZoom;
   const W = MINI,
     R = W / 2;
   const sharp = Math.min(2, window.devicePixelRatio || 1),
@@ -6555,7 +6654,7 @@ function drawMinimap() {
   mctx.beginPath();
   mctx.arc(R, R, R, 0, Math.PI * 2);
   mctx.clip();
-  mctx.fillStyle = realm ? "#dfe8ef" : SEA;
+  mctx.fillStyle = realm === "isle" ? "#1d3a52" : realm ? "#dfe8ef" : SEA;
   mctx.fillRect(0, 0, W, W);
   mctx.translate(R, R);
   mctx.rotate(-yaw);
@@ -6663,18 +6762,51 @@ function drawMinimap() {
     mctx.closePath();
     mctx.fill();
     mctx.restore();
+    // the Stormholm Isles, out east over the sea: a green island with a peak
+    // (always pinned to the rim: they're kilometres off)
+    {
+      const [ix, iz] = toMap(ISLE.x0 + 200, 0);
+      let ex = ix - px,
+        ez = iz - pz;
+      const ed = Math.hypot(ex, ez) || 1,
+        er = R / msc - 12;
+      if (ed > er) {
+        ex *= er / ed;
+        ez *= er / ed;
+      }
+      mctx.save();
+      mctx.translate(ex, ez);
+      mctx.rotate(yaw);
+      mctx.beginPath();
+      mctx.ellipse(0, 3, 10, 5, 0, 0, Math.PI * 2);
+      mctx.lineWidth = 3;
+      mctx.strokeStyle = "#1a1a1a";
+      mctx.stroke();
+      mctx.fillStyle = "#5f9a4a";
+      mctx.fill();
+      mctx.beginPath();
+      mctx.moveTo(-5, 4);
+      mctx.lineTo(0, -8);
+      mctx.lineTo(5, 4);
+      mctx.closePath();
+      mctx.stroke();
+      mctx.fillStyle = "#e9eef2";
+      mctx.fill();
+      mctx.restore();
+    }
   }
   if (realm && himMap) {
-    // base camp, and the climbing teams (orange)
+    // base camp (or Ravensvik), and the climbing teams (orange)
     dot(himMap.camp.x, himMap.camp.z, 4.2, "#1a1a1a");
     dot(himMap.camp.x, himMap.camp.z, 3, "#ffffff");
-    for (const c of climberSpots()) dot(c.x, c.z, 2.6, "#ff8a2a");
+    if (realm === "him")
+      for (const c of climberSpots()) dot(c.x, c.z, 2.6, "#ff8a2a");
   }
   // mission objective: a navigation arrow on the line from you to it, pointing the
   // way to go (its tip on the objective, or pinned to the rim when it's off the map),
   // with a dashed guide line from you; a pulsing ring once you're right there
-  // (up in the range: the way to Everest's summit)
-  const obj = realm ? himObjective(pos) : missionObjective();
+  // (up in the range: the way to Everest's summit; in the isles: the next sight)
+  const obj = realm ? realmObjective() : missionObjective();
   if (obj) {
     const [ox, oz] = toMap(obj.x, obj.z);
     const dx = ox - px,
@@ -6763,7 +6895,7 @@ const navState = {
   x: 0,
   z: 0,
   get mission() {
-    return realm ? himObjective(pos) : missionObjective();
+    return realm ? realmObjective() : missionObjective();
   },
   // no following roads up in the mountains, or in a plane, a boat or a parachute
   get straight() {
@@ -6949,7 +7081,7 @@ initBigMap({
     })),
   mission: () => navState.mission,
   him: () => (realm ? himMap : null),
-  climbers: climberSpots,
+  climbers: () => (realm === "him" ? climberSpots() : []),
   here: () => {
     const p = mapSpot();
     return { x: p.x, z: p.z, heading: vehicle ? vehicle.heading : facing };
@@ -7086,7 +7218,8 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 // (the static scenery, ~600 people of ~7 parts each, the traffic) every frame.
 // Only what this switches off is switched back on when you come down.
 let citySlept = null;
-function sleepCity(on) {
+// (box: the world you're going to — the Himalayas' by default, or the isles')
+function sleepCity(on, box = HIM) {
   if (!on) {
     if (citySlept) for (const n of citySlept) n.setEnabled(true);
     citySlept = null;
@@ -7104,11 +7237,12 @@ function sleepCity(on) {
   for (const t of traffic) off(t.mesh);
   // static scenery (frozen in place) that lies wholly outside the range's box;
   // never a template other meshes are instanced from (yetis etc. share some)
-  const x0 = HIM.x - HIM.ext,
-    x1 = HIM.x + HIM.ext,
-    z0 = HIM.z - HIM.ext,
-    z1 = HIM.z + HIM.ext;
-  const hr = himalayaRoot();
+  const x0 = box.x - box.ext,
+    x1 = box.x + box.ext,
+    z0 = box.z - box.ext,
+    z1 = box.z + box.ext;
+  const hr = himalayaRoot(),
+    ir = islesRoot();
   for (const m of scene.meshes) {
     if (
       !m.isWorldMatrixFrozen ||
@@ -7117,6 +7251,7 @@ function sleepCity(on) {
     )
       continue;
     if (hr && m.isDescendantOf(hr)) continue;
+    if (ir && m.isDescendantOf(ir)) continue; // (the other worlds switch themselves off)
     const b = m.getBoundingInfo().boundingBox,
       lo = b.minimumWorld,
       hi = b.maximumWorld;
@@ -7155,8 +7290,9 @@ async function himalayaTransition(entering) {
   if (bigMapOpen) toggleBigMap(false);
   const at = entering ? enterHimalaya() : leaveHimalaya();
   sleepCity(entering);
-  realm = entering;
+  realm = entering ? "him" : false;
   REALM.on = entering;
+  REALM.w = realm;
   himMap = entering ? himMapData() : null;
   toMap = entering ? himMap.toMap : toMapCity;
   mapImg = entering ? himMap.canvas : baked;
@@ -7200,6 +7336,112 @@ async function himalayaTransition(entering) {
         );
     }),
   );
+}
+
+// ---------------------------------------------------------------- the Stormholm Isles
+// Out east past London, over open sea, a bank of mist hangs across the way
+// (thickest on the line x = ISLE.x0). Sail or fly into it and the isles
+// (isles.js) are switched on under the white — the first time behind a
+// loading screen while they're raised — and the town is put to sleep; head
+// back west through it and the reverse. On foot (or swimming) you can't
+// cross: it's a boat or a plane.
+const ISLE_IN = ISLE.x0 + 120,
+  ISLE_OUT = ISLE.x0 - 60;
+let isleBusy = false,
+  isleMist = 0,
+  mistShown = -1;
+setThunderHandler((dist, ang) => {
+  if (realm !== "isle") return;
+  sfx.explosion(clamp(dist / 14, 70, 245), 0.55, Math.sin(ang - yaw));
+  shake = Math.max(shake, dist < 1500 ? 0.12 : 0.05);
+});
+function updateIsleCrossing(cloudK) {
+  // the mist: how deep in it you are (and inside a cloud bank, out in the isles)
+  const d = Math.abs(pos.x - (ISLE.x0 + 30));
+  isleMist =
+    !home && realm !== "him" && Math.abs(pos.z - ISLE.z) < ISLE.ext + 1500
+      ? 1 - smooth(70, 650, d)
+      : 0;
+  if (!planeRealmBusy && realm !== "him") {
+    const k = Math.round(Math.max(isleMist * 0.93, cloudK * 0.88) * 50) / 50;
+    if (k !== mistShown) {
+      mistShown = k;
+      // (the colour of the haze: dark at night, gold at sunset)
+      const f = scene.fogColor;
+      cloudEl.style.background = `rgb(${Math.round(Math.min(1, f.r * 1.08 + 0.06) * 255)},${Math.round(Math.min(1, f.g * 1.08 + 0.06) * 255)},${Math.round(Math.min(1, f.b * 1.08 + 0.07) * 255)})`;
+      cloudEl.style.opacity = String(k);
+    }
+  }
+  if (isleBusy || planeRealmBusy || homeBusy || playerDead || home) return;
+  const crossing = !!vehicle && (vehicle.kind === "boat" || vehicle.kind === "plane");
+  if (!realm && crossing && pos.x > ISLE_IN) isleSwitch(true);
+  else if (realm === "isle" && crossing && pos.x < ISLE_OUT) isleSwitch(false);
+}
+async function isleSwitch(entering) {
+  isleBusy = true;
+  const build = entering && !islesBuilt();
+  if (build) {
+    homeBusy = true;
+    for (const k in keys) keys[k] = false;
+    firing = false;
+    aiming = false;
+    fadeEl.classList.add("on");
+    await wait(380);
+    showRealmLoading(
+      "THE STORMHOLM ISLES",
+      "Through the sea mist · raising the islands",
+    );
+    await wait(60);
+    try {
+      await buildIsles((p, label) => setRealmProgress(p * 0.9, label));
+    } catch (e) {
+      console.error("isles: build failed", e);
+      hideRealmLoading();
+      fadeEl.classList.remove("on");
+      homeBusy = false;
+      isleBusy = false;
+      toast("THE MIST WON'T PART<small>The isles couldn't be raised — see the console</small>", 4000);
+      return;
+    }
+  }
+  if (bigMapOpen) toggleBigMap(false);
+  if (entering) enterIsles();
+  else leaveIsles();
+  sleepCity(entering, ISLE);
+  realm = entering ? "isle" : false;
+  REALM.on = !!realm;
+  REALM.w = realm;
+  himMap = entering ? isleMapData() : null;
+  toMap = entering ? himMap.toMap : toMapCity;
+  mapImg = entering ? himMap.canvas : baked;
+  camera.maxZ = entering ? 9000 : 3200;
+  applyTimeOfDay();
+  if (build) {
+    updateCamera(1);
+    const t0 = performance.now();
+    while (!scene.isReady() && performance.now() - t0 < 9000) {
+      setRealmProgress(
+        0.9 + 0.1 * Math.min(1, (performance.now() - t0) / 9000),
+        "Lighting the hearths",
+      );
+      await wait(120);
+    }
+    setRealmProgress(1, "");
+    await wait(150);
+    hideRealmLoading();
+    await new Promise((r) =>
+      requestAnimationFrame(() => requestAnimationFrame(r)),
+    );
+    fadeEl.classList.remove("on");
+    homeBusy = false;
+  }
+  toast(
+    entering
+      ? "THE STORMHOLM ISLES<small>Ravensvik's harbour is on Eldholm's west coast, past the Giant's Gate · <kbd>O</kbd> storm · <kbd>P</kbd> cinematic grade · <kbd>M</kbd> map</small>"
+      : "HOMEWARD<small>Out of the mist — London lies to the west</small>",
+    6500,
+  );
+  isleBusy = false;
 }
 
 // ---------------------------------------------------------------- health, getting hurt, going down
@@ -7291,7 +7533,8 @@ function die() {
   if (span) span.textContent = "YOU WERE TAKEN DOWN";
   fadeEl.classList.add("on");
   setTimeout(() => {
-    const r = (realm && wildlifeRespawn(pos)) ||
+    const r = (realm === "isle" && isleRespawn(pos)) ||
+      (realm && wildlifeRespawn(pos)) ||
       missionRespawn() ||
       crashRespawn ||
       wildlifeRespawn(pos) || { x: pos.x, z: pos.z, yaw };
@@ -7496,6 +7739,7 @@ engine.runRenderLoop(() => {
   if (
     !homeBusy &&
     !playerDead &&
+    realm !== "isle" &&
     !(vehicle && (vehicleIsBoat() || vehicle.kind === "plane"))
   ) {
     const t = himTrigger(pos.x, pos.z, realm);
@@ -7579,7 +7823,24 @@ engine.runRenderLoop(() => {
   updateWebTargets(dt);
   updateTimeOfDay(dt);
   updateSky(dt);
-  updateHimalaya(dt, camera, realm);
+  updateHimalaya(dt, camera, realm === "him");
+  // the isles (their land, sea, sky and weather), and the sea mist on the way there
+  updateIsleCrossing(realm === "isle" ? updateIsles(dt, camera) : 0);
+  if (realm === "isle") {
+    // the villagers (walk up to one and they speak to you)
+    const said = updateIsleFolk(dt, camera, {
+      x: pos.x,
+      z: pos.z,
+      onFoot: !vehicle && !homeBusy,
+    });
+    if (said) {
+      const small = document.createElement("small");
+      small.textContent = "“" + said.text + "”";
+      const b = document.createElement("b");
+      b.textContent = said.name.toUpperCase();
+      toast(b.outerHTML + small.outerHTML, 3600);
+    }
+  }
   updateEffects(dt);
   updateHud(dt);
   if (!home && !realm) {

@@ -30,6 +30,7 @@ import {
   deckAt,
 } from "./engine.js";
 import { riverDist, RW } from "./london.js";
+import { ISLE, REALM } from "./realm.js";
 const SEA_Y = 0.045; // the water surface (coast.js)
 // nose-up pitch for a vehicle heading h on the hillside (Babylon: -x tips the nose up)
 export const slopePitch = (x, z, h, half = 2) =>
@@ -2320,8 +2321,15 @@ export function driveBoat(v, dt, keys) {
     v.speed *= -0.25;
     break;
   }
-  p.x = clamp(p.x, WORLD.x0 + 5, WORLD.x1 - 5);
-  p.z = clamp(p.z, WORLD.z0 + 5, WORLD.z1 - 5);
+  if (REALM.w === "isle") {
+    // out in the isles: anywhere on their sea (west, through the mist, is home)
+    p.x = clamp(p.x, ISLE.x0 - 400, ISLE.x + ISLE.ext - 40);
+    p.z = clamp(p.z, ISLE.z - ISLE.ext + 40, ISLE.z + ISLE.ext - 40);
+  } else {
+    // in town: the map, plus the open sea east of London out to the isles' mist
+    p.x = clamp(p.x, WORLD.x0 + 5, ISLE.x0 + 500);
+    p.z = clamp(p.z, WORLD.z0 + 5, WORLD.z1 - 5);
+  }
   // float: bob on the swell, bow up when planing, bank into turns
   const t = performance.now() / 1000 + (v.phase || 0),
     plane = clamp(Math.abs(v.speed) / c.max, 0, 1);
@@ -2582,8 +2590,8 @@ export function driveVehicle(v, dt, keys, enterables, supportHeight) {
       : 0;
   v.roll = (v.roll || 0) + (rollT - (v.roll || 0)) * Math.min(1, dt * 10);
   if (v.kind === "car") v.mesh.rotation.z = v.roll;
-  if (p.x > -4000) {
-    // (not up in the Himalayas, far out west: main.js keeps you in the range there)
+  if (p.x > -4000 && p.x < ISLE.x0 - 400) {
+    // (not up in the Himalayas, far out west, or out in the isles: main.js keeps you in those)
     p.x = clamp(p.x, WORLD.x0 + 5, WORLD.x1 - 5);
     p.z = clamp(p.z, WORLD.z0 + 5, WORLD.z1 - 5);
   }

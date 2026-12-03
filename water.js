@@ -9,7 +9,7 @@
 //   deckAt(x, z)    height of a bridge deck over the water here (0 = none)
 //   bridgeSpans     the over-water stretches of every road (for bridges.js)
 import { KTM } from "./kathmandu.js";
-import { inHimBox } from "./realm.js";
+import { inHimBox, ISLE, isleRawH } from "./realm.js";
 
 // ---------------------------------------------------------------- islands
 // (kept as plain numbers: roads.js / london.js import the engine, and the
@@ -32,12 +32,18 @@ function sdBox(x, z, b) {
 // smooth wobble so the coast isn't ruler-straight (± ~4.5 m)
 const wobble = (x, z) => 2.6 * Math.sin(x / 47 + Math.cos(z / 83) * 1.7) + 1.9 * Math.sin(z / 37 + x / 151);
 export function landSdf(x, z) {
+  if (x > ISLE.x0 - 200) return landSdfSmooth(x, z); // (the isles have their own shores)
   return landSdfSmooth(x, z) + wobble(x, z);
 }
 // The same without the wandering shoreline: a smooth field for shaping the
 // hills down to the sea (the wobble's tight bends made the slopes lumpy).
 export function landSdfSmooth(x, z) {
   if (x < -4000 && inHimBox(x, z)) return -500;     // the Himalayas: all land
+  // the Stormholm Isles: sea wherever the land is under the water (all sea until they're raised)
+  if (x > ISLE.x0 - 200) {
+    const h = isleRawH(x, z);
+    return h < 0.04 ? 0.5 + (0.04 - h) : -0.5 - h;
+  }
   let d = Math.hypot(x - PARIS.x, z - PARIS.z) - PARIS.R;
   for (const b of ISLANDS) d = Math.min(d, sdBox(x, z, b));
   return d;

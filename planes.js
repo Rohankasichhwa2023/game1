@@ -29,6 +29,7 @@ import { AIRPORT } from "./roads.js";
 import { himFlightGround, HIM_SEA } from "./himalaya.js";
 import { vehicles, vehicleSolid } from "./vehicles.js";
 import { makeWaterMat } from "./waterMat.js";
+import { isleRawH } from "./realm.js";
 
 const MB = BABYLON.MeshBuilder;
 const Q = BABYLON.Quaternion;
@@ -674,6 +675,11 @@ function makePlane(st) {
 export function spawnPlanes() {
   for (const st of STANDS) makePlane(st);
 }
+// A plane parked somewhere else (the isles' airstrip): not on a stand, so
+// it isn't replaced when it's flown off or wrecked.
+export function parkPlane(key, livery, x, z, h) {
+  return makePlane({ key, livery, x, z, h });
+}
 function disposePlane(v) {
   const i = vehicles.indexOf(v);
   if (i >= 0) vehicles.splice(i, 1);
@@ -729,8 +735,13 @@ export const planeAxes = (v) => {
   return v;
 };
 // The ground under a plane: { y, water }. In town: the islands, bridge decks
-// and the sea; in the range (realm): the mountains, the skirt, its sea.
+// and the sea; in the range (realm "him"): the mountains, the skirt, its sea;
+// in the isles (realm "isle"): the islands and their sea.
 export function planeGround(x, z, realm) {
+  if (realm === "isle") {
+    const h = isleRawH(x, z);
+    return h < 0.04 ? { y: SEA_Y, water: true } : { y: h + 0.07, water: false };
+  }
   if (realm) {
     const h = himFlightGround(x, z);
     return h === null || h < HIM_SEA ? { y: HIM_SEA, water: true } : { y: h, water: false };
@@ -995,10 +1006,14 @@ export function updatePlanes(dt, ctx) {
     openSea.isPickable = false;
     openSea.setEnabled(false);
   }
-  if (flying !== openSea.isEnabled(false)) openSea.setEnabled(flying);
-  if (flying) {
+  // (out on a boat too: east of London you sail off the coast's own sea; the
+  // isles have their own ocean)
+  const boating = !!ctx.vehicle && ctx.vehicle.kind === "boat";
+  const want = (flying || boating) && ctx.realm !== "isle";
+  if (want !== openSea.isEnabled(false)) openSea.setEnabled(want);
+  if (want) {
     const c = ctx.camera.position;
-    openSea.position.set(Math.round(c.x / 200) * 200, ctx.realm ? HIM_SEA - 0.2 : -0.25, Math.round(c.z / 200) * 200);
+    openSea.position.set(Math.round(c.x / 200) * 200, ctx.realm ? HIM_SEA - 0.2 : flying ? -0.25 : -0.05, Math.round(c.z / 200) * 200);
   }
   if ((standT -= dt) > 0) return;
   standT = 2;

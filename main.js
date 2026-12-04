@@ -147,7 +147,6 @@ import {
   islesRoot,
   isleStorm,
   toggleIsleStorm,
-  toggleIslePipeline,
   setThunderHandler,
   updateIsleFolk,
   isleScare,
@@ -1241,22 +1240,15 @@ window.addEventListener("keydown", (e) => {
   if (e.code === "KeyV") toggleFirstPerson();
   if (e.code === "KeyG") cycleStyle();
   if (e.code === "KeyR") counterQueued = true; // counter (or block while held)
-  // out in the Stormholm Isles: call up (or clear) a storm; the cinematic grade on / off
-  if (e.code === "KeyO" || e.code === "KeyP") {
+  // out in the Stormholm Isles: call up (or clear) a storm
+  if (e.code === "KeyO") {
     if (realm !== "isle")
       toast("ONLY IN THE ISLES<small>Sail or fly off the west, south or east coast, into the sea mist</small>", 2200);
-    else if (e.code === "KeyO")
+    else
       toast(
         toggleIsleStorm()
           ? "A STORM IS COMING<small>Rain, lightning, high seas — <kbd>O</kbd> to let it pass</small>"
           : "THE STORM PASSES<small><kbd>O</kbd> to bring it back</small>",
-        2600,
-      );
-    else
-      toast(
-        toggleIslePipeline()
-          ? "CINEMATIC GRADE ON<small>Bloom, colour grading and vignette — <kbd>P</kbd> to turn off</small>"
-          : "CINEMATIC GRADE OFF<small>Faster on slower machines — <kbd>P</kbd> to turn on</small>",
         2600,
       );
   }
@@ -3221,9 +3213,14 @@ function updatePlayer(dt) {
       const sl = terrainSlope(pos.x, pos.z, mx / len, mz / len);
       climbSl = sl;
       if (sl > 0.35) climb = clamp(1 - (sl - 0.35) * 0.55, 0.38, 1);
-      if (sl > 0.9)
-        climb = Math.min(climb, 1.5 / speed); // scrambling on all fours: slow
-      else if (sl < -0.6) climb = 0.7; // picking your way down
+      if (sl < -0.6) climb = 0.7; // picking your way down
+      // the steep faces: climbing, hand over hand, up or down them — at a
+      // climber's pace along the rock (the climbing clips are matched to it)
+      const steep = smooth(0.8, 1.0, Math.abs(sl));
+      if (steep > 0) {
+        const along = (running ? 1.3 : 0.9) / Math.sqrt(1 + sl * sl);
+        climb += (Math.min(climb, along / speed) - climb) * steep;
+      }
     }
     climbMul = climb;
     dx += (mx / len) * speed * dt * climb;
@@ -3588,6 +3585,8 @@ const strikeLocked = () => meleeLocked() || meleeBlocking();
 // slope; and swinging, if there's no clip for it), `crouch` the same for an
 // ordinary landing. snapAim: the gun arm goes up this instant (firing).
 const heroState = { melee: null, stunt: stuntW };
+let climbDist = 0; // (m climbed on steep faces: where the climbing clips are)
+const climbAt = { x: 0, y: 0, z: 0 };
 function syncHero(dt, snapAim = false) {
   if (!hero || !player.isEnabled()) return;
   const s = heroState,
@@ -3610,9 +3609,30 @@ function syncHero(dt, snapAim = false) {
   s.slow = stepSlow;
   s.aim = !s.busy && !downed && !swimming && (aiming || aimTimer > 0);
   const onSwing = !!swing && hero.canSwing;
+  // On a steep face (in the mountains / the isles, on foot): the climbing
+  // clips, up it or down it, laid along the slope. Moving or not: stopped on
+  // the rock you hold on where you are. (wallSl: the slope the way you're
+  // going, or the way you face when still.)
+  let climbUp = 0,
+    climbDown = 0;
+  if (hero.canClimb && realm && onGround && !s.busy && !swimming && !downed && !home && !slopeGunUp() && !strikeLocked()) {
+    const still = moveAmt < 0.05;
+    const sl = still ? terrainSlope(pos.x, pos.z, Math.sin(facing), Math.cos(facing)) : climbSl;
+    climbUp = smooth(0.8, 1.0, sl);
+    climbDown = smooth(0.8, 1.0, -sl);
+    s.climbTilt = Math.PI / 2 - Math.atan(Math.max(0.8, Math.abs(sl)));
+  }
+  if (climbUp + climbDown > 0 && dt > 0) climbDist += Math.hypot(pos.x - climbAt.x, pos.y - climbAt.y, pos.z - climbAt.z);
+  climbAt.x = pos.x;
+  climbAt.y = pos.y;
+  climbAt.z = pos.z;
+  s.climbUp = climbUp;
+  s.climbDown = climbDown;
+  s.climbDist = climbDist;
   if ((s.busy && !onSwing) || downed || (chute && chute.open)) s.full = 1;
   else if (onSwing || slopeGunUp() || strikeLocked()) s.full = 0;
-  else s.full = Math.max(slHike, slCrawl, slDown);
+  // (the climbing clips take over from the coded scramble on all fours)
+  else s.full = hero.canClimb ? Math.max(slHike, slDown) * (1 - climbUp - climbDown) : Math.max(slHike, slCrawl, slDown);
   s.crouch = swimming || onSwing ? 0 : Math.min(1, landT * 1.6);
   // swinging: how far along the arc we are (the web's angle from straight up,
   // the way we face: − the anchor is ahead … + it's behind), and in which hand
@@ -4129,8 +4149,8 @@ function onDragon(v) {
   armL.sh.rotation.z = -0.12;
   armR.sh.rotation.z = 0.12;
   toast(
-    `THE DRAGON<small><kbd>Space</kbd> take off / climb · <kbd>Shift</kbd> dive · <kbd>W</kbd>/<kbd>S</kbd> faster / slower (to a hover) · <kbd>A</kbd>/<kbd>D</kbd> turn · <kbd>R</kbd> roar · <kbd>Left click</kbd> breathe fire — slow down over dry land and sink to land · <kbd>E</kbd> get off</small>`,
-    8000,
+    `THE DRAGON<small><kbd>Space</kbd> up · <kbd>Shift</kbd> down · <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> fly · <kbd>Click</kbd> fire</small>`,
+    5000,
   );
 }
 // how: "ground" (stepping down beside it) · "drop" (low over the ground: a
@@ -6785,11 +6805,8 @@ function updateHud(dt) {
             " · <kbd>E</kbd> eject";
   } else if (vehicle && vehicle.kind === "dragon") {
     const r = vehicle.info;
-    pr =
-      r && r.onGround
-        ? "<kbd>Space</kbd> take off · <kbd>W</kbd> fly · <kbd>A</kbd><kbd>D</kbd> turn · <kbd>Left click</kbd> fire · <kbd>R</kbd> roar · <kbd>E</kbd> get down"
-        : "<kbd>W</kbd><kbd>S</kbd> faster / slower · <kbd>A</kbd><kbd>D</kbd> turn · <kbd>Space</kbd> climb · <kbd>Shift</kbd> dive · <kbd>Left click</kbd> fire · <kbd>R</kbd> roar · <kbd>E</kbd> " +
-          (r && r.agl < 9 ? "drop off" : "jump (parachute)");
+    // (just what matters now: the rest is in the toast when you climb on, and in the controls list)
+    pr = r && r.onGround ? "<kbd>Space</kbd> take off · <kbd>E</kbd> get down" : "<kbd>Click</kbd> fire · <kbd>E</kbd> jump off";
   } else if (vehicle) pr = "<kbd>E</kbd> Get out";
   else if (swing)
     pr =
@@ -7199,8 +7216,9 @@ function navProject(x, z) {
 }
 const navHud = { hidden: false, x: 0, z: 0, yaw: 0, project: navProject };
 function showNav() {
+  // (no route card out in the Stormholm Isles: it cluttered the screen there)
   navHud.hidden =
-    bigMapOpen || !!home || homeBusy || playerDead || inConversation();
+    bigMapOpen || !!home || homeBusy || playerDead || inConversation() || realm === "isle";
   navHud.x = pos.x;
   navHud.z = pos.z;
   navHud.yaw = yaw;
@@ -7764,7 +7782,7 @@ async function isleSwitch(entering, side) {
             : side === "w"
               ? "Eldholm's east coast — Silverby lies up the Silverfjord; Ravensvik is round on the west coast"
               : "Eldholm's north coast — the Myrkfjord opens ahead; Ravensvik is round on the west coast"
-        } · <kbd>O</kbd> storm · <kbd>P</kbd> cinematic grade · <kbd>M</kbd> map</small>`
+        } · <kbd>O</kbd> storm · <kbd>M</kbd> map</small>`
       : "HOMEWARD<small>Out of the mist — the city's coast is just ahead</small>",
     6500,
   );

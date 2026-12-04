@@ -429,9 +429,45 @@ function prepareSword(c, sk, scaleY) {
     }
 }
 
+// The climbing clips (wall climbs): the climb itself taken out (the game
+// moves you up or down the slope; c.travel: how far one play of the clip
+// climbs, model units), the body's sway kept. c.wall: how far in front of
+// the hips the wall is (where the hands and feet grip it), so the game can
+// lay that plane on the slope.
+const CLIMBS = new Set(["climbup", "climbdown"]);
+function prepareClimb(c, sk, scaleY) {
+  const { n, hips } = c, rest = sk.P[0], B = sk.byName;
+  for (let f = 0; f < n; f++) hips[f * 3 + 1] *= scaleY;
+  c.travel = Math.abs(hips[(n - 1) * 3 + 1] - hips[1]);
+  for (const k of [0, 1, 2]) {
+    const p0 = hips[k],
+      drift = hips[(n - 1) * 3 + k] - p0;
+    let mean = 0;
+    for (let f = 0; f < n; f++) {
+      hips[f * 3 + k] -= p0 + (drift * f) / (n - 1);
+      mean += hips[f * 3 + k] / n;
+    }
+    // (side to side and up and down: round the rest pose; front to back: as
+    // far from the wall as the clip has it)
+    for (let f = 0; f < n; f++) hips[f * 3 + k] -= k === 2 ? rest[2] - p0 : mean;
+  }
+  const grip = ["LeftHand", "RightHand", "LeftToeBase", "RightToeBase", "LeftFoot", "RightFoot"].filter((k) => k in B).map((k) => B[k]);
+  const at = [0, 0, 0],
+    front = [];
+  eachFrame(c, sk, (f) => {
+    for (let k = 0; k < 3; k++) at[k] = rest[k] + hips[f * 3 + k];
+    return at;
+  }, (f, R, P) => {
+    front.push(Math.max(...grip.map((i) => P[i][2])));
+  });
+  front.sort((a, b) => a - b);
+  c.wall = front[Math.floor(front.length * 0.85)];
+  c.cycles = 1;
+}
 // Get a clip ready: take out any travel, and find its key moments.
 function prepareClip(c, sk, scaleY) {
   if (c.id === "land") return prepareLanding(c, sk, scaleY);
+  if (CLIMBS.has(c.id)) return prepareClimb(c, sk, scaleY);
   if (SWORD.has(c.id)) return prepareSword(c, sk, scaleY);
   const { n, hips } = c, rest = sk.P[0];
   // (hips stored as an offset from the rest pose; for clips off the ground, up
@@ -729,6 +765,8 @@ export function buildHero(scene, res, rig, parent) {
     land: pick("land"), // ... and down
     swim: pick("swim"),
     tread: pick("tread"),
+    climbup: pick("climbup", "climbdown"),
+    climbdown: pick("climbdown", "climbup"),
     rig: null,
   };
   // the sword: each attack is a channel of its own (so one can fade out as the
@@ -878,6 +916,7 @@ export function buildHero(scene, res, rig, parent) {
   const hipsAt = [0, 0, 0], v = [0, 0, 0];
   const bodyQ = Q(), holdQ = Q(), holdI = Q(), qa = Q(), qb = Q();
   const ONE = Q();
+  const climbE = { x: 0, y: 0, z: 0 };
   const both = (a, b) => 1 - (1 - a) * (1 - b);
   // the fight / stunt poses' weights, eased (they can switch off in one frame)
   const melee = { body: 0, arms: 0, legs: 0 }, stunt = { arms: 0, legs: 0 };
@@ -1035,7 +1074,14 @@ export function buildHero(scene, res, rig, parent) {
       add("swim", s.swimMove);
       add("tread", 1 - s.swimMove);
     } else {
-      const ground = 1 - s.air,
+      // on a steep face: climbing (up it, or down it facing the rock),
+      // moving or holding on; the rest of the weight walks as usual
+      const climbing = src.climbup ? clamp((s.climbUp || 0) + (s.climbDown || 0), 0, 1) * (1 - s.air) : 0;
+      if (climbing > 0) {
+        add("climbup", (s.climbUp || 0) * (1 - s.air));
+        add("climbdown", (s.climbDown || 0) * (1 - s.air));
+      }
+      const ground = (1 - s.air) * (1 - climbing),
         go = Math.min(1, s.move / 0.6) * ground,
         fast = clamp((s.move - 0.6) / 0.4, 0, 1);
       add("idle", (ground - go) * (1 - stance));
@@ -1096,6 +1142,10 @@ export function buildHero(scene, res, rig, parent) {
         u = swU[ch] || 0;
       } else if (ch === "jump") {
         u = c.a0 + (c.a1 - c.a0) * clamp((jumpV - s.vy) / (2 * jumpV), 0, 1);
+      } else if (CLIMBS.has(ch)) {
+        // hand over hand as far as you've really climbed (still: held where it is)
+        u = (s.climbDist || 0) / Math.max(0.2, c.travel * size);
+        u -= Math.floor(u);
       } else {
         const rate = ch === "swim" ? s.swimRate : 1;
         play[ch] = (play[ch] + (dt * rate) / c.dur) % 1;
@@ -1147,6 +1197,24 @@ export function buildHero(scene, res, rig, parent) {
     holder.rotationQuaternion.copyFromFloats(holdQ[0], holdQ[1], holdQ[2], holdQ[3]);
     const bp = rig.body.position;
     holder.position.set(bp.x * wBody, bp.y * wBody, bp.z * wBody);
+    // Climbing: the clip is a climb up (or down) a wall in front of the body.
+    // Turned round to face the rock when climbing down, then tipped forward
+    // until that wall lies along the slope (through your feet): the body lies
+    // parallel to the face, hands and feet on it.
+    const cw = (W.climbup || 0) + (W.climbdown || 0);
+    if (cw > 0.002 && src.climbup) {
+      climbE.x = (s.climbTilt || 0) * Math.min(1, cw);
+      climbE.y = Math.PI * (W.climbdown || 0);
+      climbE.z = 0;
+      qeuler(climbE, qa);
+      qmul(holdQ, qa, qb);
+      holder.rotationQuaternion.copyFromFloats(qb[0], qb[1], qb[2], qb[3]);
+      const wall = ((src.climbup.wall * (W.climbup || 0) + src.climbdown.wall * (W.climbdown || 0)) / cw) * size;
+      rotate(qb, 0, 0, -wall * Math.min(1, cw), v);
+      holder.position.x += v[0];
+      holder.position.y += v[1];
+      holder.position.z += v[2];
+    }
     // ... then where its limbs point
     qmul(qinv(holdQ, holdI), bodyQ, holdI);
     for (const l of limbs) {
@@ -1206,6 +1274,7 @@ export function buildHero(scene, res, rig, parent) {
     meshes,
     update,
     canSwing: !!src.hangLeft, // there's a clip for hanging from a web
+    canClimb: !!src.climbup, // ... and for climbing steep faces
     get flipping() {
       return flipT >= 0; // doing the backflip before a landing
     },

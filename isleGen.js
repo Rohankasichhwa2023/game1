@@ -187,23 +187,33 @@ export const ARCHES = [
 ];
 // the village, the harbour, the arena, the airstrip
 export const SITES = {
-  village: { u: -2120, v: -880, r: 250, h: 5 },
+  village: { u: -2120, v: -880, r: 320, h: 5 },
   arena: { u: -2420, v: -330, r: 64 },
   strip: { a: [-1720, -660], b: [-760, -400], hw: 26 }, // the grass airstrip, ~1 km
   towers: [[-2330, -620], [-1930, -1000], [-1850, -640], [-2380, -1115]],
 };
 // The isles' settlements: Ravensvik (above: the big one, with the harbour,
-// arena and airstrip) and five smaller villages round the other coasts,
-// each levelled into a terrace. r: the village's radius; houses: how many
-// longhouses; folk: how many villagers live there.
+// arena and airstrip) and the villages round the other coasts, each levelled
+// into a terrace. r: the village's radius; houses: how many longhouses; folk:
+// how many villagers live there. placeTowns adds a market town in the middle
+// of every named island (market: true) and a village for Selskær.
 export const SETTLEMENTS = [
-  { name: "Ravensvik", u: SITES.village.u, v: SITES.village.v, r: 250, houses: 26, folk: 24, main: true, desc: "The chief's village and harbour" },
-  { name: "Fjordheim", u: 2040, v: 2340, r: 125, houses: 11, folk: 11, desc: "Fishers at the mouth of the bay" },
-  { name: "Silverby", u: 1700, v: -700, r: 120, houses: 10, folk: 10, desc: "Farmers at the head of the Silverfjord" },
-  { name: "Brimvik", u: 3110, v: -3590, r: 115, houses: 9, folk: 9, desc: "Under Brimtind, on Brimholm" },
-  { name: "Hvalsund", u: 3950, v: 2470, r: 115, houses: 9, folk: 9, desc: "Whalers on Hvalø's south shore" },
-  { name: "Skarvhamn", u: -4110, v: 2090, r: 105, houses: 8, folk: 8, desc: "A lonely haven on Skarvø" },
+  { name: "Ravensvik", u: SITES.village.u, v: SITES.village.v, r: 320, houses: 40, folk: 32, main: true, desc: "The chief's village and harbour" },
+  { name: "Fjordheim", u: 2040, v: 2340, r: 160, houses: 16, folk: 13, desc: "Fishers at the mouth of the bay" },
+  { name: "Silverby", u: 1700, v: -700, r: 155, houses: 15, folk: 12, desc: "Farmers at the head of the Silverfjord" },
+  { name: "Brimvik", u: 3110, v: -3590, r: 145, houses: 13, folk: 11, desc: "Under Brimtind, on Brimholm" },
+  { name: "Hvalsund", u: 3950, v: 2470, r: 145, houses: 13, folk: 11, desc: "Whalers on Hvalø's south shore" },
+  { name: "Skarvhamn", u: -4110, v: 2090, r: 135, houses: 12, folk: 10, desc: "A lonely haven on Skarvø" },
 ];
+// each island's market town (in its middle), and the one village still missing
+const MARKETS = [
+  { island: "Eldholm", name: "Kaupang", desc: "The market town in the heart of Eldholm" },
+  { island: "Brimholm", name: "Hamarby", desc: "Brimholm's market town" },
+  { island: "Hvalø", name: "Hvalstad", desc: "Hvalø's market town" },
+  { island: "Skarvø", name: "Skarvstad", desc: "Skarvø's market town" },
+  { island: "Selskær", name: "Selstad", desc: "Selskær's market town" },
+];
+const MORE_VILLAGES = [{ island: "Selskær", name: "Selvik", r: 120, desc: "Sealers on Selskær's shore" }];
 // rivers: [u, v] from the source down to the sea; half-width at source / mouth
 export const RIVERS = [
   {
@@ -591,9 +601,96 @@ export const GS = 8,
   GN = (2 * GE) / GS + 1;
 export let grid = null;
 const tick = () => new Promise((r) => setTimeout(r, 0));
+// Where the market towns (and the extra village) go: searched for on the
+// natural land, before the terraces level them. A market town is as near
+// the middle of its island as the land allows: fairly level ground, well
+// inland, not up a mountain, clear of the other settlements, the arena and
+// the old airstrip. A village: low, level ground just up from the shore.
+let townsPlaced = false;
+function placeTowns() {
+  if (townsPlaced) return;
+  townsPlaced = true;
+  const st = SITES.strip,
+    [ax, az] = st.a,
+    [bx, bz] = st.b,
+    sl = Math.hypot(bx - ax, bz - az);
+  const stripD = (u, v) => {
+    const t = clamp(((u - ax) * (bx - ax) + (v - az) * (bz - az)) / (sl * sl), 0, 1);
+    return Math.hypot(u - ax - (bx - ax) * t, v - az - (bz - az) * t);
+  };
+  // how far the land rises and falls within R of (u, v)
+  const rough = (u, v, R) => {
+    let lo = 1e9,
+      hi = -1e9;
+    for (let k = 0; k < 9; k++) {
+      const a = (k / 8) * Math.PI * 2,
+        rr = k === 8 ? 0 : R;
+      const h = natural(u + Math.sin(a) * rr, v + Math.cos(a) * rr);
+      lo = Math.min(lo, h);
+      hi = Math.max(hi, h);
+    }
+    return hi - lo;
+  };
+  const search = (isl, r, market, relax) => {
+    let cu = 0,
+      cv = 0,
+      w = 0,
+      u0 = 1e9,
+      u1 = -1e9,
+      v0 = 1e9,
+      v1 = -1e9;
+    for (const l of isl.lobes) {
+      const k = l.a * l.b;
+      cu += l.u * k;
+      cv += l.v * k;
+      w += k;
+      u0 = Math.min(u0, l.u - l.ext);
+      u1 = Math.max(u1, l.u + l.ext);
+      v0 = Math.min(v0, l.v - l.ext);
+      v1 = Math.max(v1, l.v + l.ext);
+    }
+    cu /= w;
+    cv /= w;
+    const step = Math.max(35, (u1 - u0) / 70);
+    let best = null,
+      bs = 1e9;
+    for (let v = v0; v <= v1; v += step)
+      for (let u = u0; u <= u1; u += step) {
+        if (!isl.lobes.some((l) => Math.hypot(u - l.u, v - l.v) < l.ext)) continue;
+        const h = natural(u, v),
+          inl = IN.inland;
+        if (market ? h < 8 || h > (relax ? 240 : 170) || inl < (relax ? r * 0.6 : r + 80) : h < 3 || h > 30 || inl < 25 || inl > 170) continue;
+        if (SETTLEMENTS.some((s) => Math.hypot(u - s.u, v - s.v) < s.r + r + (market ? 180 : 150))) continue;
+        if (Math.hypot(u - SITES.arena.u, v - SITES.arena.v) < r + 260 || stripD(u, v) < r + 120) continue;
+        const rg = rough(u, v, r * 0.6);
+        if (rg > (market ? (relax ? 60 : 30) : relax ? 26 : 14)) continue;
+        const sc = market ? Math.hypot(u - cu, v - cv) + h * 2 + rg * 6 : h + rg * 5 + Math.hypot(u - cu, v - cv) * 0.15;
+        if (sc < bs) {
+          bs = sc;
+          best = { u, v };
+        }
+      }
+    return best;
+  };
+  for (const isl of ISLANDS) {
+    const M = MARKETS.find((m) => m.island === isl.name);
+    if (M) {
+      const r = clamp(isl.lobes[0].b * 0.3, 140, 230);
+      const at = search(isl, r, true, false) || search(isl, r, true, true);
+      if (at) SETTLEMENTS.push({ name: M.name, u: at.u, v: at.v, r, houses: Math.round(r * 0.17), folk: Math.round(r * 0.12), market: true, desc: M.desc });
+      else console.info(`isles: no room for ${M.name} on ${isl.name}`);
+    }
+    for (const V of MORE_VILLAGES.filter((x) => x.island === isl.name)) {
+      const at = search(isl, V.r, false, false) || search(isl, V.r, false, true);
+      if (at) SETTLEMENTS.push({ name: V.name, u: at.u, v: at.v, r: V.r, houses: 11, folk: 9, desc: V.desc });
+      else console.info(`isles: no room for ${V.name} on ${isl.name}`);
+    }
+  }
+}
 export async function buildIsleGrid(progress = () => {}) {
   if (grid) return grid;
   buildCoarse();
+  placeTowns();
   buildRivers();
   const g = new Float32Array(GN * GN);
   let last = performance.now();

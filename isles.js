@@ -37,7 +37,7 @@ import { ISLE } from "./realm.js";
 import * as IG from "./isleGen.js";
 import "./isleShaders.js";
 import { spawnRowboats } from "./vehicles.js";
-import { buildFolk, updateFolk, folkScare } from "./isleFolk.js";
+import { buildFolk, updateFolk, folkScare, loadFolkModels } from "./isleFolk.js";
 import { buildDragons, updateDragons } from "./dragon.js";
 
 const { GS, GE, gAt, isleGround, isleSmooth, isleNy, riverNear, riverPaths, PEAKS, ISLANDS, FJORDS, CANYON, ARCHES, SITES, perlin, fbm, sstep } = IG;
@@ -73,6 +73,7 @@ const SETS = IG.SETTLEMENTS;
 function houseFits(town, u, v, yaw, len, wid, tol = 3) {
   for (const h of town.houses) if (Math.hypot(h.u - u, h.v - v) < (h.len + len) / 2 + 4) return false;
   for (const [tu, tv] of town.towers) if (Math.hypot(tu - u, tv - v) < len / 2 + 7) return false;
+  if (town.plazaR && Math.hypot(u - town.plaza.u, v - town.plaza.v) < town.plazaR + len / 2 + 4) return false; // (a market's square: kept clear)
   if (pathDist(u, v, town.streets) < wid / 2 + 7) return false;
   for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1], [0, 1.25]]) {
     const [du, dv] = rot(yaw, (a * wid) / 2, (b * len) / 2);
@@ -109,9 +110,10 @@ function planVillage() {
     const town = { S, name: S.name, u: S.u, v: S.v, r: S.r, h: isleGround(S.u, S.v), houses: [], doors: [], streets: [], dock: null, dockDir: null, towers: [], props: [], work: [] };
     plan.towns.push(town);
     if (S.main) planRavensvik(town);
+    else if (S.market) planMarket(town);
     else planHamlet(town);
     // the rest of the longhouses, round the square, doors facing in
-    for (let tries = 0; tries < 900 && town.houses.length < S.houses; tries++) {
+    for (let tries = 0; tries < 1400 && town.houses.length < S.houses; tries++) {
       const a = R() * Math.PI * 2,
         d = rr(30, town.r * 0.88);
       const u = town.u + Math.sin(a) * d,
@@ -119,7 +121,7 @@ function planVillage() {
       const len = rr(15, 24),
         wid = rr(6.8, 8.6);
       const yaw = Math.atan2(town.u - u, town.v - v) + rr(-0.3, 0.3);
-      if (houseFits(town, u, v, yaw, len, wid, S.main ? 6 : 3)) addHouse(town, u, v, yaw, len, wid);
+      if (houseFits(town, u, v, yaw, len, wid, S.main || S.market ? 6 : 3)) addHouse(town, u, v, yaw, len, wid);
     }
     // woodpiles and haystacks at the edge, a fish rack by the water
     for (let k = 0; k < 4 + Math.round(town.r / 60); k++) {
@@ -174,6 +176,52 @@ function planRavensvik(town) {
   town.plaza = { u: VIL.u + 10, v: VIL.v - 5 };
   town.props.push({ kind: "fire", u: town.plaza.u, v: town.plaza.v, yaw: 0 });
   town.work.push({ u: town.dockEnd.u, v: town.dockEnd.v, face: Math.atan2(dx, dz), fish: true });
+}
+// A market town: a broad square in the middle ringed with market stalls
+// (awnings, counters, goods), a well at its centre, four streets out from
+// it, the town hall just off the square, a watchtower or two on the edge.
+// The stall-keepers stand behind their counters (town.stalls: isleFolk.js).
+function planMarket(town) {
+  town.plaza = { u: town.u, v: town.v };
+  town.plazaR = 36;
+  town.stalls = [];
+  const a0 = R() * (Math.PI / 2);
+  for (let k = 0; k < 4; k++) {
+    const a = a0 + (k * Math.PI) / 2;
+    town.streets.push([
+      [town.u + Math.sin(a) * (town.plazaR - 4), town.v + Math.cos(a) * (town.plazaR - 4)],
+      [town.u + Math.sin(a) * town.r * 0.96, town.v + Math.cos(a) * town.r * 0.96],
+    ]);
+  }
+  // the stalls: a ring round the square, facing in (none across a street)
+  for (let k = 0; k < 12; k++) {
+    const a = a0 + ((k + 0.5) / 12) * Math.PI * 2,
+      u = town.u + Math.sin(a) * 27,
+      v = town.v + Math.cos(a) * 27,
+      yaw = Math.atan2(town.u - u, town.v - v);
+    town.props.push({ kind: "stall", u, v, yaw, goods: k % 4 });
+    // (the keeper: behind the counter, looking out over the square)
+    town.stalls.push({ u: u - Math.sin(yaw) * 1.5, v: v - Math.cos(yaw) * 1.5, face: yaw });
+  }
+  town.props.push({ kind: "well", u: town.u, v: town.v, yaw: a0 });
+  // the town hall, between two streets, its door to the square
+  for (const d of [62, 70, 80]) {
+    const a = a0 + Math.PI / 4,
+      u = town.u + Math.sin(a) * d,
+      v = town.v + Math.cos(a) * d,
+      yaw = Math.atan2(town.u - u, town.v - v);
+    if (houseFits(town, u, v, yaw, 32, 11, 6)) {
+      addHouse(town, u, v, yaw, 32, 11, true);
+      break;
+    }
+  }
+  // watchtowers on the edge
+  for (const da of [Math.PI * 1.25, Math.PI * 0.75, Math.PI * 1.75]) {
+    const a = a0 + da,
+      u = town.u + Math.sin(a) * town.r * 0.9,
+      v = town.v + Math.cos(a) * town.r * 0.9;
+    if (isleGround(u, v) > 2 && town.towers.length < 2) town.towers.push([u, v]);
+  }
 }
 function planHamlet(town) {
   town.plaza = { u: town.u, v: town.v };
@@ -1239,6 +1287,49 @@ function prop(B, p) {
       B.thatch.push(hs);
       addSolidR(x + dx, z + dz, 0, 1.3, 1.3, y - 1, y + 2.8);
     }
+  } else if (p.kind === "stall") {
+    // a market stall: four posts, a striped awning sloping to the front, a
+    // counter with the goods on it (and more stacked beside), the keeper behind
+    const at = (lx, lz) => {
+      const [dx, dz] = rot(p.yaw, lx, lz);
+      return [x + dx, z + dz];
+    };
+    for (const [lx, lz, h] of [[-1.9, 1.1, 2.5], [1.9, 1.1, 2.5], [-1.9, -1.1, 2.9], [1.9, -1.1, 2.9]]) {
+      const [px, pz] = at(lx, lz);
+      cyl(B.dark, 0.14, h, px, y - 0.2, pz, 5);
+    }
+    {
+      const [ax, az] = at(0, 0.05);
+      const aw = box(B.sail, 4.3, 0.08, 2.9, ax, y + 2.62, az, p.yaw, 4.3);
+      aw.rotation.x = 0.14; // (sloping down to the front)
+    }
+    const [cx, cz] = at(0, 0.75);
+    box(B.plank, 3.8, 0.95, 0.75, cx, y, cz, p.yaw, 2);
+    addSolidR(cx, cz, p.yaw, 1.95, 0.45, y - 1, y + 1.1);
+    for (let k = 0; k < 3; k++) {
+      const [gx, gz] = at(-1.2 + k * 1.2, 0.75);
+      if (p.goods === 0) cyl(B.dark, 0.5, 0.55, gx, y + 0.95, gz, 8, 0.42); // (small barrels)
+      else if (p.goods === 1) box(B.plank, 0.6, 0.4, 0.5, gx, y + 0.95, gz, p.yaw + k * 0.3, 1);
+      else if (p.goods === 2) cyl(B.thatch, 0.55, 0.45, gx, y + 0.95, gz, 7, 0.3); // (sacks of grain)
+      else box(B.sail, 0.8, 0.22, 0.55, gx, y + 0.95, gz, p.yaw, 1); // (bolts of cloth)
+    }
+    const [sx, sz] = at(2.6, -0.2);
+    if (p.goods % 2) box(B.plank, 0.9, 0.8, 0.9, sx, y - 0.05, sz, p.yaw + 0.4, 1);
+    else cyl(B.dark, 0.8, 1.0, sx, y - 0.05, sz, 9, 0.7);
+  } else if (p.kind === "well") {
+    // the well in the middle of the square
+    cyl(B.stone, 2.6, 1.0, x, y - 0.1, z, 12);
+    for (const sd of [-1, 1]) {
+      const [dx, dz] = rot(p.yaw, sd * 1.25, 0);
+      cyl(B.dark, 0.16, 2.6, x + dx, y - 0.1, z + dz, 5);
+    }
+    const bar = cyl(B.dark, 0.12, 2.8, x, y, z, 5);
+    bar.rotation.z = Math.PI / 2;
+    bar.rotation.y = p.yaw;
+    bar.position.y = y + 2.2;
+    const roof = box(B.thatch, 3.2, 0.12, 2.2, x, y + 2.55, z, p.yaw, 2);
+    roof.rotation.z = 0.05;
+    addSolidR(x, z, 0, 1.35, 1.35, y - 1, y + 1.0);
   } else if (p.kind === "rack") {
     for (const sd of [-1, 1]) {
       const [dx, dz] = rot(p.yaw, sd * 2.2, 0);
@@ -2297,65 +2388,8 @@ export function isleAtmosphere(f, warmth, elev) {
   }
 }
 let sunDiscM = null;
-// The cinematic look: a DefaultRenderingPipeline for the bloom, then the
-// colour grade and vignette as one more post-process at the end of it.
-// The grade has its own settings object, not the scene's: every change to
-// the scene's shared image-processing settings makes every material in the
-// game (tens of thousands of meshes in town) re-check itself, which froze
-// the game for seconds. The pipeline is built once, with its own
-// image-processing step left out (pipeline properties set before prepare()).
-let pipe = null,
-  grade = null,
-  pipeWanted = true;
-export const islePipelineOn = () => pipeWanted;
-function makePipe() {
-  if (pipe || !pipeWanted) return;
-  try {
-    pipe = new BABYLON.DefaultRenderingPipeline("islePipe", false, scene, [camera], false);
-    pipe.samples = 1;
-    pipe.fxaaEnabled = false;
-    pipe.bloomEnabled = true;
-    pipe.bloomThreshold = 0.72;
-    pipe.bloomWeight = 0.38;
-    pipe.bloomKernel = 40;
-    pipe.bloomScale = 0.5;
-    pipe._imageProcessingEnabled = false; // (its own step would use the scene's settings: the grade below does it)
-    pipe.prepare();
-    const cfg = new BABYLON.ImageProcessingConfiguration();
-    cfg.contrast = 1.22;
-    cfg.exposure = 1.06;
-    cfg.toneMappingEnabled = false;
-    cfg.vignetteEnabled = true;
-    cfg.vignetteWeight = 2.4;
-    cfg.vignetteStretch = 0.5;
-    cfg.vignetteColor = new BABYLON.Color4(0.02, 0.03, 0.05, 0);
-    cfg.colorCurvesEnabled = true;
-    const cc = new BABYLON.ColorCurves();
-    cc.globalSaturation = -14; // a cold, washed-out north
-    cc.shadowsHue = 205;
-    cc.shadowsDensity = 35;
-    cc.shadowsSaturation = 45; // blue-teal shadows
-    cc.highlightsHue = 32;
-    cc.highlightsDensity = 28;
-    cc.highlightsSaturation = 40; // warm highlights
-    cfg.colorCurves = cc;
-    grade = new BABYLON.ImageProcessingPostProcess("isleGrade", 1.0, camera, BABYLON.Texture.BILINEAR_SAMPLINGMODE, scene.getEngine(), false, BABYLON.Constants.TEXTURETYPE_UNSIGNED_BYTE, cfg);
-  } catch (e) {
-    console.warn("isles: no post-processing", e);
-    dropPipe();
-  }
-}
-function dropPipe() {
-  if (grade) grade.dispose(camera);
-  grade = null;
-  if (pipe) pipe.dispose();
-  pipe = null;
-}
-export function toggleIslePipeline() {
-  pipeWanted = !pipeWanted;
-  if (active) pipeWanted ? makePipe() : dropPipe();
-  return pipeWanted;
-}
+// (no post-processing out here: the plain picture, as the user prefers it —
+// the old bloom / colour grade / vignette, P, is gone)
 
 // ---------------------------------------------------------------- the map
 let mapCanvas = null;
@@ -2478,6 +2512,7 @@ function setupSights() {
     const S = SETS.find((s) => s.name === name);
     add(name, S.u, S.v, S.desc, S.r + 60);
     SIGHTS.at(-1).village = true;
+    SIGHTS.at(-1).market = !!S.market;
   };
   town("Ravensvik");
   add("The Giant's Gate", ARCHES[0].u, ARCHES[0].v, "A sea arch — sail or fly under it", 200);
@@ -2494,6 +2529,8 @@ function setupSights() {
   if (bf) add("Brimfoss", bf.x - ISLE.x, bf.z - ISLE.z, "Falls straight off Brimholm's cliffs", 260);
   add("The Troll's Teeth", 650, -2520, "Sea stacks off the south coast", 320);
   town("Skarvhamn");
+  // (and the market towns, and any village added since)
+  for (const S of SETS) if (!SIGHTS.some((x) => x.label === S.name)) town(S.name);
   SIGHTS.peaks = [J];
 }
 export function isleObjective(p) {
@@ -2523,7 +2560,7 @@ export function isleMapData() {
     labels.push({ x, z, t: p.name.toUpperCase(), s: Math.round(bh) + " m", everest: p === PEAKS[0] });
   }
   // (the summit is already there as its peak)
-  for (const s of SIGHTS.slice(1)) if (!/summit$/.test(s.label)) labels.push({ x: s.x, z: s.z, t: s.label.toUpperCase(), s: s.village ? "Village · " + s.desc : s.desc, sight: !s.village, village: !!s.village });
+  for (const s of SIGHTS.slice(1)) if (!/summit$/.test(s.label)) labels.push({ x: s.x, z: s.z, t: s.label.toUpperCase(), s: s.village ? (s.market ? "Market town · " : "Village · ") + s.desc : s.desc, sight: !s.village, village: !!s.village });
   for (const isl of ISLANDS)
     if (isl.name && isl.name !== "Eldholm") {
       const l = isl.lobes[0],
@@ -2657,6 +2694,12 @@ export async function buildIsles(progress) {
   const T = textures();
   buildVillage(T);
   buildFolk(plan.towns, root);
+  progress(0.84, "Waking the villagers");
+  try {
+    await loadFolkModels();
+  } catch (e) {
+    console.warn("isles: villagers keep their little figures", e);
+  }
   buildArches();
   progress(0.88, "Gathering the storm clouds");
   await tick();
@@ -2687,7 +2730,6 @@ export function enterIsles() {
     if (c.cur >= 0 && c.m[c.cur]) c.m[c.cur].setEnabled(false);
     c.cur = -1;
   }
-  makePipe();
 }
 export function leaveIsles() {
   active = false;
@@ -2700,7 +2742,6 @@ export function leaveIsles() {
     s.ps.stop();
     s.on = false;
   }
-  dropPipe();
 }
 
 // ---------------------------------------------------------------- the villagers (isleFolk.js)

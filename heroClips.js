@@ -25,6 +25,10 @@ export const CLIPS = [
   { id: "back", need: false, mixamo: "Walking Backwards", inPlace: true, use: "Walking backward while aiming / blocking", also: ["walkingbackwards", "walkingbackward", "walkbackward", "walkbackwards", "standingwalkback"] },
   { id: "left", need: false, mixamo: "Left Strafe Walking", inPlace: true, use: "Stepping left while aiming / blocking", also: ["leftstrafewalking", "leftstrafewalk", "leftstrafe", "strafeleft", "walkstrafeleft"] },
   { id: "right", need: false, mixamo: "Right Strafe Walking", inPlace: true, use: "Stepping right while aiming / blocking", also: ["rightstrafewalking", "rightstrafewalk", "rightstrafe", "straferight", "walkstraferight"] },
+  // ---- climbing the steep faces of mountains and hills (the clips are wall
+  // climbs: the game lays the body along the slope, and moves you itself)
+  { id: "climbup", need: false, mixamo: "Climbing Up Wall", inPlace: false, use: "Climbing up a steep slope", also: ["climbingupwall", "climbingup", "climbup", "climbing"] },
+  { id: "climbdown", need: false, mixamo: "Climbing Down Wall", inPlace: false, use: "Climbing down a steep slope (facing it)", also: ["climbingdownwall", "climbingdown", "climbdown"] },
   // ---- the sword (the player's, with F; and the Gatekeeper's). Download them
   // WITHOUT "In Place": the lunge and the leap carry you forward, and the game
   // follows them. (Their first frame is also the sword-ready stance.)

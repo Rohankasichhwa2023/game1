@@ -105,6 +105,7 @@ const ONE_SHOTS = {
   carHit: { file: "sound/car-hit-crash.mp3" },       // vehicle into another vehicle
   splash: { file: "sound/water-jump.wav" },          // player landing in the river / pond / sea
   npcDeath: { file: "sound/npc-death.mp3" },         // a pedestrian shot / run over / blown over
+  roar: { file: "sound/dragon-roar.mp3" },           // a dragon's roar (dragon.js)
   swim: { file: "sound/swimming-sound.mp3" },        // 22 s, looped while swimming
 };
 // Casual remarks people make when you walk right up to them, played in a
@@ -378,6 +379,9 @@ export function growl(dist = 20, pan = 0, rate = 1, loud = 1) {
 export function roar(dist = 100, pan = 0) {
   if (!live()) return;
   const k = clamp(1 - dist / 1400, 0.06, 1);
+  // the recording (sound/dragon-roar.mp3): fainter and duller further off, a
+  // touch of pitch difference each time; the synth below until it has loaded
+  if (playShot("roar", 0.95 * k, { rate: 0.94 + Math.random() * 0.1, pan, bright: 900 + 19000 * k * k })) return;
   burst({ type: "bandpass", f: 520, q: 1.4, peak: 0.42 * k, attack: 0.12, decay: 1.5, sweepTo: 180, pan });
   burst({ type: "lowpass", f: 260, q: 0.8, peak: 0.55 * k, attack: 0.2, decay: 1.7, sweepTo: 90, pan });
   tone({ type: "sawtooth", f: 92, to: 48, peak: 0.16 * k, attack: 0.15, decay: 1.6, pan });

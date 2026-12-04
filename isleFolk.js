@@ -16,9 +16,31 @@
 // (updateFolk returns the line for main.js to show). Gunfire or an explosion
 // close by sends them running. Only the villages near you are switched on,
 // and only those move.
+//
+// The ones closest to you wear Mixamo characters instead (models/
+// isle_npc1.glb ... 5, made from models/isle_npc/*.fbx the way the converter's
+// NPC mode makes the city's: one light mesh each, sharing the city NPCs'
+// idle / walk / jog / run). crowd.js does the drawing and the bending, exactly
+// as for the townspeople; each villager hands it a few numbers (where they
+// are, which way they face, what their arms are doing). Everyone further
+// off keeps the little figure.
 import { scene, C3 } from "./engine.js";
 import { ISLE } from "./realm.js";
 import { isleGround } from "./isleGen.js";
+import { buildKind } from "./crowd.js";
+import { importGlb } from "./hero.js";
+
+// the models: which file, and whether it's a woman (villagers keep to their own)
+const MODELS = [
+  { file: "isle_npc1", woman: true }, // Peasant Girl
+  { file: "isle_npc2", woman: false }, // Brute
+  { file: "isle_npc3", woman: true }, // Erika Archer
+  { file: "isle_npc4", woman: true }, // Kachujin
+  { file: "isle_npc5", woman: false }, // Morak
+];
+// how many wear a model at once, and within how many metres (each costs a
+// little CPU every frame: in a test, 23 of them doubled the market's frame time)
+const DRESS = { max: 14, near: 35 };
 
 const MB = BABYLON.MeshBuilder;
 let seed = 3307;
@@ -53,6 +75,14 @@ const SAY = {
   guard: ["Keep the peace in {v}, stranger.", "No trouble here. Move along.", "I'm watching the sea, not you. Mostly."],
   fisher: ["Shh — you'll scare the fish.", "Herring are running. Good season.", "Mind the end of the pier, it's slippery."],
   worker: ["Winter's long out here. Every log counts.", "Mind the axe!", "Want to split a few? No? Thought not."],
+  trader: [
+    "Fresh herring, smoked this morning!",
+    "Wool from Skarvø — the finest in the isles.",
+    "Amber, silver, whetstones! Come and look.",
+    "Welcome to {v} market, friend. Buying or selling?",
+    "Best mead this side of the mist.",
+    "Mind the prices at the other stalls. Mine are honest.",
+  ],
 };
 
 let mat = null;
@@ -120,56 +150,66 @@ export function buildFolk(planTowns, parent) {
     town.root.setEnabled(false);
     towns.push(town);
     const n = t.S.folk;
-    const guards = Math.min(t.towers.length, t.S.main ? 4 : 1);
+    const guards = Math.min(t.towers.length, t.S.main ? 4 : t.S.market ? 2 : 1);
     const fishers = t.dockEnd ? (t.S.main ? 3 : 1) : 0;
     const workers = Math.min(t.work.filter((w) => !w.fish).length, t.S.main ? 3 : 2);
+    const traders = t.stalls ? Math.min(t.stalls.length, Math.max(4, Math.round(n * 0.35))) : 0;
     for (let i = 0; i < n; i++) {
-      const role = i < guards ? "guard" : i < guards + fishers ? "fisher" : i < guards + fishers + workers ? "worker" : "villager";
+      const k = i - guards - fishers - workers;
+      const role = i < guards ? "guard" : i < guards + fishers ? "fisher" : k < 0 ? "worker" : k < traders ? "trader" : "villager";
       town.folk.push(makePerson(town, role, i));
     }
   }
 }
 function makePerson(town, role, i) {
   const t = town.t;
-  const woman = role === "villager" ? R() < 0.5 : role === "fisher" ? R() < 0.3 : role === "worker" ? R() < 0.2 : false;
+  const woman = role === "villager" || role === "trader" ? R() < 0.5 : role === "fisher" ? R() < 0.3 : role === "worker" ? R() < 0.2 : false;
   const root = new BABYLON.TransformNode("folk", scene);
   root.parent = town.root;
   const tunic = C4(pick(TUNIC), rr(0.8, 1.05)),
     pants = C4(pick(PANTS)),
     skin = C4(pick(SKIN)),
     hair = C4(pick(HAIR), rr(0.85, 1.05));
-  inst(woman ? "dress" : "tunic", root, tunic);
-  inst("belt", root, C4("#3a2a1c"));
-  inst("head", root, skin);
-  if (role === "guard") inst("helmet", root, C4("#8d9093"));
-  else inst("hair", root, hair);
-  if (!woman && R() < 0.75) inst("beard", root, hair);
-  if (woman) inst("braid", root, hair);
+  // (the little figure's pieces: hidden while they wear a model)
+  const parts = [];
+  const part = (name, parent, col) => {
+    const m = inst(name, parent, col);
+    parts.push(m);
+    return m;
+  };
+  part(woman ? "dress" : "tunic", root, tunic);
+  part("belt", root, C4("#3a2a1c"));
+  part("head", root, skin);
+  if (role === "guard") part("helmet", root, C4("#8d9093"));
+  else part("hair", root, hair);
+  if (!woman && R() < 0.75) part("beard", root, hair);
+  if (woman) part("braid", root, hair);
   const hips = [-0.1, 0.1].map((x) => {
     const p = new BABYLON.TransformNode("hip", scene);
     p.parent = root;
     p.position.set(x, 0.9, 0);
-    inst("leg", p, pants);
+    part("leg", p, pants);
     return p;
   });
   const arms = [-0.26, 0.26].map((x) => {
     const p = new BABYLON.TransformNode("sh", scene);
     p.parent = root;
     p.position.set(x, 1.55, 0);
-    inst("arm", p, tunic);
+    part("arm", p, tunic);
     return p;
   });
-  // what they carry, in the right hand
+  // what they carry, in the right hand (in a model's hand, when they wear one)
+  let tool = null;
   if (role === "guard") {
-    const s = inst("spear", arms[1], C4("#6b5a44"));
-    s.position.set(0, -0.6, 0.06);
+    tool = inst("spear", arms[1], C4("#6b5a44"));
+    tool.position.set(0, -0.6, 0.06);
   } else if (role === "worker") {
-    const a = inst("axe", arms[1], C4("#5a4a38"));
-    a.position.set(0, -0.62, 0.04);
+    tool = inst("axe", arms[1], C4("#5a4a38"));
+    tool.position.set(0, -0.62, 0.04);
   } else if (role === "fisher") {
-    const r = inst("rod", arms[1], C4("#7a6448"));
-    r.position.set(0, -0.6, 0.05);
-    r.rotation.x = 1.0;
+    tool = inst("rod", arms[1], C4("#7a6448"));
+    tool.position.set(0, -0.6, 0.05);
+    tool.rotation.x = 1.0;
   }
   const scale = woman ? rr(0.92, 0.98) : rr(0.97, 1.08);
   root.scaling.setAll(scale);
@@ -196,6 +236,12 @@ function makePerson(town, role, i) {
     stuck: 0,
     turn: R() < 0.5 ? 1 : -1,
     post: null,
+    parts,
+    tool,
+    toolY: tool ? tool.position.y : 0,
+    look3d: Math.floor(R() * 1000), // (which of the models that suit them: always the same one)
+    model: null,
+    ad: null,
   };
   if (role === "guard") {
     const [tu, tv] = t.towers[i % t.towers.length];
@@ -204,6 +250,10 @@ function makePerson(town, role, i) {
   else if (role === "worker") {
     const w = t.work.filter((x) => !x.fish);
     const s = w[i % w.length];
+    p.post = { u: s.u, v: s.v, face: s.face };
+  }
+  else if (role === "trader") {
+    const s = t.stalls[(town.traded = (town.traded || 0) + 1) - 1];
     p.post = { u: s.u, v: s.v, face: s.face };
   }
   if (p.post && !p.post.viaDock) {
@@ -309,7 +359,7 @@ function step(p, dt, pl, t0) {
           p.state = "idle";
           // at their post: stay a long while, doing their job
           if (g.post) {
-            p.act = p.role === "worker" ? "chop" : p.role === "fisher" ? "fish" : "watch";
+            p.act = p.role === "worker" ? "chop" : p.role === "fisher" ? "fish" : p.role === "trader" ? "trade" : "watch";
             p.timer = p.role === "guard" ? rr(20, 50) : rr(40, 120);
             p.face = p.post.face;
           } else {
@@ -365,7 +415,7 @@ function step(p, dt, pl, t0) {
   const r = p.root;
   r.position.set(ISLE.x + p.u, yAt(p.u, p.v), ISLE.z + p.v);
   let yaw = p.head;
-  if (p.state === "idle" && (p.act === "chop" || p.act === "fish" || p.act === "watch")) {
+  if (p.state === "idle" && (p.act === "chop" || p.act === "fish" || p.act === "watch" || p.act === "trade")) {
     p.head += angDiff(p.face, p.head) * Math.min(1, dt * 3);
     yaw = p.head;
   }
@@ -394,6 +444,11 @@ function step(p, dt, pl, t0) {
       const c = (t0 * 1.1 + p.phase) % 1;
       trx = c < 0.6 ? -2.6 * (c / 0.6) : -2.6 + 2.9 * ((c - 0.6) / 0.4);
       tl = trx * 0.6;
+    } else if (p.act === "trade") {
+      // behind the counter: now and then a gesture over the goods
+      const g = Math.max(0, Math.sin(t0 * 0.8 + p.phase * 3));
+      trx = -0.35 - 0.6 * g + Math.sin(t0 * 3 + p.phase) * 0.12 * g;
+      tl = -0.3 - 0.3 * g;
     } else if (p.act === "fish") {
       trx = -0.9 + Math.sin(t0 * 0.7 + p.phase) * 0.05;
       tl = -0.5;
@@ -432,6 +487,105 @@ function findMates(town) {
     }
 }
 
+// ---------------------------------------------------------------- the Mixamo models
+let kinds = []; // crowd.js kinds, each with its MODELS entry
+// Loads the models there are (after buildFolk). Resolves to how many.
+export async function loadFolkModels() {
+  if (kinds.length || !scene.getEngine().getCaps().textureFloat) return kinds.length;
+  const made = await Promise.all(
+    MODELS.map(async (M) => {
+      const url = `models/${M.file}.glb`;
+      let res = null,
+        kind = null;
+      try {
+        res = await importGlb(url, scene);
+        if (!res) return null;
+        kind = buildKind(scene, res, M.file);
+        await kind.mesh.material.forceCompilationAsync(kind.mesh, { useInstances: true });
+        kind.woman = M.woman;
+        return kind;
+      } catch (err) {
+        console.warn(`Couldn't use ${url} (the villagers keep their little figures):`, err);
+        if (kind) kind.mesh.dispose(false, true);
+        else if (res && !res.meshes[0].isDisposed()) res.meshes[0].dispose(false, true);
+        return null;
+      }
+    }),
+  );
+  kinds = made.filter(Boolean);
+  if (kinds.length) console.info("Isle villagers: " + kinds.map((k) => `${k.name} (${Math.round(k.triangles)} triangles)`).join(", "));
+  return kinds.length;
+}
+// what crowd.js reads off a person (people.js's names), from a villager
+function adapt(p) {
+  const a = (p.ad ??= { x: 0, z: 0, heading: 0, state: "idle", act: "", speed: 0, walk: 0, posed: false, crouch: 0, ax: [0, 0], az: [0, 0], bKick: 0, headPivot: { rotation: { x: 0, y: 0 } }, bob: 0, root: p.root });
+  const r = p.root;
+  a.x = r.position.x;
+  a.z = r.position.z;
+  a.heading = r.rotation.y;
+  a.speed = a.walk = p.state === "flee" ? 4.2 : p.speed;
+  const chatting = p.state === "idle" && p.role === "villager" && p.mate && p.mate.state === "idle";
+  a.state = p.state === "flee" ? "flee" : p.state === "greet" ? "wave" : chatting ? "chat" : p.act === "chop" || p.act === "fish" || p.act === "trade" ? "act" : "idle";
+  a.act = p.act === "fish" ? "watch" : "stretch";
+  // arms: the little figure's own (raised forward = −x on its shoulder pivot)
+  a.posed = a.state !== "idle" || p.role === "guard";
+  for (let s = 0; s < 2; s++) {
+    a.ax[s] = -p.arms[s].rotation.x;
+    a.az[s] = p.arms[s].rotation.z;
+  }
+  a.bob = r.position.y - yAt(p.u, p.v);
+  return a;
+}
+function dress(p) {
+  const fits = kinds.filter((k) => k.woman === p.woman);
+  const list = fits.length ? fits : kinds;
+  const kind = list[p.look3d % list.length],
+    m = kind.wear(adapt(p));
+  if (!m) return;
+  p.model = m;
+  kind.used++;
+  for (const x of p.parts) x.setEnabled(false);
+  if (p.tool) {
+    p.tool.parent = m.hand;
+    p.tool.position.y = p.toolY + 0.6; // (from the shoulder to the hand)
+  }
+}
+function undress(p) {
+  const m = p.model;
+  p.model = null;
+  m.kind.takeOff(m);
+  m.kind.used--;
+  for (const x of p.parts) x.setEnabled(true);
+  if (p.tool) {
+    p.tool.parent = p.arms[1];
+    p.tool.position.y = p.toolY;
+  }
+}
+// who wears one: the closest (those behind the camera count as further off,
+// so the swaps mostly happen out of sight; those already wearing one as a
+// little closer, so two don't keep swapping)
+let dressT = 0;
+const cands = [];
+function chooseModels(cam, fwd) {
+  cands.length = 0;
+  for (const town of towns)
+    for (const p of town.folk) {
+      let d = Infinity;
+      if (town.on) {
+        const at = p.root.position;
+        d = Math.hypot(at.x - cam.x, at.y - cam.y, at.z - cam.z);
+        if (d > (p.model ? DRESS.near + 4 : DRESS.near)) d = Infinity;
+        else if (fwd && (at.x - cam.x) * fwd.x + (at.z - cam.z) * fwd.z < -1) d += 12;
+        if (p.model) d -= 4;
+      }
+      if (d < Infinity) cands.push({ p, d });
+      else if (p.model) undress(p);
+    }
+  cands.sort((a, b) => a.d - b.d);
+  for (const c of cands.slice(DRESS.max)) if (c.p.model) undress(c.p);
+  for (const c of cands.slice(0, DRESS.max)) if (!c.p.model) dress(c.p);
+}
+
 // ---------------------------------------------------------------- per frame
 let mateT = 0,
   t0 = 0,
@@ -466,6 +620,15 @@ export function updateFolk(dt, cam, pl) {
     }
   }
   scareAt = null;
+  // the Mixamo models: who wears one, then everyone wearing one posed
+  if (kinds.length) {
+    if ((dressT -= dt) <= 0) {
+      dressT = 0.25;
+      chooseModels(cam, null);
+    }
+    for (const town of towns) if (town.on) for (const p of town.folk) if (p.model) p.model.kind.pose(p.model, adapt(p), dt);
+    for (const k of kinds) if (k.used) k.upload();
+  }
   return line;
 }
 export const folkTowns = () => towns; // (for tests)

@@ -30,7 +30,7 @@ import {
   deckAt,
 } from "./engine.js";
 import { riverDist, RW } from "./london.js";
-import { ISLE, REALM } from "./realm.js";
+import { ISLE, REALM, MIST } from "./realm.js";
 const SEA_Y = 0.045; // the water surface (coast.js)
 // nose-up pitch for a vehicle heading h on the hillside (Babylon: -x tips the nose up)
 export const slopePitch = (x, z, h, half = 2) =>
@@ -222,6 +222,29 @@ export const SPECS = {
     camH: 3.0,
     hits: 6,
     label: "Drive motorboat",
+  },
+  // Out in the Stormholm Isles: a clinker-built rowing boat (no motor — the
+  // oars, so slower, and quieter: main.js gives it no engine note)
+  rowboat: {
+    name: "rowboat",
+    kind: "boat",
+    hw: 0.85,
+    hd: 2.6,
+    ht: 1.1,
+    circles: [-1.5, 0, 1.5],
+    r: 0.85,
+    accel: 5,
+    max: 55 * KMH,
+    boost: 1.3,
+    rev: 3,
+    brake: 6,
+    turn: 1.4,
+    camDist: 9,
+    camH: 2.6,
+    hits: 6,
+    label: "Row boat",
+    seat: [0, -0.3, -0.35], // (where you sit: on the middle thwart)
+    rowed: true,
   },
   superbike: {
     name: "superbike",
@@ -1321,6 +1344,61 @@ function boatParts(P) {
   }
   P.strut("chrome", [-0.16, 1.0, 2.55], [0.16, 1.0, 2.55], 0.035);
 }
+// Rowing boat (the isles' færing): waterline at y = 0, bow toward +z. A
+// double-ended plank hull with a rising stem and stern post, three thwarts,
+// floorboards, and a pair of oars shipped in their oarlocks.
+function rowboatParts(P) {
+  // the bottom (its top is the floor inside)
+  P.loft("body", [
+    [-2.6, 0.5, 0.62, 0.02, 0.04, 0.01],
+    [-2.3, 0.05, 0.4, 0.12, 0.36, 0.05],
+    [-1.4, -0.18, 0.28, 0.24, 0.66, 0.08],
+    [0, -0.24, 0.24, 0.28, 0.76, 0.08],
+    [1.4, -0.18, 0.28, 0.22, 0.64, 0.08],
+    [2.3, 0.05, 0.42, 0.1, 0.34, 0.05],
+    [2.6, 0.5, 0.64, 0.02, 0.04, 0.01],
+  ]);
+  // the sides: a plank from each point of the sheer to the next, a rail along the top
+  // ([z, half-width, top, bottom])
+  const G = [
+    [-2.62, 0.03, 1.0, 0.55],
+    [-2.3, 0.38, 0.8, 0.2],
+    [-1.4, 0.72, 0.66, 0.16],
+    [0, 0.82, 0.62, 0.14],
+    [1.4, 0.7, 0.66, 0.16],
+    [2.3, 0.36, 0.82, 0.2],
+    [2.64, 0.03, 1.06, 0.55],
+  ];
+  for (const sd of [-1, 1])
+    for (let k = 0; k < G.length - 1; k++) {
+      const [za, wa, ta, ba] = G[k],
+        [zb, wb, tb, bb] = G[k + 1];
+      P.strut("body", [sd * wa, (ta + ba) / 2, za], [sd * wb, (tb + bb) / 2, zb], 0.05, (ta - ba + tb - bb) / 2);
+      P.strut("accent", [sd * wa, ta, za], [sd * wb, tb, zb], 0.07, true);
+    }
+  // stem and stern posts
+  P.strut("accent", [0, 0.3, 2.42], [0, 1.14, 2.72], 0.09, true);
+  P.strut("accent", [0, 0.3, -2.42], [0, 1.08, -2.7], 0.09, true);
+  // floorboards and thwarts
+  P.box(0.9, 0.03, 2.6, 0, 0.29, 0, "accent");
+  for (const [z, w] of [[-1.25, 1.3], [-0.35, 1.58], [0.95, 1.42]]) P.box(w, 0.06, 0.3, 0, 0.44, z, "accent");
+  // the oars, shipped: handles inboard, blades trailing aft over the water
+  for (const sd of [-1, 1]) {
+    P.box(0.08, 0.1, 0.08, sd * 0.8, 0.7, -0.15, "dark");
+    P.strut("accent", [sd * 0.2, 0.74, 0.05], [sd * 2.1, 0.22, -0.5], 0.06);
+    P.strut("accent", [sd * 2.05, 0.24, -0.48], [sd * 2.65, 0.06, -0.66], 0.2, 0.03);
+  }
+}
+let rowTpl = null;
+// Rowing boats tied up out in the isles (moorings: { x, z, heading })
+export function spawnRowboats(moorings) {
+  if (!rowTpl) rowTpl = model("rowboat", "rowboat", { body: "#6a4a2e", accent: "#94704a" }, rowboatParts);
+  return moorings.map((m, i) => {
+    const v = makeVehicle(rowTpl, m.x, m.z, m.heading, SEA_Y);
+    v.phase = i * 1.3;
+    return v;
+  });
+}
 function bikeParts(P) {
   const fz = 0.68,
     rz = -0.66,
@@ -2322,13 +2400,14 @@ export function driveBoat(v, dt, keys) {
     break;
   }
   if (REALM.w === "isle") {
-    // out in the isles: anywhere on their sea (west, through the mist, is home)
-    p.x = clamp(p.x, ISLE.x0 - 400, ISLE.x + ISLE.ext - 40);
+    // out in the isles: anywhere on their sea (out through the mist west, east or north is home)
+    p.x = clamp(p.x, ISLE.x - ISLE.ext + 40, ISLE.x + ISLE.ext - 40);
     p.z = clamp(p.z, ISLE.z - ISLE.ext + 40, ISLE.z + ISLE.ext - 40);
   } else {
-    // in town: the map, plus the open sea east of London out to the isles' mist
-    p.x = clamp(p.x, WORLD.x0 + 5, ISLE.x0 + 500);
-    p.z = clamp(p.z, WORLD.z0 + 5, WORLD.z1 - 5);
+    // in town: the map, plus the open sea round it out to the mist (west,
+    // south and east: main.js takes you through to the isles past it)
+    p.x = clamp(p.x, MIST.w - 400, MIST.e + 400);
+    p.z = clamp(p.z, MIST.s - 400, WORLD.z1 - 5);
   }
   // float: bob on the swell, bow up when planing, bank into turns
   const t = performance.now() / 1000 + (v.phase || 0),

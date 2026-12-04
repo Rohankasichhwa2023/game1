@@ -1,5 +1,7 @@
 // isles.js — the Stormholm Isles: a rugged Nordic archipelago out in the
-// ocean east of London. Sail or fly east past the sea mist and you're there.
+// ocean. Sail or fly off the city's west, south or east coast into the sea
+// mist and you come out of it off the isles' matching coast (main.js; the
+// mist banks out here are isleGen.js GATE).
 //
 // None of it exists until you first cross the mist (main.js shows a loading
 // screen while it's raised); after that leaving just switches it off. Like
@@ -21,21 +23,22 @@
 //             thousands of trees, two draw calls per chunk in view.
 //   Ravensvik the village: longhouses with thatched roofs and smoking
 //             chimneys, a great hall, a palisade, watchtowers with braziers,
-//             docks with longships (and two motorboats you can take), a stone
-//             arena on the headland, rune stones, a grass airstrip with a
-//             plane on it.
+//             docks with longships (and rowing boats you can take — there
+//             are no motorboats or planes out here), a stone arena on the
+//             headland, rune stones.
 //   sky       a moody overcast dome, cloud banks you can fly through, mist
 //             lying in the valleys, god rays when the sun is low, flocks of
 //             gulls and ravens, and an optional storm (rain, lightning,
 //             thunder, whitecaps). While you're here the camera runs through
 //             a DefaultRenderingPipeline: bloom, colour grading, vignette.
+//   dragons   two black dragons wheeling over the peaks and fjords (dragon.js).
 import { scene, camera, sun, hemi, glow, hex, V3, C3, clamp, canvasTex, radialTex, addSolidR, state } from "./engine.js";
 import { ISLE } from "./realm.js";
 import * as IG from "./isleGen.js";
 import "./isleShaders.js";
-import { spawnBoats } from "./vehicles.js";
-import { parkPlane } from "./planes.js";
+import { spawnRowboats } from "./vehicles.js";
 import { buildFolk, updateFolk, folkScare } from "./isleFolk.js";
+import { buildDragons, updateDragons } from "./dragon.js";
 
 const { GS, GE, gAt, isleGround, isleSmooth, isleNy, riverNear, riverPaths, PEAKS, ISLANDS, FJORDS, CANYON, ARCHES, SITES, perlin, fbm, sstep } = IG;
 const MB = BABYLON.MeshBuilder;
@@ -64,6 +67,7 @@ export const islesRoot = () => root;
 // (isleFolk.js).
 const VIL = SITES.village;
 const plan = { dock: null, dockDir: null, houses: [], hall: null, paths: [], towns: [] };
+const hamletMoor = []; // (the small villages' rowing boats: { x, z, heading })
 const SETS = IG.SETTLEMENTS;
 // a house's corners on dry, level ground (within `tol` of the terrace), clear of everything planned so far
 function houseFits(town, u, v, yaw, len, wid, tol = 3) {
@@ -574,10 +578,8 @@ function updateChunks(p, dt) {
   if (chunkT > 0.12) {
     chunkT = 0;
     buildQueue.length = 0;
-    nearMade = 0;
     for (const c of chunks) {
       const d = chunkDist(c, p);
-      updateChunkTrees(c, d);
       // (a little hysteresis so a chunk on the line doesn't flicker)
       let want = d < LOD_D[0] ? 0 : d < LOD_D[1] ? 1 : d < LOD_D[2] ? 2 : 3;
       if (c.cur >= 0 && want !== c.cur) {
@@ -598,6 +600,7 @@ function updateChunks(p, dt) {
         c.m[want].setEnabled(true);
         c.cur = want;
       }
+      updateChunkTrees(c, d); // (the trees for the level the land is now drawn at)
       if (want === 0) c.seen = now;
     }
     buildQueue.sort((a, b) => a.d - b.d);
@@ -883,16 +886,6 @@ function textures() {
       ctx.moveTo(x, y + 2 + R() * 4);
       ctx.lineTo(x + (R() < 0.5 ? -4 : 4), y + R() * 6);
       ctx.stroke();
-    }
-  });
-  T.strip = canvasTex("isleStripT", 256, (ctx, W, H) => {
-    for (let i = 0; i < 8; i++) {
-      ctx.fillStyle = i % 2 ? "#5a7a35" : "#668840";
-      ctx.fillRect((i * W) / 8, 0, W / 8 + 1, H);
-    }
-    for (let i = 0; i < 3000; i++) {
-      ctx.fillStyle = `rgba(${40 + R() * 40},${60 + R() * 50},${20 + R() * 20},0.4)`;
-      ctx.fillRect(R() * W, R() * H, 1, 3);
     }
   });
   return T;
@@ -1197,6 +1190,14 @@ function buildHamlet(B, t) {
   t.dockEnd = { u: cu + dd.x * (len / 2 - 1), v: cv + dd.z * (len / 2 - 1) };
   const [mx, mz] = rot(pyaw, 6, len * 0.1);
   longship(B, x + mx, z + mz, pyaw + (R() < 0.5 ? 0 : Math.PI), -0.25, 0.72, R() < 0.5);
+  // a rowing boat on the other side (if the water's deep enough there)
+  for (const k of [0.2, 0.3, 0.4]) {
+    const [rx, rz] = rot(pyaw, -3.2, len * k);
+    if (isleGround(x + rx - ISLE.x, z + rz - ISLE.z) < -0.9 && isleGround(x + rx - ISLE.x + dd.x * 3, z + rz - ISLE.z + dd.z * 3) < -0.9) {
+      hamletMoor.push({ x: x + rx, z: z + rz, heading: pyaw });
+      break;
+    }
+  }
   // the fish rack, up the beach beside the pier
   const ru = t.dock.u - dd.x * 14 + dd.z * 9,
     rv = t.dock.v - dd.z * 14 - dd.x * 9;
@@ -1316,8 +1317,9 @@ function buildVillage(T) {
       const [mx, mz] = rot(pyaw, sd * 7.2, len * 0.1);
       if (off === 0) ships.push([x + mx, z + mz, pyaw + (sd > 0 ? 0 : Math.PI), sd > 0]);
       else {
-        const [bx, bz] = rot(pyaw, sd * 3.6, len * 0.15);
-        moor.push({ x: x + bx, z: z + bz, heading: pyaw + Math.PI });
+        // (rowing boats tied up alongside, bows out to sea)
+        const [bx, bz] = rot(pyaw, sd * 3.4, len * 0.15);
+        moor.push({ x: x + bx, z: z + bz, heading: pyaw });
       }
     }
     // crates and barrels
@@ -1335,7 +1337,8 @@ function buildVillage(T) {
     const [cx, cz] = toW(-2900, -1150);
     longship(B, cx, cz, 2.2, -0.25, 1.1, true);
   }
-  spawnBoats(moor.slice(0, 2));
+  // (only rowing boats out here: no motorboats from the city)
+  spawnRowboats(moor.concat(hamletMoor));
 
   // the palisade: a ring of sharpened logs round the inland side, with a gate
   {
@@ -1437,59 +1440,20 @@ function buildVillage(T) {
     addSolidR(x, z, yaw, 0.7, 0.3, h - 0.4, h + 3);
   }
 
-  // the airstrip: mown grass, white marker stones, a windsock and a shed
+  // up Grønndal, where the land is levelled (isleGen.js SITES.strip): just
+  // a lonely turf-roofed farmstead in the meadow (no airstrip, no planes:
+  // it's an old Norse world — you come by boat, or fly in from the city)
   {
     const st = SITES.strip,
       [au, av] = st.a,
       [bu, bv] = st.b;
-    const ha = isleGround(au, av),
-      hb = isleGround(bu, bv);
     const len = Math.hypot(bu - au, bv - av),
       ux = (bu - au) / len,
       uz = (bv - av) / len,
       nx = uz,
       nz = -ux;
-    const pos = [],
-      uv = [];
-    for (const [s, sd] of [[0, -1], [0, 1], [len, -1], [len, 1]]) {
-      const [x, z] = toW(au + ux * s + nx * sd * st.hw, av + uz * s + nz * sd * st.hw);
-      pos.push(x, lerp(ha, hb, s / len) + 0.06, z);
-      uv.push((sd + 1) * 1.5, s / 40);
-    }
-    const m = new BABYLON.Mesh("isleStrip", scene);
-    const vd = new BABYLON.VertexData();
-    vd.positions = pos;
-    vd.uvs = uv;
-    vd.indices = [0, 2, 1, 1, 2, 3];
-    vd.normals = [0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0];
-    vd.applyToMesh(m);
-    const sm = texStd("isleStripM", T.strip);
-    sm.zOffset = -4;
-    sm.backFaceCulling = false;
-    m.material = sm;
-    m.parent = root;
-    m.isPickable = false;
-    for (let s = 0; s <= len; s += 50)
-      for (const sd of [-1, 1]) {
-        const [x, z] = toW(au + ux * s + nx * sd * (st.hw + 1.5), av + uz * s + nz * sd * (st.hw + 1.5));
-        box(B.stone, 0.9, 0.5, 0.9, x, lerp(ha, hb, s / len) - 0.1, z, 0, 1);
-      }
-    const [wx, wz] = toW(au + ux * 60 + nx * (st.hw + 12), av + uz * 60 + nz * (st.hw + 12));
-    cyl(B.dark, 0.18, 7, wx, ha - 0.2, wz, 6);
-    const sock = MB.CreateCylinder("sock", { height: 2.6, diameterTop: 0.35, diameterBottom: 0.75, tessellation: 8 }, scene);
-    sock.rotation.z = Math.PI / 2 - 0.2;
-    sock.position.set(wx + 1.3, ha + 6.4, wz);
-    sock.material = std("isleSockM", hex("#e06a25"));
-    sock.parent = root;
     const [sx, sz] = toW(au + ux * 30 - nx * (st.hw + 22), av + uz * 30 - nz * (st.hw + 22));
     longhouse(B, { u: sx - ISLE.x, v: sz - ISLE.z, yaw: Math.atan2(ux, uz), len: 16, wid: 10, turf: true });
-    // and a plane waiting at the western end, pointing down the strip
-    const [px, pz] = toW(au + ux * 40, av + uz * 40);
-    try {
-      parkPlane("sparrow", "sparrow1", px, pz, Math.atan2(ux, uz));
-    } catch (e) {
-      console.warn("isles: no plane", e);
-    }
   }
 
   for (const k in B) {
@@ -1709,19 +1673,66 @@ async function placeVegetation(progress) {
       c.trees = null;
       continue;
     }
-    // the mid and far versions straight away (the near ones as you get close)
+    // every version stands on the terrain mesh drawn at its level (see vegSet)
+    t.pines = [0, 1, 2, 3].map((l) => onLevel(t.pine, l, VEG_SHARE[l]));
+    t.birches = [0, 1, 2, 3].map((l) => onLevel(t.birch, l, VEG_SHARE[l]));
     t.box = new BABYLON.BoundingInfo(new V3(ISLE.x + c.u0 - 20, c.lo - 2, ISLE.z + c.v0 - 20), new V3(ISLE.x + c.u0 + CH + 20, Math.max(c.lo, c.hi) + 30, ISLE.z + c.v0 + CH + 20));
-    t.lod = [null, vegSet(c, 1), vegSet(c, 2)];
-    t.rocks = t.rock.length ? vegMesh(layer.rock, t.rock, "isleRocks", t.box) : null;
+    // the coarser versions straight away (the near ones as you get close)
+    t.lod = [null, vegSet(c, 1), vegSet(c, 2), vegSet(c, 3)];
+    t.rocks = t.rock.length ? [vegMesh(layer.rock, onLevel(t.rock, 0, 1), "isleRocks0", t.box), vegMesh(layer.rock, onLevel(t.rock, 1, 1), "isleRocks1", t.box)] : null;
     t.cur = -1;
-    t.rockOn = false;
+    t.rockOn = -1;
+    t.pine = t.birch = t.rock = null; // (each level has its own copy now)
+    t.pines[1] = t.pines[2] = t.pines[3] = t.birches[1] = t.birches[2] = t.birches[3] = null; // (and those are on the GPU)
   }
   return n;
 }
+// The terrain is drawn coarser further off (8 / 16 / 32 / 40 m cells), and a
+// coarse mesh sits metres above the true ground in the hollows and below it
+// on the crests. Trees planted on the true ground were sunk out of sight in
+// the far meshes, then rose out of the ground as the finer one took over (and
+// floated on the ridges): forests coming and going as you moved. So each
+// level's trees stand on that level's own surface, and a chunk always shows
+// the trees of the level its terrain is showing.
+function lodH(lod, u, v) {
+  const step = STEPS[lod],
+    s = step / GS,
+    fi = (u + GE) / step,
+    fj = (v + GE) / step,
+    i = Math.floor(fi),
+    j = Math.floor(fj),
+    fx = fi - i,
+    fz = fj - j;
+  const a = gAt(i * s, j * s),
+    b = gAt((i + 1) * s, j * s),
+    c = gAt(i * s, (j + 1) * s),
+    d = gAt((i + 1) * s, (j + 1) * s);
+  // (split along the flatter diagonal, as chunkGeom does)
+  if (Math.abs(a - d) < Math.abs(b - c)) return fx >= fz ? a + (b - a) * fx + (d - b) * fz : a + (c - a) * fz + (d - c) * fx;
+  return fx + fz <= 1 ? a + (b - a) * fx + (c - a) * fz : d + (c - d) * (1 - fx) + (b - d) * (1 - fz);
+}
+// the first `share` of a list of matrices, each moved up or down onto level `lod`'s surface
+function onLevel(list, lod, share) {
+  const n = Math.floor((list.length / 16) * share),
+    out = list.slice(0, n * 16);
+  for (let k = 0; k < n; k++) {
+    const x = out[k * 16 + 12],
+      z = out[k * 16 + 14],
+      u = x - ISLE.x,
+      v = z - ISLE.z;
+    out[k * 16 + 13] += lodH(lod, u, v) - isleGround(u, v);
+  }
+  return out;
+}
 // (box: the chunk's own bounds — working them out from thousands of
 // instances each time was most of the cost of making one)
+// Its own geometry: Babylon keeps the instance matrices in vertex buffers on
+// the *geometry*, which clones share with their template — so every chunk's
+// trees drew whichever chunk had set its buffer last, and the forests jumped
+// about (to wherever the newest near-set had just been made). As engine.js.
 function vegMesh(tpl, buf, name, box) {
   const m = tpl.clone(name, root, true);
+  m.makeGeometryUnique();
   m.doNotSyncBoundingInfo = true; // (before the buffer: otherwise setting it walks every instance)
   m.thinInstanceSetBuffer("matrix", buf, 16, true);
   m.setBoundingInfo(new BABYLON.BoundingInfo(box.minimum, box.maximum));
@@ -1729,36 +1740,37 @@ function vegMesh(tpl, buf, name, box) {
   m.setEnabled(false);
   return m;
 }
-// one level of a chunk's trees: [pines, birches] (0 near, 1 mid, 2 far: a third of them)
+// one level of a chunk's trees: [pines, birches] — 0 near (full shapes), 1
+// mid, 2 and 3 far (simple cones, thinned: VEG_SHARE of them)
+const VEG_SHARE = [1, 1, 0.5, 0.25];
+const VEG_SHAPE = ["Hi", "Mid", "Lo", "Lo"];
 function vegSet(c, lvl) {
   const t = c.trees,
     out = [];
-  for (const [kind, list] of [["pine", t.pine], ["birch", t.birch]]) {
-    const buf = lvl === 2 ? list.subarray(0, Math.floor(list.length / 48) * 16) : list;
-    if (buf.length) out.push(vegMesh(layer[kind + ["Hi", "Mid", "Lo"][lvl]], buf, `isle${kind}${lvl}_${c.ci}_${c.cj}`, t.box));
-  }
+  for (const [kind, buf] of [["pine", t.pines[lvl]], ["birch", t.birches[lvl]]])
+    if (buf.length) out.push(vegMesh(layer[kind + VEG_SHAPE[lvl]], buf, `isle${kind}${lvl}_${c.ci}_${c.cj}`, t.box));
   return out;
 }
-const VEG_D = [600, 1600, 3600];
-let nearMade = 0; // (near sets made this pass: one at a time)
-// (from updateChunks: d = the camera's distance to the chunk)
+const VEG_FAR = 5000; // (no trees past here: the haze has them by then)
+// (from updateChunks, once the chunk's terrain level is picked: d = the
+// camera's distance to the chunk; the trees are the ones for that level)
 function updateChunkTrees(c, d) {
   const t = c.trees;
   if (!t) return;
-  let want = d < VEG_D[0] ? 0 : d < VEG_D[1] ? 1 : d < VEG_D[2] ? 2 : 3;
-  if (t.cur >= 0 && t.cur < 3 && want !== t.cur && Math.abs(d - VEG_D[Math.min(want, t.cur)]) < 50) want = t.cur;
-  if (want === 0 && !t.lod[0]) {
-    if (nearMade++ < 1) t.lod[0] = vegSet(c, 0);
-    else want = 1; // (the mid version until next time)
-  }
+  let want = c.cur;
+  if (want < 0 || d > (t.cur >= 0 && t.cur < 4 ? VEG_FAR + 60 : VEG_FAR)) want = 4; // (none)
+  // (the near set is made the first time it's wanted)
+  if (want === 0 && !t.lod[0]) t.lod[0] = vegSet(c, 0);
   if (want !== t.cur) {
-    if (t.cur >= 0 && t.cur < 3) for (const m of t.lod[t.cur]) m.setEnabled(false);
-    if (want < 3) for (const m of t.lod[want]) m.setEnabled(true);
+    if (t.cur >= 0 && t.cur < 4) for (const m of t.lod[t.cur]) m.setEnabled(false);
+    if (want < 4) for (const m of t.lod[want]) m.setEnabled(true);
     t.cur = want;
   }
-  const rocks = d < 1100;
+  // boulders: close by only, on the two finest levels
+  const rocks = d < 1100 && c.cur <= 1 && c.cur >= 0 ? c.cur : -1;
   if (t.rocks && rocks !== t.rockOn) {
-    t.rocks.setEnabled(rocks);
+    if (t.rockOn >= 0) t.rocks[t.rockOn].setEnabled(false);
+    if (rocks >= 0) t.rocks[rocks].setEnabled(true);
     t.rockOn = rocks;
   }
 }
@@ -2416,16 +2428,20 @@ function bakeMap() {
     pts.forEach(([u, v], i) => (i ? ctx.lineTo(...px(u, v)) : ctx.moveTo(...px(u, v))));
     ctx.stroke();
   }
-  ctx.setLineDash([]);
-  {
-    const [a, b] = [px(...SITES.strip.a), px(...SITES.strip.b)];
-    ctx.strokeStyle = "#d9e4c4";
-    ctx.lineWidth = 3;
+  // the banks of sea mist (out through them: home to the city)
+  ctx.strokeStyle = "rgba(225,232,240,0.55)";
+  ctx.lineWidth = 6;
+  ctx.setLineDash([10, 8]);
+  for (const side of ["w", "e", "n"]) {
     ctx.beginPath();
-    ctx.moveTo(...a);
-    ctx.lineTo(...b);
+    for (let p = -GE; p <= GE; p += 100) {
+      const g = IG.gateLine(side, p),
+        [x, y] = side === "n" ? px(p, g) : px(g, p);
+      p === -GE ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+    }
     ctx.stroke();
   }
+  ctx.setLineDash([]);
   ctx.fillStyle = "#4a3426";
   for (const t of plan.towns)
     for (const h of t.houses) {
@@ -2521,12 +2537,12 @@ export function isleMapData() {
     scale: MAP_S,
     labels,
     camp: { x: cx, z: cz },
-    gate: { x: ISLE.x0 + 40, z: ISLE.z + VIL.v },
+    gate: { x: ISLE.x + IG.gateLine("w", VIL.v), z: ISLE.z + VIL.v },
     title: "The Stormholm Isles",
     campName: "Ravensvik",
     campDesc: "The village, its harbour and docks",
     gateName: "Sea road to London",
-    gateDesc: "Sail or fly west through the mist",
+    gateDesc: "Sail or fly out into the mist (west, east or north) to go home",
     listName: "Places and sights",
     bg: "#1d3a52",
     isle: true,
@@ -2552,6 +2568,55 @@ export function isleRespawn(p) {
   }
   const [x, z] = toW(t.plaza.u + 6, t.plaza.v + 6);
   return { x, z, yaw: 0 };
+}
+
+// Where Ravensvik's tame dragon stands (dragon.js): on open, level ground at
+// the edge of the green, about 50 m from where you get up again after a fall
+// (by the great hall), clear of the houses, the woodpiles, the towers and
+// the streets, nose to tail (it's 19 m long, tail and all). It faces that
+// spot. → { x, z, h } (world)
+function dragonPerch() {
+  const t = plan.towns[0],
+    sp = { u: plan.hall.u - 30, v: plan.hall.v - 8 };
+  let best = null,
+    bs = 1e9;
+  for (let r = 30; r <= 280; r += 10)
+    for (let k = 0; k < 40; k++) {
+      const a = (k / 40) * Math.PI * 2,
+        u = t.plaza.u + Math.sin(a) * r,
+        v = t.plaza.v + Math.cos(a) * r;
+      const yaw = Math.atan2(sp.u - u, sp.v - v),
+        fu = Math.sin(yaw),
+        fv = Math.cos(yaw);
+      let ok = true,
+        lo = 1e9,
+        hi = -1e9;
+      // along the body, from the tail's tip (12 m back) to the snout (7 m on)
+      for (let s = -12; s <= 7 && ok; s += 2.5) {
+        const pu = u + fu * s,
+          pv = v + fv * s,
+          g = isleGround(pu, pv);
+        lo = Math.min(lo, g);
+        hi = Math.max(hi, g);
+        if (g < 2.5) ok = false;
+        else if (t.houses.some((hs) => Math.hypot(hs.u - pu, hs.v - pv) < hs.len / 2 + 6)) ok = false;
+        else if (t.props.some((p) => Math.hypot(p.u - pu, p.v - pv) < 7)) ok = false;
+        else if (t.towers.some(([tu, tv]) => Math.hypot(tu - pu, tv - pv) < 8)) ok = false;
+        else if (pathDist(pu, pv, t.streets) < 5) ok = false;
+      }
+      // (and room for the folded wings either side)
+      for (const s of [-1, 1])
+        if (ok && t.houses.some((hs) => Math.hypot(hs.u - (u + fv * 5 * s), hs.v - (v - fu * 5 * s)) < hs.len / 2 + 4)) ok = false;
+      if (!ok || hi - lo > 2.2) continue;
+      const sc = Math.abs(Math.hypot(u - sp.u, v - sp.v) - 50) + r * 0.04;
+      if (sc < bs) {
+        bs = sc;
+        best = { u, v, yaw };
+      }
+    }
+  if (!best) best = { u: t.plaza.u + 70, v: t.plaza.v + 70, yaw: Math.atan2(-1, -1) };
+  const [x, z] = toW(best.u, best.v);
+  return { x, z, h: best.yaw };
 }
 
 // ---------------------------------------------------------------- building it all (behind the loading screen)
@@ -2598,6 +2663,12 @@ export async function buildIsles(progress) {
   buildSky();
   buildBirds();
   buildSmoke();
+  progress(0.91, "Waking the dragons");
+  try {
+    await buildDragons(root, dragonPerch());
+  } catch (e) {
+    console.warn("isles: no dragons", e); // (the isles do without)
+  }
   setupSights();
   progress(0.94, "Drawing the map");
   await tick();
@@ -2720,6 +2791,7 @@ export function updateIsles(dt, cam) {
   M.cloud.setVector2("fogRange", new BABYLON.Vector2(scene.fogStart * 2, scene.fogEnd * 1.6));
   updateRays(p, atmo.ray * 0.16, t0);
   updateBirds(dt, t0);
+  updateDragons(dt, cam);
   // flames flicker; the hemisphere light jumps with the lightning
   for (let i = 0; i < flames.length; i++) {
     const f = flames[i],

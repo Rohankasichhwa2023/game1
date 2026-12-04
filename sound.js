@@ -373,6 +373,33 @@ export function growl(dist = 20, pan = 0, rate = 1, loud = 1) {
     tone({ type: "sawtooth", f: f * (0.95 + Math.random() * 0.1), to: f * 0.8, peak: 0.12 * k, attack: 0.02, decay: 0.12, pan, at: i * 0.11 });
   }
 }
+// A dragon's roar (isles: dragon.js): long and low, a rasping snarl over a
+// falling rumble; carries a long way (dist in metres).
+export function roar(dist = 100, pan = 0) {
+  if (!live()) return;
+  const k = clamp(1 - dist / 1400, 0.06, 1);
+  burst({ type: "bandpass", f: 520, q: 1.4, peak: 0.42 * k, attack: 0.12, decay: 1.5, sweepTo: 180, pan });
+  burst({ type: "lowpass", f: 260, q: 0.8, peak: 0.55 * k, attack: 0.2, decay: 1.7, sweepTo: 90, pan });
+  tone({ type: "sawtooth", f: 92, to: 48, peak: 0.16 * k, attack: 0.15, decay: 1.6, pan });
+  tone({ type: "sawtooth", f: 61, to: 37, peak: 0.12 * k, attack: 0.2, decay: 1.7, pan });
+  for (let i = 0; i < 6; i++) burst({ type: "bandpass", f: 300 + Math.random() * 300, q: 3, peak: 0.2 * k, attack: 0.03, decay: 0.16, pan, at: 0.15 + i * 0.2 });
+}
+// A great wing-beat close by: a deep whoomph.
+export function wingbeat(dist = 30, pan = 0) {
+  if (!live()) return;
+  const k = clamp(1 - dist / 160, 0, 1);
+  if (k <= 0) return;
+  burst({ type: "lowpass", f: 320, q: 0.7, peak: 0.5 * k, attack: 0.05, decay: 0.32, sweepTo: 90, pan });
+}
+// The dragon's fire: a roaring rush of flame (played every ~0.2 s while it
+// breathes, each overlapping the last).
+export function flame(dist = 0, pan = 0) {
+  if (!live()) return;
+  const k = clamp(1 - dist / 400, 0, 1);
+  if (k <= 0) return;
+  burst({ type: "bandpass", f: 900 + Math.random() * 300, q: 0.9, peak: 0.26 * k, attack: 0.04, decay: 0.32, sweepTo: 420, pan });
+  burst({ type: "lowpass", f: 300, q: 0.7, peak: 0.34 * k, attack: 0.05, decay: 0.3, sweepTo: 140, pan });
+}
 // You've been hit.
 export function hurt() {
   if (!live()) return;

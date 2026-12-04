@@ -607,8 +607,83 @@ export async function buildIsleGrid(progress = () => {}) {
     }
   }
   grid = g;
+  buildGates();
   setIsleHeight(isleGround);
   return g;
+}
+
+// ---------------------------------------------------------------- the sea mist round the isles
+// Three banks of mist stand out at sea off the west, east and north coasts
+// (south of the isles there's only open ocean). Sail or fly out through one
+// and you come out of the mist into the city's seas; come in from the city
+// and you arrive out of one (main.js). Each bank follows its coast about
+// GATE_OFF out, so wherever you come in the islands are close ahead.
+// GATE.w[k]: the west bank's u at v = -GE + k * GATE_STEP; e likewise; n is
+// the north bank's v at u = -GE + k * GATE_STEP.
+const GATE_STEP = 50,
+  GATE_OFF = 550, // how far off the outermost land in a ±GATE_WIN strip
+  GATE_WIN = 600,
+  GATE_NEAR = 300, // never closer than this to the land right beside it
+  GATE_MAX = 5900, // (and never further out than this: the open sea ends past it)
+  GATE_N = (2 * GE) / GATE_STEP + 1;
+export const GATE = { w: null, e: null, n: null };
+function buildGates() {
+  // the outermost land along each 50 m strip (west: least u; east: most u; north: most v)
+  const W = new Float32Array(GATE_N).fill(1e9),
+    E = new Float32Array(GATE_N).fill(-1e9),
+    N = new Float32Array(GATE_N).fill(-1e9);
+  for (let j = 0; j < GN; j++)
+    for (let i = 0; i < GN; i++) {
+      if (grid[j * GN + i] < 0.04) continue;
+      const u = -GE + i * GS,
+        v = -GE + j * GS,
+        kv = Math.round((v + GE) / GATE_STEP),
+        ku = Math.round((u + GE) / GATE_STEP);
+      if (u < W[kv]) W[kv] = u;
+      if (u > E[kv]) E[kv] = u;
+      if (v > N[ku]) N[ku] = v;
+    }
+  // out past the outermost land within `win` along the coast (sign: which way is out)
+  const reach = (A, k, win, sign) => {
+    let m = -1e9;
+    const r = Math.round(win / GATE_STEP);
+    for (let q = Math.max(0, k - r); q <= Math.min(GATE_N - 1, k + r); q++) if (A[q] * sign > m && Math.abs(A[q]) < 1e8) m = A[q] * sign;
+    return m;
+  };
+  const line = (A, sign) => {
+    const raw = new Float32Array(GATE_N);
+    for (let k = 0; k < GATE_N; k++) {
+      const m = reach(A, k, GATE_WIN, sign);
+      raw[k] = m < -1e8 ? GATE_MAX : Math.min(GATE_MAX, Math.max(m + GATE_OFF, 1500)); // (no land at all along there: right out)
+    }
+    // smoothed (a bank with corners in it would turn the mist on and off as you sail along it)
+    const out = new Float32Array(GATE_N),
+      r = 8;
+    for (let k = 0; k < GATE_N; k++) {
+      let s = 0,
+        n = 0;
+      for (let q = Math.max(0, k - r); q <= Math.min(GATE_N - 1, k + r); q++) {
+        s += raw[q];
+        n++;
+      }
+      out[k] = sign * Math.min(GATE_MAX, Math.max(s / n, reach(A, k, 200, sign) + GATE_NEAR));
+    }
+    return out;
+  };
+  GATE.w = line(W, -1);
+  GATE.e = line(E, 1);
+  GATE.n = line(N, 1);
+}
+// where a bank is (local u for "w" / "e", at v = p; local v for "n", at u = p)
+export function gateLine(side, p) {
+  const A = GATE[side],
+    f = clamp((p + GE) / GATE_STEP, 0, GATE_N - 1.001),
+    k = Math.floor(f);
+  return A[k] + (A[k + 1] - A[k]) * (f - k);
+}
+// how far out past each bank (local u, v) you are: negative short of it
+export function gatePast(u, v) {
+  return { w: gateLine("w", v) - u, e: u - gateLine("e", v), n: v - gateLine("n", u) };
 }
 export const gAt = (i, j) => grid[clamp(j, 0, GN - 1) * GN + clamp(i, 0, GN - 1)];
 // The surface you stand on is exactly the drawn one (the near terrain is the

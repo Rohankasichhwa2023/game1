@@ -132,7 +132,8 @@ import {
   climberSpots,
   WORLD_GATE,
 } from "./himalaya.js";
-import { HIM, REALM, ISLE } from "./realm.js";
+import { HIM, REALM, ISLE, MIST } from "./realm.js";
+import { gateLine, gatePast } from "./isleGen.js";
 import {
   buildIsles,
   enterIsles,
@@ -262,6 +263,7 @@ import {
   cycleStyle,
 } from "./melee.js";
 import { loadHero } from "./hero.js";
+import { tameDragon, mountDragon, rideDragon, dismountDragon, dragonRoar, breatheFire, DRAGON_SEAT } from "./dragon.js";
 import {
   loadVillain,
   updateVillain,
@@ -1242,7 +1244,7 @@ window.addEventListener("keydown", (e) => {
   // out in the Stormholm Isles: call up (or clear) a storm; the cinematic grade on / off
   if (e.code === "KeyO" || e.code === "KeyP") {
     if (realm !== "isle")
-      toast("ONLY IN THE ISLES<small>Sail or fly east from London, through the sea mist</small>", 2200);
+      toast("ONLY IN THE ISLES<small>Sail or fly off the west, south or east coast, into the sea mist</small>", 2200);
     else if (e.code === "KeyO")
       toast(
         toggleIsleStorm()
@@ -1294,7 +1296,8 @@ const locked = () => document.pointerLockElement === canvas;
 // The click that captures the mouse must not also shoot / fire a web: its
 // buttons are ignored until they've been released.
 let swallowClick = false,
-  fistLeft = false;
+  fistLeft = false,
+  mouseLeft = false; // (held: on the dragon, it breathes fire)
 const syncButtons = (e) => {
   if (!locked()) return;
   if (swallowClick) {
@@ -1302,6 +1305,7 @@ const syncButtons = (e) => {
     return;
   }
   const left = (e.buttons & 1) !== 0;
+  mouseLeft = left;
   if (handToHand()) {
     // left: strike · right: counter (press) / block (hold)
     if (left && !fistLeft) meleeQueued = true;
@@ -1399,6 +1403,7 @@ document.addEventListener("pointerlockchange", () => {
     ? "none"
     : "block";
   if (!locked()) {
+    mouseLeft = false;
     firing = false;
     aiming = false;
     webHeld = false;
@@ -3699,6 +3704,10 @@ function playerFits(x, y, z) {
 const loose = [];
 const NO_KEYS = {};
 function enterVehicle(v) {
+  if (v.kind === "dragon") {
+    onDragon(v);
+    return;
+  }
   const li = loose.indexOf(v);
   if (li >= 0) loose.splice(li, 1);
   swing = null;
@@ -3710,7 +3719,7 @@ function enterVehicle(v) {
   v.wheel = 0; // (steering wheel straight: see steerWheel in vehicles.js)
   sfx.door();
   // (a plane's engine spools up with the throttle instead of a starter rev)
-  if (v.kind !== "plane") sfx.engineStart(specOf(v).name);
+  if (v.kind !== "plane" && !specOf(v).rowed) sfx.engineStart(specOf(v).name);
   v.solid.off = true;
   // (a vehicle that's still rolling keeps its speed: you take it over on the move)
   if (v.kind === "boat") v.speed = 0;
@@ -3743,7 +3752,9 @@ function enterVehicle(v) {
   else {
     player.parent = v.mesh;
     // (rider origin sits ~0.82 m below the seat top, as on the bikes)
-    if (v.kind === "boat") player.position.set(0.2, -0.1, -0.3);
+    const seat = specOf(v).seat;
+    if (seat) player.position.set(seat[0], seat[1], seat[2]);
+    else if (v.kind === "boat") player.position.set(0.2, -0.1, -0.3);
     else player.position.set(0, 0.1, -0.22);
     player.rotation.y = 0;
     body.position.y = 0;
@@ -3760,6 +3771,10 @@ function enterVehicle(v) {
 // rolling and the player leaves with its momentum (a tumble at speed). Without
 // it (teleports, deaths, crashes) the vehicle is left standing.
 function exitVehicle(carry = false) {
+  if (vehicle.kind === "dragon") {
+    offDragon(vehicle.info.onGround ? "ground" : "drop");
+    return;
+  }
   const v = vehicle,
     c = specOf(v);
   if (v.kind === "plane") {
@@ -4040,13 +4055,215 @@ function nearestUsable() {
       bestD = d;
     }
   }
+  // Ravensvik's dragon, standing: walk up beside it (anywhere from its
+  // shoulders to its hips)
+  if (realm === "isle" && !best) {
+    const t = tameDragon();
+    if (t) {
+      const fx = Math.sin(t.h),
+        fz = Math.cos(t.h),
+        dx = pos.x - t.x,
+        dz = pos.z - t.z,
+        along = clamp(dx * fx + dz * fz, -2, 4);
+      const d = Math.hypot(dx - fx * along, dz - fz * along);
+      if (d < 5.5 && Math.abs(pos.y - (t.y - t.stand)) < 3) {
+        dragonV.mesh = t.holder;
+        dragonV.heading = t.h;
+        best = dragonV;
+      }
+    }
+  }
   return best;
+}
+
+// ---------------------------------------------------------------- riding the dragon (dragon.js)
+// While you ride it, it's `vehicle` (kind "dragon"): its own flying (no
+// stalls, it hovers), its own chase camera, you astride its back.
+const dragonV = {
+  kind: "dragon",
+  spec: { name: "Dragon", label: "Ride the dragon", hw: 1.5, hd: 8, camDist: 19, camH: 2.5, max: 50 },
+  mesh: null,
+  heading: 0,
+  speed: 0,
+  info: null,
+};
+let roarHeld = false;
+function onDragon(v) {
+  const li = loose.indexOf(v);
+  if (li >= 0) loose.splice(li, 1);
+  swing = null;
+  zip = null;
+  ropeFx = null;
+  hideRope();
+  airVel.x = airVel.z = 0;
+  firing = false;
+  aiming = false;
+  aimTimer = 0;
+  resetStunts();
+  vehicle = v;
+  v.info = mountDragon();
+  v.heading = v.info.h;
+  v.speed = 0;
+  blob.setEnabled(false);
+  gun.setEnabled(false);
+  yaw = v.heading;
+  pitch = 0.3;
+  lastMouseAt = 0;
+  pcInit = false;
+  camera.minZ = 0.5;
+  sfx.door();
+  // astride its back, just behind the shoulders, holding on
+  player.parent = v.mesh;
+  player.position.set(DRAGON_SEAT[0], DRAGON_SEAT[1] - 0.8, DRAGON_SEAT[2]);
+  player.rotation.y = 0;
+  body.position.y = 0;
+  body.position.z = 0;
+  body.rotation.x = 0.35;
+  for (const [L, s] of [[legL, -1], [legR, 1]]) {
+    L.hip.rotation.x = -1.15;
+    L.hip.rotation.z = s * 0.55;
+    L.knee.rotation.x = 1.45;
+  }
+  armL.sh.rotation.x = armR.sh.rotation.x = -0.95;
+  armL.el.rotation.x = armR.el.rotation.x = -0.45;
+  armL.sh.rotation.z = -0.12;
+  armR.sh.rotation.z = 0.12;
+  toast(
+    `THE DRAGON<small><kbd>Space</kbd> take off / climb · <kbd>Shift</kbd> dive · <kbd>W</kbd>/<kbd>S</kbd> faster / slower (to a hover) · <kbd>A</kbd>/<kbd>D</kbd> turn · <kbd>R</kbd> roar · <kbd>Left click</kbd> breathe fire — slow down over dry land and sink to land · <kbd>E</kbd> get off</small>`,
+    8000,
+  );
+}
+// how: "ground" (stepping down beside it) · "drop" (low over the ground: a
+// short fall) · "chute" (high up: a jump, and the parachute)
+function offDragon(how) {
+  const v = vehicle,
+    r = v.info;
+  const seat = player.getAbsolutePosition().clone();
+  dismountDragon();
+  vehicle = null;
+  player.parent = null;
+  player.setEnabled(true);
+  body.rotation.x = 0;
+  legL.hip.rotation.z = legR.hip.rotation.z = 0;
+  armL.sh.rotation.z = -0.16;
+  armR.sh.rotation.z = 0.16;
+  blob.setEnabled(true);
+  gun.setEnabled(weapon === "gun");
+  camera.minZ = realm ? 0.2 : 0.12;
+  beam.setEnabled(false);
+  const h = r.h;
+  facing = h;
+  yaw = h;
+  pushX = pushZ = 0;
+  airVel.x = airVel.z = 0;
+  if (how === "ground") {
+    // down off its left side (or its right, or behind its tail)
+    let spot = null;
+    for (const [side, fwd] of [[-3.8, 1], [3.8, 1], [-3.8, -1.5], [3.8, -1.5], [0, -14]]) {
+      const x = r.x + Math.cos(h) * side + Math.sin(h) * fwd,
+        z = r.z - Math.sin(h) * side + Math.cos(h) * fwd,
+        y = supportHeight(x, z, r.y + 1);
+      if (playerFits(x, y, z)) {
+        spot = [x, y, z];
+        break;
+      }
+    }
+    if (!spot) spot = [r.x + Math.cos(h) * -3.8, terrainH(r.x, r.z), r.z - Math.sin(h) * -3.8];
+    pos.set(spot[0], spot[1], spot[2]);
+    vy = 0;
+    onGround = true;
+    return;
+  }
+  // off in the air: you fall (on with its speed, a little)
+  pos.set(seat.x, seat.y + 0.6, seat.z);
+  vy = 3;
+  onGround = false;
+  airVel.x = Math.sin(h) * r.speed * 0.4 || 0.01;
+  airVel.z = Math.cos(h) * r.speed * 0.4;
+  if (how === "chute") {
+    chute = { t: 0, open: false };
+    toast(
+      "OFF THE DRAGON<small>The parachute opens in a moment — <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> to steer it down. The dragon flies itself home to Ravensvik.</small>",
+      3600,
+    );
+  }
+}
+// E on its back: on the ground, get down; low, drop off; high, jump (and chute)
+function leaveDragon() {
+  const r = vehicle.info;
+  offDragon(r.onGround ? "ground" : r.agl < 9 ? "drop" : "chute");
+}
+let dragonMistAt = 0;
+function updateDragonRide(dt) {
+  const v = vehicle;
+  beam.setEnabled(false);
+  if (keys.KeyR && !roarHeld) dragonRoar();
+  roarHeld = !!keys.KeyR;
+  const r = rideDragon(dt, keys);
+  const burning = breatheFire(dt, mouseLeft);
+  if (burning) scare(burning.x, burning.z, 45); // (where the flames reach: everyone runs)
+  v.info = r;
+  v.speed = r.speed;
+  v.heading = r.h;
+  pos.set(r.x, r.y, r.z);
+  if (r.mist && performance.now() > dragonMistAt) {
+    dragonMistAt = performance.now() + 9000;
+    toast(
+      "THE DRAGON TURNS BACK<small>It won't fly into the sea mist (or out past the last islets) — sail a boat home instead</small>",
+      3400,
+    );
+  }
+}
+// The chase camera on the dragon: behind and above it, looking past its head;
+// the mouse swings the view round, and left alone it settles back.
+function dragonCamera(dt) {
+  const r = vehicle.info;
+  if (performance.now() - Math.max(lastMouseAt, lastMouseYAt) > 1500) {
+    const k = Math.min(1, dt * 2.5);
+    yaw += angDiff(r.h, yaw) * k;
+    pitch += (clamp(0.26 - r.pitch * 0.6, -0.5, 1.0) - pitch) * k;
+  }
+  pitch = clamp(pitch, -0.9, 1.25);
+  const d = (r.onGround ? 15 : 19 + 7 * clamp(r.speed / 50, 0, 1)) * (camDist / 6),
+    cp = Math.cos(pitch);
+  const wx = -Math.sin(yaw) * cp * d,
+    wy = Math.sin(pitch) * d,
+    wz = -Math.cos(yaw) * cp * d;
+  if (!pcInit) {
+    pcOff.set(wx, wy, wz);
+    pcInit = true;
+  }
+  const k = 1 - Math.exp(-dt * 6);
+  pcOff.x += (wx - pcOff.x) * k;
+  pcOff.y += (wy - pcOff.y) * k;
+  pcOff.z += (wz - pcOff.z) * k;
+  const tx = r.x,
+    ty = r.y + 2.4,
+    tz = r.z;
+  let cy = ty + pcOff.y;
+  const gy = planeGround(tx + pcOff.x, tz + pcOff.z, realm).y + 1.5;
+  if (cy < gy) cy = gy;
+  camera.position.set(tx + pcOff.x, cy, tz + pcOff.z);
+  camBase.copyFrom(camera.position);
+  if (shake > 0.001) {
+    const s2 = shake * shake * 0.8;
+    camera.position.addInPlaceFromFloats((Math.random() - 0.5) * s2, (Math.random() - 0.5) * s2, (Math.random() - 0.5) * s2);
+    shake = Math.max(0, shake - dt * 1.6);
+  }
+  camTarget.set(tx + Math.sin(r.h) * 5, ty + Math.sin(r.pitch) * 5, tz + Math.cos(r.h) * 5);
+  camera.setTarget(camTarget);
+  keepCameraLevel();
+  camera.fov += (1.0 + 0.15 * clamp((r.speed - 20) / 40, 0, 1) - camera.fov) * Math.min(1, dt * 2);
 }
 let steepToastAt = 0;
 function updateVehicle(dt) {
   const v = vehicle;
   if (v.kind === "plane") {
     updatePlane(dt);
+    return;
+  }
+  if (v.kind === "dragon") {
+    updateDragonRide(dt);
     return;
   }
   const boat = v.kind === "boat";
@@ -4152,8 +4369,8 @@ function updatePlane(dt) {
   if (!planeRealmBusy) {
     // flying north over the pass (the top of the map, anywhere across it): the
     // loading screen, and you come out flying up the Khumbu valley to Everest
-    // (over the map itself: out east over the sea you're heading for the isles)
-    if (!realm && pos.z > WORLD.z1 - 20 && pos.x < WORLD.x1 + 400)
+    // (out east past the mist instead, you're heading for the isles)
+    if (!realm && pos.z > WORLD.z1 - 20 && pos.x < MIST.e)
       planeWarp(true);
     // (or the long way round, over the sea to the range itself)
     else if (!realm && L < 9000) planeRealm(true);
@@ -4161,19 +4378,21 @@ function updatePlane(dt) {
     else if (realm === "him" && L > 9300) planeWarp(false);
   }
   // nothing but ocean out past here: swing it back round toward the islands
-  // (the Stormholm Isles: past their outer islets, back toward Eldholm)
+  // (the Stormholm Isles: south of their outer islets — west, east and north
+  // the mist takes you home before you get this far)
   const far =
     realm === "isle"
-      ? pos.x - ISLE.x > ISLE.ext - 700 ||
-        Math.abs(pos.z - ISLE.z) > ISLE.ext - 700
+      ? pos.z - ISLE.z < -(ISLE.ext - 700) ||
+        Math.abs(pos.x - ISLE.x) > ISLE.ext - 250 ||
+        pos.z - ISLE.z > ISLE.ext - 250
       : !realm && Math.hypot(pos.x - 300, pos.z - 600) > 14000;
   if (far) {
     if (performance.now() > farToastAt) {
       farToastAt = performance.now() + 9000;
       toast(
         realm === "isle"
-          ? "TURNING BACK<small>Nothing but ocean beyond the isles — London is back west, through the mist</small>"
-          : "TURNING BACK<small>Nothing but ocean out there — the Himalayas lie to the north-west, the Stormholm Isles due east</small>",
+          ? "TURNING BACK<small>Nothing but ocean south of the isles — home is out through the mist, west, east or north</small>"
+          : "TURNING BACK<small>Nothing but ocean out there — the Himalayas lie north over the pass, the Stormholm Isles through the mist off any other coast</small>",
         3200,
       );
     }
@@ -4203,8 +4422,7 @@ function leavePlane() {
   const p = v.mesh.position;
   const out =
     realm === "isle"
-      ? p.x < ISLE.x0 + 20 ||
-        Math.max(Math.abs(p.x - ISLE.x), Math.abs(p.z - ISLE.z)) > ISLE.ext - 20
+      ? Math.max(Math.abs(p.x - ISLE.x), Math.abs(p.z - ISLE.z)) > ISLE.ext - 20
       : realm
     ? Math.max(Math.abs(p.x - HIM.x), Math.abs(p.z - HIM.z)) > HIM.walk - 20
     : p.x < WORLD.x0 + 4 ||
@@ -5000,7 +5218,7 @@ function clampToWorld() {
   if (home) return;
   if (realm === "isle") {
     // (on foot — or swimming — out in the isles: take a boat or a plane home)
-    pos.x = clamp(pos.x, ISLE.x0 + 10, ISLE.x + ISLE.ext - 10);
+    pos.x = clamp(pos.x, ISLE.x - ISLE.ext + 10, ISLE.x + ISLE.ext - 10);
     pos.z = clamp(pos.z, ISLE.z - ISLE.ext + 10, ISLE.z + ISLE.ext - 10);
     return;
   }
@@ -5825,6 +6043,11 @@ function updateCamera(dt) {
     planeCamera(dt);
     return;
   }
+  if (vehicle && vehicle.kind === "dragon") {
+    swingCam = rideT = 0;
+    dragonCamera(dt);
+    return;
+  }
   if (fpActive()) {
     updateFirstPersonCamera(dt);
     return;
@@ -6325,7 +6548,7 @@ const DISTRICTS = {
   ],
   eastsea: [
     "THE GREY SEA",
-    "Keep heading east — the Stormholm Isles lie beyond the mist",
+    "Keep heading out — the Stormholm Isles lie beyond the mist",
   ],
   isles: [
     "THE STORMHOLM ISLES",
@@ -6381,8 +6604,18 @@ function updateSprintTip(dt, walking, running) {
 function updateSound(dt) {
   const boost = !!(keys.ShiftLeft || keys.ShiftRight);
   let veh = null,
-    windSpeed = 0;
-  if (vehicle && vehicle.kind === "plane") {
+    windSpeed = 0,
+    rowing = -1; // (a rowing boat: no engine, the oars splashing — sound.js's swimming loop, quieter)
+  const onDragonNow = !!vehicle && vehicle.kind === "dragon";
+  if (onDragonNow) {
+    // (no engine and no wind on the dragon: just its wing-beats and its
+    // fire — dragon.js)
+  } else if (vehicle && specOf(vehicle).rowed) {
+    const sp = Math.abs(vehicle.speed);
+    if (sp > 0.5 || keys.KeyW || keys.ArrowUp || keys.KeyS || keys.ArrowDown)
+      rowing = clamp(sp / specOf(vehicle).max, 0, 1) * 0.35;
+    windSpeed = sp;
+  } else if (vehicle && vehicle.kind === "plane") {
     const vs = specOf(vehicle);
     veh = {
       name: vs.name,
@@ -6410,7 +6643,7 @@ function updateSound(dt) {
   }
   // up in the mountains the wind never stops (gusting); out in the isles a
   // sea breeze, a gale in a storm
-  if (realm) {
+  if (realm && !onDragonNow) {
     const t = performance.now() / 1000,
       gust = Math.sin(t * 0.37) * Math.sin(t * 0.13 + 1);
     windSpeed = Math.max(
@@ -6432,11 +6665,11 @@ function updateSound(dt) {
       }
     }
   }
-  const swim = swimming && !vehicle && !swing && !zip ? swimMove : -1; // -1 = not in the water
+  const swim = swimming && !vehicle && !swing && !zip ? swimMove : rowing; // -1 = not in the water
   sfx.update(dt, {
     vehicle: veh,
     windSpeed,
-    horn: !!(vehicle && keys.KeyH),
+    horn: !!(veh && keys.KeyH),
     night: state.night,
     inside: !!home || realm,
     traffic: traf,
@@ -6485,6 +6718,10 @@ function updateHud(dt) {
         ? ' · <b style="color:#ff6a55">STALL — nose down, more throttle</b>'
         : "");
   }
+  if (vehicle && vehicle.kind === "dragon" && vehicle.info) {
+    const r = vehicle.info;
+    loc = `On the dragon · Altitude ${Math.round(r.y).toLocaleString()} m · ${r.onGround ? "on the ground" : Math.round(r.agl).toLocaleString() + " m above the ground"}`;
+  }
   if (!loc && !vehicle && aboveGround() > 8 && onGround) loc = "Rooftop";
   if (!loc && !vehicle && swimming)
     loc = "Swimming · <kbd>Space</kbd> climb out";
@@ -6518,7 +6755,7 @@ function updateHud(dt) {
       ? realm === "isle"
         ? "isles"
         : "himalaya"
-      : pos.x > WORLD.x1 + 300
+      : pos.x > WORLD.x1 + 300 || pos.x < WORLD.x0 - 300 || pos.z < WORLD.z0 - 300
         ? "eastsea"
         : seaAt(pos.x, pos.z)
         ? onBridge(pos.x, pos.z) && !vehicleIsBoat()
@@ -6546,6 +6783,13 @@ function updateHud(dt) {
           : "<kbd>W</kbd><kbd>S</kbd> throttle · <kbd>↑</kbd><kbd>↓</kbd> nose up / down · <kbd>A</kbd><kbd>D</kbd> bank" +
             (v.spec.boostK ? " · <kbd>Shift</kbd> afterburner" : "") +
             " · <kbd>E</kbd> eject";
+  } else if (vehicle && vehicle.kind === "dragon") {
+    const r = vehicle.info;
+    pr =
+      r && r.onGround
+        ? "<kbd>Space</kbd> take off · <kbd>W</kbd> fly · <kbd>A</kbd><kbd>D</kbd> turn · <kbd>Left click</kbd> fire · <kbd>R</kbd> roar · <kbd>E</kbd> get down"
+        : "<kbd>W</kbd><kbd>S</kbd> faster / slower · <kbd>A</kbd><kbd>D</kbd> turn · <kbd>Space</kbd> climb · <kbd>Shift</kbd> dive · <kbd>Left click</kbd> fire · <kbd>R</kbd> roar · <kbd>E</kbd> " +
+          (r && r.agl < 9 ? "drop off" : "jump (parachute)");
   } else if (vehicle) pr = "<kbd>E</kbd> Get out";
   else if (swing)
     pr =
@@ -6762,10 +7006,16 @@ function drawMinimap() {
     mctx.closePath();
     mctx.fill();
     mctx.restore();
-    // the Stormholm Isles, out east over the sea: a green island with a peak
-    // (always pinned to the rim: they're kilometres off)
+    // the way to the Stormholm Isles: a green island with a peak, at the
+    // nearest point of the sea mist round the city (pinned to the rim when
+    // it's further off than the map shows)
     {
-      const [ix, iz] = toMap(ISLE.x0 + 200, 0);
+      const gates = [
+        [MIST.e, clamp(pos.z, MIST.s, MIST.n + 2000)],
+        [MIST.w, clamp(pos.z, MIST.s, MIST.n - 1)],
+        [clamp(pos.x, MIST.w, MIST.e), MIST.s],
+      ].sort((a, b) => Math.hypot(a[0] - pos.x, a[1] - pos.z) - Math.hypot(b[0] - pos.x, b[1] - pos.z));
+      const [ix, iz] = toMap(gates[0][0], gates[0][1]);
       let ex = ix - px,
         ez = iz - pz;
       const ed = Math.hypot(ex, ez) || 1,
@@ -6902,7 +7152,7 @@ const navState = {
     return (
       realm ||
       !!chute ||
-      (!!vehicle && (vehicle.kind === "plane" || vehicle.kind === "boat"))
+      (!!vehicle && (vehicle.kind === "plane" || vehicle.kind === "boat" || vehicle.kind === "dragon"))
     );
   },
 };
@@ -7339,29 +7589,96 @@ async function himalayaTransition(entering) {
 }
 
 // ---------------------------------------------------------------- the Stormholm Isles
-// Out east past London, over open sea, a bank of mist hangs across the way
-// (thickest on the line x = ISLE.x0). Sail or fly into it and the isles
-// (isles.js) are switched on under the white — the first time behind a
-// loading screen while they're raised — and the town is put to sleep; head
-// back west through it and the reverse. On foot (or swimming) you can't
-// cross: it's a boat or a plane.
-const ISLE_IN = ISLE.x0 + 120,
-  ISLE_OUT = ISLE.x0 - 60;
+// A bank of sea mist rings the city's seas ~650 m off its west, south and
+// east coasts (realm.js MIST; north is the pass to the Himalayas). Sail or
+// fly into it and you come out of it into the isles (isles.js), off their
+// matching coast: east out of the city brings you in off their west coast
+// (Ravensvik's), west out of it off their east coast, south out of it down
+// onto their north coast. Their banks (isleGen.js GATE) follow the coasts a
+// few hundred metres out, so the islands are close ahead; out through any
+// of them takes you back. You're carried across under the thickest of the
+// white — the first time behind a loading screen while the isles are
+// raised — and the town is put to sleep while you're out there. On foot (or
+// swimming) you can't cross: it's a boat or a plane.
 let isleBusy = false,
   isleMist = 0,
   mistShown = -1;
+const MIST_CROSS = 90; // (how far into the bank you go before you're carried through)
 setThunderHandler((dist, ang) => {
   if (realm !== "isle") return;
   sfx.explosion(clamp(dist / 14, 70, 245), 0.55, Math.sin(ang - yaw));
   shake = Math.max(shake, dist < 1500 ? 0.12 : 0.05);
 });
+// how far past each bank of mist you are (negative: short of it) — in the
+// city: e / w / s; out in the isles: w / e / n
+function mistPast(x, z) {
+  if (realm === "isle") return gatePast(x - ISLE.x, z - ISLE.z);
+  return { e: x - MIST.e, w: z < MIST.n ? MIST.w - x : -1e9, s: MIST.s - z };
+}
+// Where you come out: the city's coasts are squeezed onto the stretches of
+// the isles' coasts nearest their villages (and the other way back).
+const ISLE_V = (z) => clamp(-1750 + (z - 640) * 0.3, -2600, -1200), // city z → isle v (west / east banks)
+  CITY_Z = (v) => clamp(640 + (v + 1750) / 0.3, MIST.s + 300, MIST.n - 60),
+  ISLE_U = (x) => clamp(250 + x * 0.3, -900, 1200), // city x → isle u (north bank: the Myrkfjord's mouth)
+  CITY_X = (u) => clamp((u - 250) / 0.3, MIST.w + 300, MIST.e - 300);
+// Carry the boat or plane you're in (and you, and the camera) through the
+// mist: from `s` metres past the bank on `side` to as far short of the
+// matching bank on the other side, so the white is just as thick there.
+function throughMist(entering, side, s) {
+  const v = vehicle,
+    p = v.mesh.position;
+  let x, z;
+  if (entering) {
+    if (side === "s") {
+      const u = ISLE_U(p.x);
+      x = ISLE.x + u;
+      z = ISLE.z + gateLine("n", u) - s;
+    } else {
+      const iv = ISLE_V(p.z);
+      x = ISLE.x + (side === "e" ? gateLine("w", iv) + s : gateLine("e", iv) - s);
+      z = ISLE.z + iv;
+    }
+  } else if (side === "n") {
+    x = CITY_X(p.x - ISLE.x);
+    z = MIST.s + s;
+  } else {
+    x = side === "w" ? MIST.e - s : MIST.w + s;
+    z = CITY_Z(p.z - ISLE.z);
+  }
+  // a plane comes out high enough to clear whatever's ahead
+  let dy = 0;
+  if (v.kind === "plane" && !v.onGround) {
+    const h = v.heading,
+      r = entering ? "isle" : false;
+    let top = -1e9;
+    for (let d = 0; d <= 1500; d += 100)
+      for (const sd of [-150, 0, 150])
+        top = Math.max(top, planeGround(x + Math.sin(h) * d + Math.cos(h) * sd, z + Math.cos(h) * d - Math.sin(h) * sd, r).y);
+    dy = Math.max(0, top + 60 - p.y);
+  }
+  const dx = x - p.x,
+    dz = z - p.z;
+  for (const q of [p, pos, lastPos, camera.position, camBase, camTarget]) {
+    q.x += dx;
+    q.y += dy;
+    q.z += dz;
+  }
+}
 function updateIsleCrossing(cloudK) {
   // the mist: how deep in it you are (and inside a cloud bank, out in the isles)
-  const d = Math.abs(pos.x - (ISLE.x0 + 30));
-  isleMist =
-    !home && realm !== "him" && Math.abs(pos.z - ISLE.z) < ISLE.ext + 1500
-      ? 1 - smooth(70, 650, d)
-      : 0;
+  const crossing = !!vehicle && (vehicle.kind === "boat" || vehicle.kind === "plane");
+  const past = crossing && !home && realm !== "him" ? mistPast(pos.x, pos.z) : null;
+  let side = null,
+    sMax = -1e9;
+  isleMist = 0;
+  if (past)
+    for (const k in past) {
+      isleMist = Math.max(isleMist, 1 - smooth(50, 300, Math.abs(past[k])));
+      if (past[k] > sMax) {
+        sMax = past[k];
+        side = k;
+      }
+    }
   if (!planeRealmBusy && realm !== "him") {
     const k = Math.round(Math.max(isleMist * 0.93, cloudK * 0.88) * 50) / 50;
     if (k !== mistShown) {
@@ -7372,12 +7689,10 @@ function updateIsleCrossing(cloudK) {
       cloudEl.style.opacity = String(k);
     }
   }
-  if (isleBusy || planeRealmBusy || homeBusy || playerDead || home) return;
-  const crossing = !!vehicle && (vehicle.kind === "boat" || vehicle.kind === "plane");
-  if (!realm && crossing && pos.x > ISLE_IN) isleSwitch(true);
-  else if (realm === "isle" && crossing && pos.x < ISLE_OUT) isleSwitch(false);
+  if (isleBusy || planeRealmBusy || homeBusy || playerDead || home || !past) return;
+  if (sMax > MIST_CROSS) isleSwitch(!realm, side);
 }
-async function isleSwitch(entering) {
+async function isleSwitch(entering, side) {
   isleBusy = true;
   const build = entering && !islesBuilt();
   if (build) {
@@ -7405,6 +7720,12 @@ async function isleSwitch(entering) {
     }
   }
   if (bigMapOpen) toggleBigMap(false);
+  // (still in the boat or plane, and still in the mist: through it — how far
+  // past the bank is measured again, as you may have drifted while they rose)
+  if (vehicle && (vehicle.kind === "boat" || vehicle.kind === "plane")) {
+    const past = mistPast(pos.x, pos.z);
+    throughMist(entering, side, clamp(past[side], MIST_CROSS, 250)); // (capped: a long frame mustn't throw you far out of it)
+  }
   if (entering) enterIsles();
   else leaveIsles();
   sleepCity(entering, ISLE);
@@ -7437,8 +7758,14 @@ async function isleSwitch(entering) {
   }
   toast(
     entering
-      ? "THE STORMHOLM ISLES<small>Ravensvik's harbour is on Eldholm's west coast, past the Giant's Gate · <kbd>O</kbd> storm · <kbd>P</kbd> cinematic grade · <kbd>M</kbd> map</small>"
-      : "HOMEWARD<small>Out of the mist — London lies to the west</small>",
+      ? `THE STORMHOLM ISLES<small>${
+          side === "e"
+            ? "Ravensvik's harbour is dead ahead on Eldholm's west coast, past the Giant's Gate"
+            : side === "w"
+              ? "Eldholm's east coast — Silverby lies up the Silverfjord; Ravensvik is round on the west coast"
+              : "Eldholm's north coast — the Myrkfjord opens ahead; Ravensvik is round on the west coast"
+        } · <kbd>O</kbd> storm · <kbd>P</kbd> cinematic grade · <kbd>M</kbd> map</small>`
+      : "HOMEWARD<small>Out of the mist — the city's coast is just ahead</small>",
     6500,
   );
   isleBusy = false;
@@ -7705,6 +8032,7 @@ engine.runRenderLoop(() => {
       if (atExit(pos.x, pos.z)) homeTransition(false);
     } else if (vehicle) {
       if (vehicle.kind === "plane") leavePlane();
+      else if (vehicle.kind === "dragon") leaveDragon();
       else exitVehicle(true);
     } else if (downTimer <= 0) {
       const u = nearestUsable();
@@ -7806,7 +8134,8 @@ engine.runRenderLoop(() => {
   if (!home)
     updateWildlife(dt, {
       pos:
-        vehicle && vehicle.kind === "plane" && !vehicle.onGround
+        (vehicle && vehicle.kind === "plane" && !vehicle.onGround) ||
+        (vehicle && vehicle.kind === "dragon" && vehicle.info && !vehicle.info.onGround)
           ? SKY_POS
           : pos,
       vehicle,

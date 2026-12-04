@@ -1,0 +1,813 @@
+// dragon.js — dragons over the Stormholm Isles, and the one you can ride.
+//
+// The model is models/dragon.glb: a rigged black dragon, converted from
+// models/dragon/"Dragon 2.5_fbx.fbx" (vertices welded, one material, the
+// UVs turned the glTF way up). Its animations were Blender Game Engine
+// logic, so none came with it: everything it does is posed here, bone by
+// bone — the wing-beat (a wave from the shoulder out to the fingers, the
+// wings swept back a little on the upstroke), long glides on held wings,
+// the legs tucked up, the tail swinging, the head turning into its turns
+// and the jaw opening when it roars. Its skin is models/dragon/textures/
+// Dragon_ground_color.jpg, on the model's second UV set.
+//
+// Two wild ones wander the isles: circling the peaks, running down the
+// fjords, passing low over the villages (the villagers scatter), climbing on
+// beating wings and gliding down. Now and then one roars.
+//
+// The third is tame: it waits by Ravensvik, standing on all fours with its
+// wings folded, and you can climb on (E) and fly it — see rideDragon. Let it
+// go in the air and it flies home and lands where it stood; leave it on the
+// ground somewhere and it waits there a while, then flies home.
+//
+// Bones are posed in the model's own (glTF) space, as in hero.js: a turn
+// about a model axis through a bone's pivot is that axis taken into the
+// parent's rest frame, applied before the bone's rest rotation. The feet
+// hang off the armature (they were Blender IK targets), so each is swung
+// round the same hip / shoulder as its leg.
+import { scene, angDiff, addSolidR, removeSolid } from "./engine.js";
+import { ISLE } from "./realm.js";
+import { isleGround, gatePast, PEAKS, SETTLEMENTS, FJORDS, ARCHES } from "./isleGen.js";
+import { Q, qmul, qinv, qaxis, rotate, importGlb } from "./hero.js";
+import { folkScare } from "./isleFolk.js";
+import * as sfx from "./sound.js";
+
+export const DRAGON = {
+  url: "models/dragon.glb",
+  skin: "models/dragon/textures/Dragon_ground_color.jpg",
+  count: 2, // wild ones (and the tame one besides)
+  span: 26, // m, wingtip to wingtip
+  speed: [27, 44], // m/s: climbing on beating wings … diving on a glide
+  beat: 0.62, // wing-beats a second
+  roar: [22, 55], // s between roars (whichever dragon is nearest)
+  hear: 1400, // m: a roar carries this far
+  shown: 4200, // m: further off than this, not drawn
+  posed: 1600, // m: further off than this the bones aren't moved (too small to see)
+  // the one you ride
+  ride: {
+    cruise: 34, // m/s: what it settles to with nothing pressed
+    max: 50, // m/s: beating hard (W held)
+    dive: 66, // m/s: in a dive (Shift)
+    climb: 12, // m/s up (Space)
+    sink: 17, // m/s down (Shift)
+    turn: [1.2, 0.72], // rad/s: hovering … flat out
+    ceiling: 1500, // m
+    land: 15, // m/s: slower than this it can touch down
+    wait: 40, // s: left on the ground away from home (and you far off), it flies back
+  },
+};
+// (glTF units: the wingspan; the middle of the body, which it turns about;
+// how high that is over its feet when it stands; where a rider sits)
+const MODEL_SPAN = 151.4,
+  MODEL_MID = [0, 16, -8],
+  MODEL_STAND = 16.2,
+  MODEL_SEAT = [0, 19.4, -3];
+const B = BABYLON;
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+const S_ = DRAGON.span / MODEL_SPAN;
+const STAND = MODEL_STAND * S_; // m: body middle over the ground, standing
+// where the rider sits, in the dragon's own frame (metres, +z ahead)
+export const DRAGON_SEAT = [0, (MODEL_SEAT[1] - MODEL_MID[1]) * S_, (MODEL_SEAT[2] - MODEL_MID[2]) * S_];
+
+// ---------------------------------------------------------------- the rig
+// Every bone it moves, with its rest pose and the model's three axes as seen
+// from its parent (so a turn "about the model's x" is one quaternion).
+function readRig(root) {
+  const nodes = root.getChildTransformNodes(false),
+    by = {};
+  for (const n of nodes) by[n.name] = n;
+  // each node's frame in model space, in the rest pose
+  const F = new Map();
+  const frame = (n) => {
+    if (F.has(n)) return F.get(n);
+    const p = n.parent && n.parent !== root ? frame(n.parent) : { R: Q(), P: [0, 0, 0], S: 1 };
+    const q = n.rotationQuaternion,
+      lq = q ? [q.x, q.y, q.z, q.w] : Q();
+    const v = rotate(p.R, n.position.x * p.S, n.position.y * p.S, n.position.z * p.S, [0, 0, 0]);
+    const f = { R: qmul(p.R, lq, Q()), P: [p.P[0] + v[0], p.P[1] + v[1], p.P[2] + v[2]], S: p.S * n.scaling.x };
+    F.set(n, f);
+    return f;
+  };
+  const bones = {};
+  const bone = (name) => {
+    const n = by[name];
+    if (!n) return null;
+    if (bones[name]) return bones[name];
+    if (!n.rotationQuaternion) n.rotationQuaternion = B.Quaternion.FromEulerVector(n.rotation);
+    const q = n.rotationQuaternion;
+    const p = n.parent && n.parent !== root ? frame(n.parent) : { R: Q(), P: [0, 0, 0], S: 1 };
+    const inv = qinv(p.R, Q());
+    const b = {
+      n,
+      rest: [q.x, q.y, q.z, q.w],
+      restP: [n.position.x, n.position.y, n.position.z],
+      ax: [rotate(inv, 1, 0, 0, [0, 0, 0]), rotate(inv, 0, 1, 0, [0, 0, 0]), rotate(inv, 0, 0, 1, [0, 0, 0])],
+      parent: p,
+      at: frame(n).P,
+    };
+    bones[name] = b;
+    return b;
+  };
+  return { by, bone, frame };
+}
+const _d = Q(),
+  _t = Q(),
+  _o = Q(),
+  _v = [0, 0, 0];
+// turn bone b by rx, ry, rz (radians) about the model's x, y, z through its pivot
+function pose(b, rx, ry, rz) {
+  if (!b) return;
+  qaxis(b.ax[1][0], b.ax[1][1], b.ax[1][2], ry, _d);
+  qmul(_d, qaxis(b.ax[2][0], b.ax[2][1], b.ax[2][2], rz, _t), _d);
+  qmul(_d, qaxis(b.ax[0][0], b.ax[0][1], b.ax[0][2], rx, _t), _d);
+  qmul(_d, b.rest, _o);
+  b.n.rotationQuaternion.set(_o[0], _o[1], _o[2], _o[3]);
+}
+// swing bone b (and everything on it) by rx about the model's x through the
+// model-space point c — for the feet, which aren't children of their legs
+function swing(b, c, rx) {
+  if (!b) return;
+  const p = b.parent,
+    inv = qinv(p.R, Q());
+  const pc = rotate(inv, (c[0] - p.P[0]) / p.S, (c[1] - p.P[1]) / p.S, (c[2] - p.P[2]) / p.S, [0, 0, 0]);
+  qaxis(b.ax[0][0], b.ax[0][1], b.ax[0][2], rx, _d);
+  rotate(_d, b.restP[0] - pc[0], b.restP[1] - pc[1], b.restP[2] - pc[2], _v);
+  b.n.position.set(pc[0] + _v[0], pc[1] + _v[1], pc[2] + _v[2]);
+  qmul(_d, b.rest, _o);
+  b.n.rotationQuaternion.set(_o[0], _o[1], _o[2], _o[3]);
+}
+// The wings folded, for standing on the ground: turns (about the model's y,
+// then z) of each wing bone. Found by a search that kept every joint of the
+// folded wing beside or above the body (never across it, never under the
+// ground), and checked on the skin: almost no triangle is stretched. The
+// elbows stand up over the back; the long fingers run back along the flanks
+// to the tail.
+const FOLD = {
+  f1: [[0.25, 1.23], [0.25, 0.46], [-0.52, 0.37]], // w1 w4 w7
+  f2: [[0.89, -0.54], [0.53, 0], [0.58, 0]], // w2 w5 w8
+  f3: [[0.06, 0], [-0.13, 0], [0.3, 0], [-0.35, 0]], // w3 w6 w9 w3_001
+};
+
+// ---------------------------------------------------------------- where they go
+// Places to make for (world x, z; y: how high to pass over them, metres
+// above the sea). Peaks are circled for a while; the rest are flown through.
+const WAYS = [];
+function setupWays() {
+  WAYS.length = 0;
+  const add = (u, v, y, circle = 0) => WAYS.push({ x: ISLE.x + u, z: ISLE.z + v, y, circle });
+  for (const p of PEAKS) if (p.name) add(p.u, p.v, isleGround(p.u, p.v) + 170, 420 + p.r * 0.25);
+  for (const s of SETTLEMENTS) add(s.u, s.v, isleGround(s.u, s.v) + 85);
+  for (const f of FJORDS) {
+    const m = f.pts[Math.floor(f.pts.length / 2)];
+    add(m[0], m[1], 70);
+    add(f.pts[0][0], f.pts[0][1], 60);
+  }
+  for (const a of ARCHES) if (a.name) add(a.u, a.v, a.top + 70);
+  // and out over the sea round the coasts
+  for (const [u, v] of [[-4300, -1500], [-3900, 3600], [600, -3900], [4800, -1000], [2200, 4300], [-2200, -3600]]) add(u, v, 90);
+}
+
+// ---------------------------------------------------------------- building them
+const dragons = [];
+let tame = null,
+  roarT = 30,
+  t0 = 0;
+export const dragonsBuilt = () => dragons.length + (tame ? 1 : 0);
+// parent: the isles' root (switched off with them); perch: where the tame one
+// waits ({ x, z, h }, world), or null for none
+export async function buildDragons(parent, perch = null) {
+  setupWays();
+  let mat = null;
+  const n = DRAGON.count + (perch ? 1 : 0);
+  for (let i = 0; i < n; i++) {
+    const res = await importGlb(DRAGON.url, scene);
+    if (!res) {
+      console.info(`No ${DRAGON.url}: no dragons over the isles.`);
+      return 0;
+    }
+    if (!mat) {
+      mat = new B.StandardMaterial("dragonM", scene);
+      const tex = new B.Texture(DRAGON.skin, scene, false, false); // (the glTF way up, as the loader's own)
+      tex.coordinatesIndex = 1;
+      mat.diffuseTexture = tex;
+      mat.specularColor = new B.Color3(0.14, 0.13, 0.12);
+      mat.specularPower = 24;
+      mat.backFaceCulling = false; // (the wing membranes are single sheets)
+      mat.twoSidedLighting = true;
+    }
+    for (const g of res.animationGroups) g.dispose();
+    const root = res.meshes[0];
+    const holder = new B.TransformNode("dragon" + i, scene);
+    holder.parent = parent;
+    holder.rotationQuaternion = new B.Quaternion();
+    root.parent = holder;
+    root.rotationQuaternion = new B.Quaternion();
+    root.scaling.set(-S_, S_, S_); // (glTF is right-handed: mirrored left-right)
+    root.position.set(MODEL_MID[0] * S_, -MODEL_MID[1] * S_, -MODEL_MID[2] * S_);
+    const skinned = root.getChildMeshes(false);
+    for (const m of skinned) {
+      if (m.material && m.material !== mat) m.material.dispose(false, true);
+      m.material = mat;
+      m.isPickable = false;
+      m.alwaysSelectAsActiveMesh = true; // (its box doesn't follow the wings)
+    }
+    // The feet, the eye and head targets and a few helpers hang straight off
+    // the armature node, which the skinned mesh also hangs off. Babylon makes
+    // that node their parent *bone* as well, so its turn (and the model's
+    // scale) went into their skinning twice: the toes were drawn metres
+    // under the body. As root bones they skin like the rest.
+    for (const m of skinned) {
+      const sk = m.skeleton;
+      if (!sk) continue;
+      for (const b of sk.bones) {
+        const tn = b.getTransformNode();
+        if (b.getParent() && tn && (tn.parent === m.parent || tn.parent === root)) b.setParent(null);
+      }
+    }
+    const rig = readRig(root);
+    const side = (k) => ({
+      k,
+      root: rig.bone(`w_C_${k}`),
+      f1: ["w1", "w4", "w7"].map((w) => rig.bone(`${w}_${k}`)),
+      f2: ["w2", "w5", "w8"].map((w) => rig.bone(`${w}_${k}`)),
+      f3: ["w3", "w6", "w9", `w3_${k}001`].map((w) => rig.bone(w.includes("_") ? w : `${w}_${k}`)),
+    });
+    const d = {
+      holder,
+      root,
+      rig,
+      wings: [side("L"), side("R")],
+      tail: ["tail_1", "tail_2", "tail_3", "ik_ACT_tail_5"].map((nm) => rig.bone(nm)),
+      neck: ["ACT_neck_4", "ACT_neck_3", "ACT_neck_2", "ACT_neck_1"].map((nm) => rig.bone(nm)),
+      jaw: rig.bone("Bone"),
+      // flying: where, which way, how fast
+      x: 0,
+      y: 0,
+      z: 0,
+      h: 0,
+      vy: 0,
+      pitch: 0,
+      bank: 0,
+      turn: 0,
+      speed: 32,
+      way: null,
+      wayT: 0,
+      circA: 0,
+      phase: Math.random() * 6.28,
+      amp: 0.6, // how hard the wings beat (0: held out, gliding)
+      beatK: 1, // (faster beats when hovering)
+      flapping: true,
+      cycleT: 6 + Math.random() * 6,
+      jawOpen: 0,
+      roaring: 0,
+      fold: 0, // 1: wings folded (standing)
+      tuck: 1, // 1: legs drawn up (flying)
+      tuckShown: -1,
+      look: 0, // (standing: where the head is turned)
+      lookT: 0,
+      lookTo: 0,
+      shown: true,
+      posed: true,
+    };
+    tuckLegs(d);
+    if (i < DRAGON.count) {
+      // start somewhere over the isles, well apart
+      const w = WAYS[(i * 7 + 3) % WAYS.length];
+      d.x = w.x + (i ? 600 : -600);
+      d.z = w.z;
+      d.y = Math.max(w.y, isleGround(d.x - ISLE.x, d.z - ISLE.z) + 150);
+      d.h = Math.random() * 6.28;
+      pickWay(d);
+      dragons.push(d);
+    } else {
+      // the tame one: standing at its perch
+      tame = d;
+      d.perch = { x: perch.x, z: perch.z, h: perch.h };
+      d.mode = "perched"; // perched · ridden · home (flying back to its perch)
+      d.x = perch.x;
+      d.z = perch.z;
+      d.h = perch.h;
+      d.speed = 0;
+      d.amp = 0;
+      d.fold = 1;
+      d.tuck = 0;
+      d.onGround = true;
+      d.idleT = 0;
+      d.solid = null;
+      steer(d, 0, NO_KEYS);
+      tuckLegs(d);
+      animate(d, 0, 0); // (wings folded from the start, even before you're near)
+      setSolid(d, true);
+    }
+  }
+  return dragonsBuilt();
+}
+// in flight the legs are drawn up (k = 1): back legs swept back, front ones
+// folded under; k = 0: standing on them
+function tuckLegs(d) {
+  const { bone } = d.rig,
+    k = d.tuck;
+  d.tuckShown = k;
+  for (const s of ["L", "R"]) {
+    const thigh = bone(`Oberschenkel_${s}`),
+      arm = bone(`upper_arm_${s}`);
+    if (thigh) {
+      pose(thigh, 0.95 * k, 0, 0);
+      swing(bone(`back_food_${s}`), thigh.at, 0.95 * k);
+    }
+    if (arm) {
+      pose(arm, 0.6 * k, 0, 0);
+      swing(bone(`Hand_${s}`), arm.at, 0.6 * k);
+    }
+  }
+}
+function pickWay(d) {
+  let w;
+  do w = WAYS[Math.floor(Math.random() * WAYS.length)];
+  while (w === d.way && WAYS.length > 1);
+  d.way = w;
+  d.wayT = w.circle ? 25 + Math.random() * 25 : 0;
+  d.circA = Math.atan2(d.x - w.x, d.z - w.z);
+}
+
+// ---------------------------------------------------------------- flying (the wild ones)
+const ground = (x, z) => Math.max(0, isleGround(x - ISLE.x, z - ISLE.z));
+function fly(d, dt) {
+  const w = d.way;
+  // where to steer for: the place itself, or round it (a peak: circled for a while)
+  let tx = w.x,
+    tz = w.z;
+  const dist = Math.hypot(w.x - d.x, w.z - d.z);
+  if (w.circle && dist < w.circle * 1.6) {
+    d.circA += (d.speed / w.circle) * dt;
+    tx = w.x + Math.sin(d.circA + 0.5) * w.circle;
+    tz = w.z + Math.cos(d.circA + 0.5) * w.circle;
+    if ((d.wayT -= dt) < 0) pickWay(d);
+  } else if (!w.circle && dist < 220) pickWay(d);
+  // (out past the islands: back in toward the middle)
+  if (Math.abs(d.x - ISLE.x) > ISLE.ext - 900 || Math.abs(d.z - ISLE.z) > ISLE.ext - 900) {
+    tx = ISLE.x;
+    tz = ISLE.z;
+  }
+  const want = Math.atan2(tx - d.x, tz - d.z);
+  const turnT = clamp(angDiff(want, d.h) * 0.7, -0.42, 0.42);
+  d.turn += (turnT - d.turn) * Math.min(1, dt * 1.5);
+  d.h += d.turn * dt;
+  // height: the place's, and always well clear of the land ahead
+  let wantY = w.y;
+  const sx = Math.sin(d.h),
+    sz = Math.cos(d.h);
+  // (looking further ahead the faster it's going: cliffs come up quickly)
+  for (const a of [0, 60, 140, 260, 420, 650]) wantY = Math.max(wantY, ground(d.x + sx * a * (d.speed / 32), d.z + sz * a * (d.speed / 32)) + (a < 150 ? 90 : 75));
+  // a wall of rock right ahead: climb hard (beating), and ease off the speed
+  const gap = wantY - d.y;
+  const vyT = clamp(gap * 0.25, -13, gap > 40 ? 16 : 9);
+  d.vy += (vyT - d.vy) * Math.min(1, dt * (gap > 40 ? 1.8 : 0.9));
+  // wings: beat when climbing (or slow), glide when coming down; on the level,
+  // a spell of beating, then a long glide
+  if ((d.cycleT -= dt) < 0) {
+    d.flapping = !d.flapping;
+    d.cycleT = d.flapping ? 4 + Math.random() * 4 : 6 + Math.random() * 8;
+  }
+  const beat = d.vy > 2.5 || d.speed < DRAGON.speed[0] + 2 || (d.flapping && d.vy > -3);
+  const ampT = beat ? (d.vy > 4 ? 0.75 : 0.58) : 0;
+  d.amp += (ampT - d.amp) * Math.min(1, dt * (ampT > d.amp ? 1.6 : 0.9));
+  d.phase += dt * Math.PI * 2 * DRAGON.beat * (0.35 + 0.65 * Math.min(1, d.amp / 0.5));
+  // speed: picks up gliding down, drops climbing
+  const spT = clamp(34 - d.vy * 1.4 - d.amp * 4, DRAGON.speed[0], DRAGON.speed[1]);
+  d.speed += (spT - d.speed) * Math.min(1, dt * 0.4);
+  d.pitch = Math.atan2(d.vy, d.speed);
+  d.bank += (-d.turn * 1.5 - d.bank) * Math.min(1, dt * 2);
+  const ch = Math.cos(d.pitch);
+  d.x += sx * d.speed * ch * dt;
+  d.z += sz * d.speed * ch * dt;
+  d.y += d.vy * dt;
+  // (the body rises a little on each downstroke)
+  const bob = -Math.sin(d.phase + 0.6) * d.amp * 0.9;
+  d.holder.position.set(d.x, d.y + bob, d.z);
+  B.Quaternion.RotationYawPitchRollToRef(d.h, -d.pitch, d.bank, d.holder.rotationQuaternion);
+}
+
+// ---------------------------------------------------------------- flying (the tame one)
+// K: which way it's being told to go ({ fwd, back, left, right, up, down },
+// from your keys, or from homeKeys when it's flying itself home).
+// It can hover (beating hard, the body tipped up), so there's no stalling;
+// slow enough over dry land and coming down, it lands; faster, it skims the
+// ground or the sea and won't go through it. Out by the sea mist it turns
+// back (a dragon won't fly into it): the return value says so.
+const NO_KEYS = {};
+function steer(d, dt, K) {
+  const R = DRAGON.ride;
+  const sx = Math.sin(d.h),
+    sz = Math.cos(d.h);
+  let mist = false;
+  if (d.onGround) {
+    // standing: turning on the spot; up / forward: off it goes
+    const tT = ((K.right ? 1 : 0) - (K.left ? 1 : 0)) * 0.75;
+    d.turn += (tT - d.turn) * Math.min(1, dt * 4);
+    d.h += d.turn * dt;
+    d.speed = 0;
+    d.vy = 0;
+    if (K.up || K.fwd) {
+      d.onGround = false;
+      d.vy = K.up ? 10 : 6;
+      d.speed = K.fwd ? 12 : 0;
+      d.amp = 0.75; // (a great downstroke to lift off)
+      d.phase = -Math.PI / 2;
+      setSolid(d, false);
+    }
+  } else {
+    const sp = d.speed;
+    // speed: W beats harder, S holds back (down to a hover); left alone it
+    // settles back toward an easy cruise (or keeps hovering)
+    if (K.fwd) d.speed = Math.min(R.max, sp + 10 * dt);
+    else if (K.back) d.speed = Math.max(0, sp - 14 * dt);
+    else if (sp > R.cruise) d.speed = Math.max(R.cruise, sp - 3 * dt);
+    else if (sp > 8) d.speed = Math.min(R.cruise, sp + 2 * dt);
+    // up and down: Space climbs, Shift dives (faster the steeper)
+    const vyT = K.up ? R.climb : K.down ? -R.sink : 0;
+    d.vy += (vyT - d.vy) * Math.min(1, dt * 2.2);
+    if (d.vy < -5 && d.speed > 8) d.speed = Math.min(R.dive, d.speed - d.vy * 0.45 * dt);
+    if (d.vy > 4 && d.speed > 22) d.speed -= 2.5 * dt;
+    // turning: tighter when slow
+    const rate = R.turn[0] + (R.turn[1] - R.turn[0]) * clamp(d.speed / R.max, 0, 1);
+    let tT = ((K.right ? 1 : 0) - (K.left ? 1 : 0)) * rate;
+    // out by the mist (or past the outer islets to the south): back round
+    // toward the middle of the isles, and no further out
+    const u = d.x - ISLE.x,
+      v = d.z - ISLE.z,
+      gp = gatePast(u, v);
+    const out = Math.max(gp.w, gp.e, gp.n, -(v + ISLE.ext - 1000));
+    if (out > -380) {
+      mist = true;
+      const home = Math.atan2(-u, -v);
+      tT = clamp(angDiff(home, d.h) * 2, -R.turn[0], R.turn[0]);
+      d.speed = Math.min(d.speed, 26);
+      if (out > -140) {
+        // (pushed back in toward the middle: never through)
+        const l = Math.hypot(u, v) || 1,
+          k = Math.min(out + 140, 30 * dt + 2);
+        d.x -= (u / l) * k;
+        d.z -= (v / l) * k;
+      }
+    }
+    d.turn += (tT - d.turn) * Math.min(1, dt * 3);
+    d.h += d.turn * dt;
+    const ch = Math.cos(Math.atan2(d.vy, Math.max(d.speed, 1)));
+    d.x += Math.sin(d.h) * d.speed * ch * dt;
+    d.z += Math.cos(d.h) * d.speed * ch * dt;
+    d.y += d.vy * dt;
+    d.y = Math.min(d.y, R.ceiling);
+    // the ground (or the sea): land on it, or skim it
+    const raw = isleGround(d.x - ISLE.x, d.z - ISLE.z),
+      g = Math.max(0, raw);
+    const floor = g + STAND + (raw < 0.8 ? 1.2 : 0); // (over the water: feet just clear of it)
+    if (d.y <= floor) {
+      if (raw >= 0.8 && d.speed < R.land && !K.up) {
+        d.onGround = true;
+        d.speed = 0;
+        d.turn *= 0.3;
+        if (dt > 0 && d.vy < -6) sfx.bump(Math.min(10, -d.vy * 0.6), "wall");
+        d.vy = 0;
+      } else {
+        d.y = floor;
+        if (d.vy < 0) d.vy = 0;
+      }
+    }
+  }
+  // the body: standing, it follows the slope (front feet to hind); flying,
+  // nose up as it climbs, tipped right up when hovering, banked into turns
+  let pitchT, bankT;
+  if (d.onGround) {
+    const gF = ground(d.x + sx * 3.1, d.z + sz * 3.1),
+      gB = ground(d.x - sx * 1.4, d.z - sz * 1.4),
+      gC = ground(d.x, d.z);
+    d.y = Math.max(gC, (gF + gB) / 2) + STAND;
+    pitchT = clamp(Math.atan2(gF - gB, 4.5), -0.3, 0.3);
+    bankT = 0;
+  } else {
+    pitchT = Math.atan2(d.vy, Math.max(d.speed, 10)) * 0.85 + 0.32 * (1 - Math.min(1, d.speed / 16));
+    bankT = -d.turn * clamp(d.speed / 26, 0.25, 1.3);
+  }
+  const kp = Math.min(1, dt * 3);
+  d.pitch += (pitchT - d.pitch) * kp;
+  d.bank += (bankT - d.bank) * kp;
+  // the wings: folded on the ground; beating hard to hover or climb; steady
+  // while pushing on; spells of gliding when cruising; held out in a dive
+  let ampT = 0,
+    beatK = 1;
+  if (!d.onGround) {
+    if ((d.cycleT -= dt) < 0) {
+      d.flapping = !d.flapping;
+      d.cycleT = d.flapping ? 3 + Math.random() * 3 : 4 + Math.random() * 5;
+    }
+    if (d.speed < 12) {
+      ampT = 0.72;
+      beatK = 1.55;
+    } else if (d.vy > 3) {
+      ampT = 0.75;
+      beatK = 1.15;
+    } else if (d.vy < -4) ampT = 0;
+    else if (K.fwd) ampT = 0.6;
+    else ampT = d.flapping ? 0.5 : 0;
+  }
+  d.amp += (ampT - d.amp) * Math.min(1, dt * (ampT > d.amp ? 2.2 : 1.1));
+  d.beatK += (beatK - d.beatK) * Math.min(1, dt * 2);
+  d.phase += dt * Math.PI * 2 * DRAGON.beat * d.beatK * (0.35 + 0.65 * Math.min(1, d.amp / 0.5));
+  // wings fold once it's down (and open at once to take off); legs come down
+  // for landing — low and slow — and go up once it's away
+  const agl = d.y - ground(d.x, d.z) - STAND;
+  d.fold += ((d.onGround ? 1 : 0) - d.fold) * Math.min(1, dt * (d.onGround ? 1.3 : 4));
+  const legsDown = d.onGround || (agl < 14 && d.speed < 18);
+  d.tuck += ((legsDown ? 0 : 1) - d.tuck) * Math.min(1, dt * 1.6);
+  const bob = d.onGround ? Math.sin(t0 * 1.3) * 0.03 : -Math.sin(d.phase + 0.6) * d.amp * 0.9;
+  d.holder.position.set(d.x, d.y + bob, d.z);
+  B.Quaternion.RotationYawPitchRollToRef(d.h, -d.pitch, d.bank, d.holder.rotationQuaternion);
+  return { x: d.x, y: d.y, z: d.z, h: d.h, pitch: d.pitch, speed: d.speed, vy: d.vy, onGround: !!d.onGround, agl: Math.max(0, agl), mist };
+}
+// standing still: a solid body to walk round (not when it's flying)
+function setSolid(d, on) {
+  if (d.solid) {
+    removeSolid(d.solid);
+    d.solid = null;
+  }
+  if (!on) return;
+  const sx = Math.sin(d.h),
+    sz = Math.cos(d.h),
+    g = ground(d.x, d.z);
+  d.solid = addSolidR(d.x + sx * 0.9, d.z + sz * 0.9, d.h, 1.3, 4.6, g - 1, g + 3.6);
+}
+// Flying itself home: up clear of the land, across to its perch, down onto it.
+function homeKeys(d) {
+  const p = d.perch,
+    dx = p.x - d.x,
+    dz = p.z - d.z,
+    dist = Math.hypot(dx, dz);
+  const K = {};
+  const want = Math.atan2(dx, dz),
+    off = angDiff(want, d.h);
+  if (dist > 25) {
+    if (off > 0.08) K.right = true;
+    else if (off < -0.08) K.left = true;
+  }
+  // how high: well over the land on the way (looking ahead), then down
+  const sx = Math.sin(d.h),
+    sz = Math.cos(d.h);
+  let clear = 0;
+  for (const a of [0, 60, 150, 300]) clear = Math.max(clear, ground(d.x + sx * a, d.z + sz * a));
+  const gy = ground(p.x, p.z);
+  const wantY = dist > 260 ? clear + 70 : dist > 40 ? Math.max(clear + 25, gy + 35) : dist > 10 ? gy + 14 : gy;
+  if (d.y < wantY - 4) K.up = true;
+  else if (d.y > wantY + 6 && dist < 260) K.down = true;
+  // speed: on across (slowly while it comes round), slowing to a hover over the perch
+  let spT = clamp(dist * 0.12, 2, 40);
+  if (Math.abs(off) > 0.8) spT = Math.min(spT, 12);
+  if (d.speed < spT - 1) K.fwd = true;
+  else if (d.speed > spT + 2) K.back = true;
+  return K;
+}
+
+// ---------------------------------------------------------------- the bones, this frame
+function animate(d, t, dt) {
+  const A = d.amp,
+    ph = d.phase,
+    F = d.fold,
+    G = 1 - F;
+  for (const s of d.wings) {
+    const sg = s.k === "L" ? 1 : -1;
+    // the shoulder: up and down about the body's length, held a little up
+    // (dihedral) when gliding; swept back a touch on the upstroke
+    const lift = G * (0.12 + A * Math.sin(ph) + (A < 0.05 ? 0.03 * Math.sin(t * 0.9) : 0));
+    const sweep = G * 0.28 * A * Math.max(0, Math.cos(ph));
+    pose(s.root, 0, sg * sweep, sg * lift);
+    // the wave runs out along the fingers, each a little behind the last
+    // (blended with the folded pose: they fold up as it lands)
+    s.f1.forEach((b, i) => pose(b, 0, sg * FOLD.f1[i][0] * F, sg * (FOLD.f1[i][1] * F + G * (0.32 * A * Math.sin(ph - 0.7) + 0.03))));
+    s.f2.forEach((b, i) => pose(b, 0, sg * FOLD.f2[i][0] * F, sg * (FOLD.f2[i][1] * F + G * (0.26 * A * Math.sin(ph - 1.3) + 0.04))));
+    s.f3.forEach((b, i) => pose(b, 0, sg * FOLD.f3[i][0] * F, sg * (FOLD.f3[i][1] * F + G * (0.2 * A * Math.sin(ph - 1.9) + 0.05))));
+  }
+  // standing: now and then it looks round
+  if (F > 0.5) {
+    if ((d.lookT -= dt) < 0) {
+      d.lookT = 2.5 + Math.random() * 5;
+      d.lookTo = Math.random() < 0.35 ? 0 : (Math.random() - 0.5) * 1.6;
+    }
+  } else d.lookTo = 0;
+  d.look += (d.lookTo - d.look) * Math.min(1, dt * 1.2);
+  // the tail: a slow swing, trailing out of the turn, bending with the climb
+  d.tail.forEach((b, i) => pose(b, -d.pitch * 0.15 * G - 0.03 * Math.sin(ph - i), -d.turn * 0.35 + (0.09 + 0.05 * F) * Math.sin(t * (1.1 - 0.5 * F) - i * 0.8), 0));
+  // the neck: head up a little, looking into the turn (or round about)
+  d.neck.forEach((b, i) => pose(b, -0.06 + (i === 0 ? 0.04 * Math.sin(ph + 1) * A : 0) + F * 0.03 * Math.sin(t * 1.3 + i), -d.turn * 0.3 + d.look * 0.25, 0));
+  d.jawOpen += ((d.roaring > 0 || d.breathing ? 1 : 0) - d.jawOpen) * Math.min(1, dt * 6);
+  pose(d.jaw, d.jawOpen * 0.55, 0, 0);
+  if (Math.abs(d.tuck - d.tuckShown) > 0.002) tuckLegs(d);
+}
+
+// ---------------------------------------------------------------- per frame
+let beatSide = [0, 0, 0];
+export function updateDragons(dt, cam) {
+  if (!dragons.length && !tame) return;
+  t0 += dt;
+  const c = cam.position;
+  const fwd = cam.getDirection(B.Axis.Z),
+    fh = Math.atan2(fwd.x, fwd.z);
+  const pan = (x, z) => Math.sin(angDiff(Math.atan2(x - c.x, z - c.z), fh));
+  let nearest = null,
+    nd = 1e9;
+  const all = tame ? dragons.concat([tame]) : dragons;
+  all.forEach((d, i) => {
+    if (d !== tame) fly(d, dt);
+    else if (d.mode === "home") {
+      steer(d, dt, homeKeys(d));
+      if (d.onGround) {
+        // down: settle facing the way it stood
+        d.mode = "perched";
+        d.idleT = 0;
+        setSolid(d, true);
+      }
+    } else if (d.mode === "perched") {
+      // (back round to face the way it stood, once it's home)
+      const atHome = Math.hypot(d.x - d.perch.x, d.z - d.perch.z) < 40;
+      const off = atHome ? angDiff(d.perch.h, d.h) : 0;
+      steer(d, dt, off > 0.1 ? { right: true } : off < -0.1 ? { left: true } : NO_KEYS);
+      if (Math.abs(off) > 0.1 && d.solid) setSolid(d, true);
+      // left somewhere else (and you far off): it flies home
+      const away = Math.hypot(d.x - c.x, d.z - c.z) > 900;
+      d.idleT = atHome || !away ? 0 : d.idleT + dt;
+      if (d.idleT > DRAGON.ride.wait) {
+        d.mode = "home";
+        steer(d, dt, { up: true });
+      }
+    }
+    // (ridden: rideDragon moved it, before this)
+    const dist = Math.hypot(d.x - c.x, d.y - c.y, d.z - c.z);
+    const shown = dist < DRAGON.shown;
+    if (shown !== d.shown) {
+      d.holder.setEnabled(shown);
+      d.shown = shown;
+    }
+    if (shown && dist < DRAGON.posed) animate(d, t0, dt);
+    if (dist < nd && d.mode !== "ridden") {
+      nd = dist;
+      nearest = d;
+    }
+    // a great wing-beat close by: heard at the bottom of each downstroke
+    const s = Math.sin(d.phase);
+    // (the one you ride: every beat, even the gentle ones, and a little louder)
+    const ridden = d.mode === "ridden";
+    if (beatSide[i] > -0.6 && s <= -0.6 && d.amp > (ridden ? 0.15 : 0.3) && dist < 160) sfx.wingbeat(ridden ? Math.max(0, dist - 20) : dist, ridden ? 0 : pan(d.x, d.z));
+    beatSide[i] = s;
+    // low over a village: everyone runs (not from the chief's own dragon)
+    if (d !== tame && d.y - ground(d.x, d.z) < 140)
+      for (const st of SETTLEMENTS)
+        if (Math.hypot(d.x - (ISLE.x + st.u), d.z - (ISLE.z + st.v)) < st.r + 150) folkScare(d.x, d.z, st.r + 200);
+    d.roaring = Math.max(0, d.roaring - dt);
+  });
+  // now and then the nearest one roars (if it's near enough to hear)
+  if ((roarT -= dt) < 0) {
+    roarT = DRAGON.roar[0] + Math.random() * (DRAGON.roar[1] - DRAGON.roar[0]);
+    if (nearest && nd < DRAGON.hear) {
+      nearest.roaring = 1.8;
+      sfx.roar(nd, pan(nearest.x, nearest.z));
+    }
+  }
+}
+// where they are (for the map)
+export const dragonSpots = () => dragons.map((d) => ({ x: d.x, z: d.z, h: d.h }));
+
+// ---------------------------------------------------------------- riding the tame one
+// Standing and free to climb on: where it is (world), else null.
+export function tameDragon() {
+  if (!tame || tame.mode !== "perched" || !tame.onGround) return null;
+  return { x: tame.x, y: tame.y, z: tame.z, h: tame.h, holder: tame.holder, stand: STAND };
+}
+// You're on: it's yours to fly (see steer). → how it stands (as rideDragon)
+export function mountDragon() {
+  tame.mode = "ridden";
+  tame.idleT = 0;
+  setSolid(tame, false);
+  return steer(tame, 0, NO_KEYS);
+}
+// keys: the pressed keys (by code). → { x, y, z, h, pitch, speed, vy,
+// onGround, agl (m of air under its feet), mist (turning back from it) }
+export function rideDragon(dt, keys) {
+  return steer(tame, dt, {
+    fwd: keys.KeyW || keys.ArrowUp,
+    back: keys.KeyS || keys.ArrowDown,
+    left: keys.KeyA || keys.ArrowLeft,
+    right: keys.KeyD || keys.ArrowRight,
+    up: keys.Space,
+    down: keys.ShiftLeft || keys.ShiftRight || keys.KeyC,
+  });
+}
+// You're off. On the ground it waits where it is (and in a while, if you
+// wander off, flies home); in the air it flies itself home.
+export function dismountDragon() {
+  breatheFire(0, false);
+  if (tame.onGround) {
+    tame.mode = "perched";
+    tame.idleT = 0;
+    setSolid(tame, true);
+  } else tame.mode = "home";
+}
+// Left click held: the one you're on breathes fire — a jet of flame from its
+// jaws (opened wide), along the way its head points, carried on at its own
+// speed, swelling and fading out 25-40 m ahead. → where the flames reach
+// ({ x, z }) while it breathes, else null.
+let fire = null,
+  flameT = 0;
+const _mw = new B.Vector3(),
+  _hw = new B.Vector3();
+function fireSystem() {
+  if (fire) return fire;
+  const tex = new B.DynamicTexture("dragonFireT", 64, scene, false);
+  {
+    const ctx = tex.getContext(),
+      g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+    g.addColorStop(0, "rgba(255,255,230,1)");
+    g.addColorStop(0.35, "rgba(255,190,90,0.85)");
+    g.addColorStop(0.7, "rgba(255,90,20,0.35)");
+    g.addColorStop(1, "rgba(255,40,0,0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 64, 64);
+    tex.update();
+    tex.hasAlpha = true;
+  }
+  const ps = new B.ParticleSystem("dragonFire", 1400, scene);
+  ps.particleTexture = tex;
+  ps.emitter = new B.Vector3();
+  ps.minEmitBox = new B.Vector3(-0.15, -0.15, -0.15);
+  ps.maxEmitBox = new B.Vector3(0.15, 0.15, 0.15);
+  ps.color1 = new B.Color4(1, 0.78, 0.35, 1);
+  ps.color2 = new B.Color4(1, 0.42, 0.08, 1);
+  ps.colorDead = new B.Color4(0.25, 0.06, 0.02, 0);
+  ps.addSizeGradient(0, 0.5, 0.8);
+  ps.addSizeGradient(0.4, 2.6, 3.4);
+  ps.addSizeGradient(1, 5.5, 7.5);
+  ps.minLifeTime = 0.55;
+  ps.maxLifeTime = 0.95;
+  ps.emitRate = 700;
+  ps.minEmitPower = 0.85;
+  ps.maxEmitPower = 1.15;
+  ps.gravity = new B.Vector3(0, 5, 0); // (hot: it rises as it fades)
+  ps.minAngularSpeed = -2;
+  ps.maxAngularSpeed = 2;
+  ps.blendMode = B.ParticleSystem.BLENDMODE_ADD;
+  ps.direction1 = new B.Vector3();
+  ps.direction2 = new B.Vector3();
+  ps.updateSpeed = 1 / 60;
+  fire = { ps, on: false };
+  return fire;
+}
+export function breatheFire(dt, on) {
+  if (!tame) return null;
+  const d = tame;
+  if (!on) {
+    if (fire && fire.on) {
+      fire.ps.stop();
+      fire.on = false;
+    }
+    d.breathing = false;
+    return null;
+  }
+  const f = fireSystem();
+  // from the mouth, the way the head points (head bone → mouth)
+  const head = d.rig.by.head,
+    mouth = d.rig.by.mouth_Cont || d.rig.by.Bone;
+  head.computeWorldMatrix(true);
+  mouth.computeWorldMatrix(true);
+  _hw.copyFrom(head.getAbsolutePosition());
+  _mw.copyFrom(mouth.getAbsolutePosition());
+  const dir = _mw.subtract(_hw).normalize();
+  // (aimed a little down: at the ground ahead, when it's low)
+  dir.y -= 0.12;
+  dir.normalize();
+  f.ps.emitter.copyFrom(_mw).addInPlace(dir.scale(0.8));
+  // the jet: ~45 m/s out of its jaws, plus its own speed (so it isn't left behind)
+  const ch = Math.cos(d.pitch),
+    vx = Math.sin(d.h) * d.speed * ch,
+    vz = Math.cos(d.h) * d.speed * ch,
+    vy = d.vy;
+  const sp = 45,
+    spread = 5.5;
+  f.ps.direction1.set(dir.x * sp + vx - spread, dir.y * sp + vy - spread, dir.z * sp + vz - spread);
+  f.ps.direction2.set(dir.x * sp + vx + spread, dir.y * sp + vy + spread, dir.z * sp + vz + spread);
+  if (!f.on) {
+    f.ps.start();
+    f.on = true;
+    flameT = 0;
+  }
+  d.breathing = true;
+  // the roar of it
+  if ((flameT -= dt) <= 0) {
+    flameT = 0.2;
+    sfx.flame(0, 0);
+  }
+  return { x: _mw.x + dir.x * 25, z: _mw.z + dir.z * 25 };
+}
+// R: the one you're on roars
+export function dragonRoar() {
+  if (!tame || tame.roaring > 0.4) return false;
+  tame.roaring = 1.8;
+  sfx.roar(18, 0);
+  return true;
+}

@@ -27,14 +27,21 @@ export const toWorld = (u, v) => [HIM.x + u, HIM.z + v];
 export const toLocal = (x, z) => [x - HIM.x, z - HIM.z];
 
 // ---------------------------------------------------------------- the Stormholm Isles
-// A Nordic archipelago out in the ocean east of London (isles.js). Like the
-// Himalayas it's only built — and only switched on — while you're there, but
-// it isn't behind a gateway: sail or fly east from London and, past a bank
-// of sea mist (x > ISLE.x0), you're in it. Local coordinates: u east, v north
-// of (ISLE.x, ISLE.z). Sea level is the same as in town (y ≈ 0), so boats,
-// swimming and the planes' ditching all just work out there.
+// A Nordic archipelago out in the ocean (isles.js). Like the Himalayas it's
+// only built — and only switched on — while you're there, and it lies far
+// out east so the two are never drawn together. But it isn't far to sail:
+// a bank of sea mist rings the city's seas off the west, south and east
+// coasts (MIST; north is the pass to the Himalayas), and through it, in a
+// boat or a plane, you come out off the isles' matching coast (main.js).
+// Local coordinates: u east, v north of (ISLE.x, ISLE.z). Sea level is the
+// same as in town (y ≈ 0), so boats, swimming and the planes' ditching all
+// just work out there.
 export const ISLE = { x: 9600, z: 0, ext: 6400 };
-ISLE.x0 = ISLE.x - ISLE.ext; // the western edge: the mist bank you cross from London
+ISLE.x0 = ISLE.x - ISLE.ext; // the box's western edge (east of here is the isles' land and sea)
+// the mist round the city (roads.js WORLD is x -1480…1600, z -600…1880): the
+// lines x = w / x = e / z = s, ~650 m off the coast; the west one only south
+// of n, where the pass to the Himalayas begins
+export const MIST = { w: -2130, e: 2250, s: -1250, n: 1860 };
 export const inIsleBox = (x, z) => Math.abs(x - ISLE.x) < ISLE.ext && Math.abs(z - ISLE.z) < ISLE.ext;
 let iFn = null;
 // isleGen.js hands over its height function (local u, v → metres) once built

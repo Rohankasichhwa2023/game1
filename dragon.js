@@ -970,6 +970,7 @@ export function breatheFire(dt, on) {
     if (fire && fire.on) {
       fire.ps.stop();
       fire.on = false;
+      sfx.fireBreath(false);
     }
     d.breathing = false;
     return null;
@@ -1010,8 +1011,9 @@ export function breatheFire(dt, on) {
     flameT = 0;
   }
   d.breathing = true;
-  // the roar of it
-  if ((flameT -= dt) <= 0) {
+  // the roar of it (sound/dragon-fire-breath.mp3, looped for as long as the
+  // breath lasts; the synth bursts until that has loaded)
+  if (!sfx.fireBreath(true) && (flameT -= dt) <= 0) {
     flameT = 0.2;
     sfx.flame(0, 0);
   }

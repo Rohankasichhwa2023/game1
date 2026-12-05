@@ -120,6 +120,7 @@ import {
   enterHimalaya,
   leaveHimalaya,
   himTrigger,
+  himPassMist,
   altitudeAt,
   updateHimalaya,
   showRealmLoading,
@@ -287,14 +288,21 @@ let realm = false;
 // ---------------------------------------------------------------- build the world
 // The build is one long piece of work, so it's done in stages with a short
 // pause between them: the loading screen's progress bar gets to repaint.
-async function loadStep(pct, label) {
+// The city's steps are given as 0-100 and fill the first part of the bar:
+// nearly all of it if you start in the city, CITY_SHARE_REALM of it if you
+// start in the Himalayas or the isles (that world is built after it, raw: true).
+const CITY_SHARE_REALM = 0.6;
+function setLoadBar(pct, label) {
   const el = document.getElementById("loading");
-  if (el) {
-    const bar = el.querySelector(".lbar i"),
-      lab = el.querySelector(".lstep");
-    if (bar) bar.style.width = pct + "%";
-    if (lab) lab.textContent = label;
-  }
+  if (!el) return;
+  const bar = el.querySelector(".lbar i"),
+    lab = el.querySelector(".lstep");
+  if (bar) bar.style.width = pct.toFixed(1) + "%";
+  if (lab && label !== undefined) lab.textContent = label;
+}
+async function loadStep(pct, label, raw = false) {
+  const share = window.__world === "him" || window.__world === "isle" ? CITY_SHARE_REALM : 0.95;
+  setLoadBar(raw ? pct : pct * share, label);
   // let the browser paint it (a frame, then out of the frame callback); in a
   // background tab frames don't come, so carry on after a moment anyway
   await new Promise((r) => {
@@ -309,6 +317,27 @@ async function loadStep(pct, label) {
     setTimeout(go, 80);
   });
 }
+// ---- where you begin: picked on the loading screen before anything is built
+// (index.html #worldPick keeps the pick in window.__world and puts up
+// "Loading <world>…"). Nothing heavy runs until then: the build blocks the
+// page in long stretches, and behind the cards that made them stutter. The
+// worlds are all joined, so this is only the starting point.
+// (?world=city|him|isle picks in the address; a test spot asked for there —
+// ?at, ?b, ?jump, ?m, ?ride — means the city.)
+let startToast = null; // (shown once the loading screen has gone)
+function pickWorld() {
+  const q = new URLSearchParams(location.search);
+  const box = document.getElementById("worldPick");
+  const pick = q.get("world") || (["at", "b", "jump", "m", "ride"].some((k) => q.get(k) !== null) ? "city" : null);
+  if (pick) {
+    if (window.__pickWorld) window.__pickWorld(pick); // (puts up "Loading <world>…")
+    else window.__world = pick;
+  }
+  if (!box || window.__world) return Promise.resolve(window.__world || "city");
+  return new Promise((r) => addEventListener("worldpick", () => r(window.__world), { once: true }));
+}
+const pickT0 = performance.now();
+const startWorld = await pickWorld();
 const t0 = performance.now();
 await loadStep(6, "Painting the streets");
 createFacades();
@@ -4533,36 +4562,8 @@ const VALLEY_IN = { u: 0, v: -3000 }; // where a plane comes in: down the valley
 async function planeWarp(entering) {
   planeRealmBusy = true;
   const v = vehicle;
-  homeBusy = true;
-  for (const k in keys) keys[k] = false;
-  fadeEl.classList.add("on");
-  await wait(380);
-  if (entering) {
-    showRealmLoading(
-      "THE HIMALAYAS",
-      himalayaBuilt()
-        ? "Sagarmatha · flying in over the pass"
-        : "Sagarmatha · flying in over the pass · building the range",
-    );
-    await wait(60);
-    await buildHimalaya((pr, label) => setRealmProgress(pr * 0.9, label));
-  } else {
-    showRealmLoading("KATHMANDU", "Out of the mountains, back over the pass");
-    setRealmProgress(0.5, "");
-    await wait(60);
-  }
-  if (bigMapOpen) toggleBigMap(false);
-  if (entering) enterHimalaya();
-  else leaveHimalaya();
-  sleepCity(entering);
-  realm = entering ? "him" : false;
-  REALM.on = entering;
-  REALM.w = realm;
-  himMap = entering ? himMapData() : null;
-  toMap = entering ? himMap.toMap : toMapCity;
-  mapImg = entering ? himMap.canvas : baked;
-  camera.maxZ = entering ? 9000 : 3200;
-  if (v && vehicle === v) {
+  const ok = await realmJump(entering ? "him" : false, entering ? "flying in over the pass" : "back over the pass", () => {
+    if (!v || vehicle !== v) return;
     if (entering) {
       const x = HIM.x + VALLEY_IN.u,
         z = HIM.z + VALLEY_IN.v;
@@ -4573,26 +4574,8 @@ async function planeWarp(entering) {
         Math.atan2(EVEREST_L.u - VALLEY_IN.u, EVEREST_L.v - VALLEY_IN.v),
       );
     } else warpPlane(v, WORLD_GATE.x, WORLD.z1 - 260, Math.PI);
-  }
-  applyTimeOfDay();
-  updateCamera(1);
-  const t0 = performance.now();
-  while (!scene.isReady() && performance.now() - t0 < 9000) {
-    setRealmProgress(
-      0.9 + 0.1 * Math.min(1, (performance.now() - t0) / 9000),
-      entering ? "Into the thin air" : "",
-    );
-    await wait(120);
-  }
-  setRealmProgress(1, "");
-  await wait(150);
-  hideRealmLoading();
-  await new Promise((r) =>
-    requestAnimationFrame(() => requestAnimationFrame(r)),
-  );
-  fadeEl.classList.remove("on");
-  homeBusy = false;
-  toast(
+  });
+  if (ok) toast(
     entering
       ? "THE HIMALAYAS<small>Everest is dead ahead, at the head of the valley — climb past 8,850 m to fly over the summit. Base camp is the flat ground below. Fly out of the range to go home</small>"
       : "HOMEWARD<small>Back over the pass — Swayambhu's hill and Kathmandu ahead</small>",
@@ -4800,55 +4783,8 @@ function poseChute() {
 // Switch the Himalayas on (entering) or off, mid-flight.
 async function planeRealm(entering) {
   planeRealmBusy = true;
-  const build = entering && !himalayaBuilt();
-  if (build) {
-    homeBusy = true;
-    fadeEl.classList.add("on");
-    await wait(380);
-    showRealmLoading(
-      "THE HIMALAYAS",
-      "Sagarmatha · the roof of the world · building the range",
-    );
-    await wait(60);
-    await buildHimalaya((pr, label) => setRealmProgress(pr * 0.9, label));
-  } else {
-    cloudEl.style.opacity = "1"; // through a bank of cloud
-    await wait(380);
-  }
-  if (bigMapOpen) toggleBigMap(false);
-  if (entering) enterHimalaya();
-  else leaveHimalaya();
-  sleepCity(entering);
-  realm = entering ? "him" : false;
-  REALM.on = entering;
-  REALM.w = realm;
-  himMap = entering ? himMapData() : null;
-  toMap = entering ? himMap.toMap : toMapCity;
-  mapImg = entering ? himMap.canvas : baked;
-  camera.maxZ = entering ? 9000 : 3200;
-  applyTimeOfDay();
-  if (build) {
-    const t0 = performance.now();
-    while (!scene.isReady() && performance.now() - t0 < 9000) {
-      setRealmProgress(
-        0.9 + 0.1 * Math.min(1, (performance.now() - t0) / 9000),
-        "Into the thin air",
-      );
-      await wait(120);
-    }
-    setRealmProgress(1, "");
-    await wait(150);
-    hideRealmLoading();
-    await new Promise((r) =>
-      requestAnimationFrame(() => requestAnimationFrame(r)),
-    );
-    fadeEl.classList.remove("on");
-    homeBusy = false;
-  } else {
-    await wait(80);
-    cloudEl.style.opacity = "0";
-  }
-  toast(
+  const ok = await realmJump(entering ? "him" : false, entering ? "the roof of the world" : "over the sea to the islands");
+  if (ok) toast(
     entering
       ? "THE HIMALAYAS<small>Everest is the giant to the north — its summit is over 8,800 m, so climb high</small>"
       : "HOMEWARD<small>Out of the mountains, over the sea to the islands</small>",
@@ -7503,6 +7439,7 @@ function sleepCity(on, box = HIM) {
   };
   for (const p of peds) off(p.root);
   for (const t of traffic) off(t.mesh);
+  off(scene.getTransformNodeByName("lonWheel")); // (London's big wheel turns, so it isn't frozen)
   // static scenery (frozen in place) that lies wholly outside the range's box;
   // never a template other meshes are instanced from (yetis etc. share some)
   const x0 = box.x - box.ext,
@@ -7527,83 +7464,110 @@ function sleepCity(on, box = HIM) {
     off(m);
   }
 }
+// Switch which world is on: false (the city), "him" or "isle". Turns the one
+// you're leaving off and the new one on, puts the city to sleep (or wakes
+// it), and swaps the map. → where the Himalayas put you (entering or
+// leaving them on foot), else null.
+function setRealm(to) {
+  if (bigMapOpen) toggleBigMap(false);
+  let at = null;
+  if (realm === "him") at = leaveHimalaya();
+  else if (realm === "isle") leaveIsles();
+  if (to === "him") at = enterHimalaya();
+  else if (to === "isle") enterIsles();
+  sleepCity(false);
+  if (to) sleepCity(true, to === "isle" ? ISLE : HIM);
+  realm = to;
+  REALM.on = !!to;
+  REALM.w = to;
+  himMap = to === "him" ? himMapData() : to === "isle" ? isleMapData() : null;
+  toMap = to ? himMap.toMap : toMapCity;
+  mapImg = to ? himMap.canvas : baked;
+  // out there it's huge: see further (and the near plane a touch further
+  // out, for depth precision over those distances)
+  camera.maxZ = to ? 9000 : 3200;
+  return at;
+}
+// Every jump between worlds goes through here: fade to black, the loading
+// screen ("THE HIMALAYAS · LOADING …"), the world built if this is the first
+// time you go there (only the world you start in is built at startup), the
+// switch, `place` to move you (or your boat / plane) across, a wait while
+// its shaders compile and the first frames settle, then fade back in. The
+// screen stays up through all the heavy work, so none of it shows as lag.
+// → false if the world couldn't be built (you stay where you were).
+const REALM_NAMES = { him: "THE HIMALAYAS", isle: "THE STORMHOLM ISLES", city: "THE CITY" };
+async function realmJump(to, sub, place) {
+  homeBusy = true;
+  for (const k in keys) keys[k] = false;
+  firing = false;
+  aiming = false;
+  fadeEl.classList.add("on");
+  await wait(380);
+  showRealmLoading(REALM_NAMES[to || "city"], "LOADING · " + sub);
+  await wait(60);
+  const build = to === "him" ? !himalayaBuilt() : to === "isle" ? !islesBuilt() : false;
+  if (build) {
+    try {
+      if (to === "him") await buildHimalaya((p, label) => setRealmProgress(p * 0.8, label));
+      else await buildIsles((p, label) => setRealmProgress(p * 0.8, label));
+    } catch (e) {
+      console.error(`${to}: build failed`, e);
+      hideRealmLoading();
+      fadeEl.classList.remove("on");
+      homeBusy = false;
+      toast("THE WAY IS CLOSED<small>That world couldn't be built — see the console</small>", 4000);
+      return false;
+    }
+  } else setRealmProgress(0.3, "");
+  await wait(30);
+  const at = setRealm(to);
+  if (place) place(at);
+  applyTimeOfDay();
+  updateCamera(1);
+  // let everything there compile before showing it
+  const t0 = performance.now(),
+    k0 = build ? 0.8 : 0.3,
+    cap = build ? 9000 : 5000;
+  while (!scene.isReady() && performance.now() - t0 < cap) {
+    setRealmProgress(k0 + (0.95 - k0) * Math.min(1, (performance.now() - t0) / cap), "Almost there");
+    await wait(120);
+  }
+  setRealmProgress(1, "");
+  // a few real frames behind the screen (the first ones after a switch are the slow ones)
+  for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r));
+  hideRealmLoading();
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  fadeEl.classList.remove("on");
+  homeBusy = false;
+  return true;
+}
+// Up the pass / down the trail (himPassMist thickens the cloud as you climb
+// to the crossing; then the loading screen).
 async function himalayaTransition(entering) {
   if (homeBusy) return;
   // riding something: you step off and it stays where it is (at the top of
   // the pass, or by the trail home) for when you come back
   if (vehicle) exitVehicle();
-  homeBusy = true;
-  sfx.door();
-  for (const k in keys) keys[k] = false;
-  firing = false;
-  aiming = false;
   if (swing) endSwing(false);
   zip = null;
-  fadeEl.classList.add("on");
-  await wait(380);
-  if (entering) {
-    showRealmLoading(
-      "THE HIMALAYAS",
-      himalayaBuilt()
-        ? "Sagarmatha · the roof of the world"
-        : "Sagarmatha · the roof of the world · building the range",
+  const ok = await realmJump(entering ? "him" : false, entering ? "up over the pass" : "down from the mountains", (at) => {
+    camera.minZ = entering ? 0.2 : 0.12;
+    pos.set(at.x, terrainH(at.x, at.z) + 0.05, at.z);
+    lastPos.copyFrom(pos);
+    vy = 0;
+    onGround = true;
+    airVel.x = airVel.z = 0;
+    pushX = pushZ = 0;
+    yaw = facing = at.yaw;
+    camera.position.set(pos.x - Math.sin(yaw) * 5, pos.y + 2.5, pos.z - Math.cos(yaw) * 5);
+  });
+  if (!ok) return;
+  if (entering)
+    toast(
+      "THE HIMALAYAS<small>Base camp is safe — beyond it, yetis and snow leopards hunt. The trail south of camp takes you home.</small>",
+      4200,
     );
-    await wait(60);
-    await buildHimalaya((p, label) => setRealmProgress(p * 0.9, label));
-  } else {
-    showRealmLoading("KATHMANDU", "Down from the mountains");
-    setRealmProgress(0.5, "");
-    await wait(60);
-  }
-  if (bigMapOpen) toggleBigMap(false);
-  const at = entering ? enterHimalaya() : leaveHimalaya();
-  sleepCity(entering);
-  realm = entering ? "him" : false;
-  REALM.on = entering;
-  REALM.w = realm;
-  himMap = entering ? himMapData() : null;
-  toMap = entering ? himMap.toMap : toMapCity;
-  mapImg = entering ? himMap.canvas : baked;
-  // the range is huge: see further up there (and the near plane a touch
-  // further out, for depth precision over those distances)
-  camera.maxZ = entering ? 9000 : 3200;
-  camera.minZ = entering ? 0.2 : 0.12;
-  pos.set(at.x, terrainH(at.x, at.z) + 0.05, at.z);
-  vy = 0;
-  onGround = true;
-  airVel.x = airVel.z = 0;
-  pushX = pushZ = 0;
-  yaw = facing = at.yaw;
-  camera.position.set(
-    pos.x - Math.sin(yaw) * 5,
-    pos.y + 2.5,
-    pos.z - Math.cos(yaw) * 5,
-  );
-  applyTimeOfDay();
-  updateCamera(1);
-  // let everything up there compile before showing it
-  const t0 = performance.now();
-  while (!scene.isReady() && performance.now() - t0 < 9000) {
-    setRealmProgress(
-      0.9 + 0.1 * Math.min(1, (performance.now() - t0) / 9000),
-      entering ? "Catching your breath" : "",
-    );
-    await wait(120);
-  }
-  setRealmProgress(1, entering ? "Catching your breath" : "");
-  await wait(150);
-  hideRealmLoading();
-  requestAnimationFrame(() =>
-    requestAnimationFrame(() => {
-      fadeEl.classList.remove("on");
-      homeBusy = false;
-      if (entering)
-        toast(
-          "THE HIMALAYAS<small>Base camp is safe — beyond it, yetis and snow leopards hunt. The trail south of camp takes you home.</small>",
-          4200,
-        );
-    }),
-  );
+  else toast("HOMEWARD<small>Down off the pass — Swayambhu's hill and the city ahead</small>", 3500);
 }
 
 // ---------------------------------------------------------------- the Stormholm Isles
@@ -7684,6 +7648,11 @@ function throughMist(entering, side, s) {
 }
 function updateIsleCrossing(cloudK) {
   // the mist: how deep in it you are (and inside a cloud bank, out in the isles)
+  // — and the cloud on the pass to the Himalayas, whichever end of it you're at
+  const passMist =
+    home || realm === "isle" || (vehicle && vehicle.kind === "plane")
+      ? 0
+      : himPassMist(pos.x, pos.z, realm === "him");
   const crossing = !!vehicle && (vehicle.kind === "boat" || vehicle.kind === "plane");
   const past = crossing && !home && realm !== "him" ? mistPast(pos.x, pos.z) : null;
   let side = null,
@@ -7697,8 +7666,8 @@ function updateIsleCrossing(cloudK) {
         side = k;
       }
     }
-  if (!planeRealmBusy && realm !== "him") {
-    const k = Math.round(Math.max(isleMist * 0.93, cloudK * 0.88) * 50) / 50;
+  if (!planeRealmBusy) {
+    const k = Math.round(Math.max(isleMist * 0.93, cloudK * 0.88, passMist * 0.97) * 50) / 50;
     if (k !== mistShown) {
       mistShown = k;
       // (the colour of the haze: dark at night, gold at sunset)
@@ -7712,67 +7681,17 @@ function updateIsleCrossing(cloudK) {
 }
 async function isleSwitch(entering, side) {
   isleBusy = true;
-  const build = entering && !islesBuilt();
-  if (build) {
-    homeBusy = true;
-    for (const k in keys) keys[k] = false;
-    firing = false;
-    aiming = false;
-    fadeEl.classList.add("on");
-    await wait(380);
-    showRealmLoading(
-      "THE STORMHOLM ISLES",
-      "Through the sea mist · raising the islands",
-    );
-    await wait(60);
-    try {
-      await buildIsles((p, label) => setRealmProgress(p * 0.9, label));
-    } catch (e) {
-      console.error("isles: build failed", e);
-      hideRealmLoading();
-      fadeEl.classList.remove("on");
-      homeBusy = false;
-      isleBusy = false;
-      toast("THE MIST WON'T PART<small>The isles couldn't be raised — see the console</small>", 4000);
-      return;
-    }
-  }
-  if (bigMapOpen) toggleBigMap(false);
-  // (still in the boat or plane, and still in the mist: through it — how far
-  // past the bank is measured again, as you may have drifted while they rose)
-  if (vehicle && (vehicle.kind === "boat" || vehicle.kind === "plane")) {
-    const past = mistPast(pos.x, pos.z);
-    throughMist(entering, side, clamp(past[side], MIST_CROSS, 250)); // (capped: a long frame mustn't throw you far out of it)
-  }
-  if (entering) enterIsles();
-  else leaveIsles();
-  sleepCity(entering, ISLE);
-  realm = entering ? "isle" : false;
-  REALM.on = !!realm;
-  REALM.w = realm;
-  himMap = entering ? isleMapData() : null;
-  toMap = entering ? himMap.toMap : toMapCity;
-  mapImg = entering ? himMap.canvas : baked;
-  camera.maxZ = entering ? 9000 : 3200;
-  applyTimeOfDay();
-  if (build) {
-    updateCamera(1);
-    const t0 = performance.now();
-    while (!scene.isReady() && performance.now() - t0 < 9000) {
-      setRealmProgress(
-        0.9 + 0.1 * Math.min(1, (performance.now() - t0) / 9000),
-        "Lighting the hearths",
-      );
-      await wait(120);
-    }
-    setRealmProgress(1, "");
-    await wait(150);
-    hideRealmLoading();
-    await new Promise((r) =>
-      requestAnimationFrame(() => requestAnimationFrame(r)),
-    );
-    fadeEl.classList.remove("on");
-    homeBusy = false;
+  // how far into the bank you are (now: once the worlds have switched,
+  // mistPast would measure from the other side; you're held still meanwhile)
+  const deep = mistPast(pos.x, pos.z)[side];
+  const ok = await realmJump(entering ? "isle" : false, entering ? "through the sea mist" : "out of the mist, homeward", () => {
+    // (still in the boat or plane, and still in the mist: through it)
+    if (vehicle && (vehicle.kind === "boat" || vehicle.kind === "plane"))
+      throughMist(entering, side, clamp(deep, MIST_CROSS, 250)); // (capped: a long frame mustn't throw you far out of it)
+  });
+  if (!ok) {
+    isleBusy = false;
+    return;
   }
   toast(
     entering
@@ -7996,7 +7915,29 @@ function wearHero(h) {
   gun.position.set(0, 0, 0);
   syncHero(0);
 }
-await loadStep(96, "Your character");
+
+// (how long each part of the first load takes: logged when the screen goes)
+const loadT = { page: pickT0, pickWait: t0 - pickT0, city: performance.now() - t0 };
+const loadT1 = performance.now();
+// Only the world you picked is built now. The city always is — it's the hub
+// everything else hangs off (roads, vehicles, the story) — but if you start
+// elsewhere it's put to sleep and isn't drawn. The other worlds are built the
+// first time you travel to them, behind their loading screen (realmJump).
+if (startWorld === "him" || startWorld === "isle") {
+  const name = startWorld === "him" ? "The Himalayas" : "The Stormholm Isles";
+  await loadStep(CITY_SHARE_REALM * 100, name, true);
+  try {
+    await (startWorld === "him" ? buildHimalaya : buildIsles)((p, label) =>
+      setLoadBar(CITY_SHARE_REALM * 100 + (92 - CITY_SHARE_REALM * 100) * clamp(p, 0, 1), `${name} · ${label}`),
+    );
+  } catch (e) {
+    console.error(`${name} couldn't be built (starting in the city instead):`, e);
+  }
+}
+
+loadT.world = performance.now() - loadT1;
+await loadStep(93, "Your character", true);
+const loadT2 = performance.now();
 const heroWorn = heroLoading.then(wearHero).catch((e) => {
   // (never let the model stop the game from starting: back to the rig's shapes)
   console.error("Couldn't put the character model on:", e);
@@ -8010,6 +7951,36 @@ await Promise.race([
   Promise.all([heroWorn, crowdLoading, villainLoading]),
   new Promise((r) => setTimeout(r, 10000)),
 ]);
+loadT.models = performance.now() - loadT2;
+const loadT3 = performance.now();
+
+// ---- put you in the world you picked
+{
+  const w = startWorld;
+  let at = null;
+  if (w === "him" && himalayaBuilt()) {
+    at = setRealm("him"); // (at the foot of base camp, where the trail up from the pass comes in)
+    startToast =
+      "THE HIMALAYAS<small>Base camp is safe — beyond it, yetis and snow leopards hunt. Everest is to the north. The trail south of camp leads down over the pass to the city.</small>";
+  } else if (w === "isle" && islesBuilt()) {
+    setRealm("isle");
+    at = isleRespawn(null); // (Ravensvik, by the great hall)
+    startToast =
+      "THE STORMHOLM ISLES<small>Ravensvik, on Eldholm's west coast. Row a boat from the harbour out into the sea mist to reach the city · <kbd>O</kbd> storm · <kbd>M</kbd> map</small>";
+  }
+  if (at) {
+    pos.set(at.x, terrainH(at.x, at.z) + 0.05, at.z);
+    lastPos.copyFrom(pos);
+    vy = 0;
+    onGround = true;
+    yaw = facing = at.yaw;
+    pitch = 0.1;
+    camera.minZ = 0.2;
+    camera.position.set(pos.x - Math.sin(yaw) * 5, pos.y + 2.5, pos.z - Math.cos(yaw) * 5);
+    applyTimeOfDay();
+    updateCamera(1);
+  }
+}
 
 // ---------------------------------------------------------------- loop
 let mapTimer = 0;
@@ -8253,6 +8224,7 @@ window.addEventListener("resize", () => engine.resize());
       if (++n < 4) return requestAnimationFrame(tick);
       el.classList.add("done");
       setTimeout(() => el.remove(), 500);
+      if (startToast) setTimeout(() => toast(startToast, 7000), 600);
     };
     requestAnimationFrame(tick);
   };
@@ -8266,9 +8238,19 @@ window.addEventListener("resize", () => engine.resize());
     if (revealed) return;
     const k = Math.min(1, (performance.now() - t0) / 10000);
     if (bar) bar.style.width = (96 + 3.5 * Math.sqrt(k)).toFixed(1) + "%";
-    if (scene.isReady() || performance.now() - t0 > 10000) {
+    const ready = scene.isReady();
+    if (ready || performance.now() - t0 > 10000) {
       if (bar) bar.style.width = "100%";
       if (lab) lab.textContent = "Ready";
+      // where the time went (open the console, F12, to see it)
+      const s = (ms) => (ms / 1000).toFixed(1) + " s";
+      console.log(
+        `Load times — page & scripts: ${s(loadT.page)}` +
+          ` · city: ${s(loadT.city)} · waiting for your pick: ${s(loadT.pickWait)} · ${startWorld === "him" ? "Himalayas" : startWorld === "isle" ? "isles" : "start world"}: ${s(loadT.world)}` +
+          ` · character & people models: ${s(loadT.models)}${loadT.models > 9900 ? " (timed out)" : ""}` +
+          ` · graphics warm-up: ${s(performance.now() - loadT3)}${ready ? "" : " (timed out — something never got ready)"}` +
+          ` · total: ${s(performance.now())}`,
+      );
       reveal();
     } else setTimeout(check, 250);
   };

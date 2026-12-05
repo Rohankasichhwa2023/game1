@@ -106,6 +106,7 @@ const ONE_SHOTS = {
   splash: { file: "sound/water-jump.wav" },          // player landing in the river / pond / sea
   npcDeath: { file: "sound/npc-death.mp3" },         // a pedestrian shot / run over / blown over
   roar: { file: "sound/dragon-roar.mp3" },           // a dragon's roar (dragon.js)
+  fire: { file: "sound/dragon-fire-breath.mp3" },    // 7.6 s, its fire: looped while it breathes (fireBreath)
   swim: { file: "sound/swimming-sound.mp3" },        // 22 s, looped while swimming
 };
 // Casual remarks people make when you walk right up to them, played in a
@@ -136,7 +137,7 @@ function loadRecordings() {
     fetch(encodeURI(R.file))
       .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(r.status)))
       .then((b) => ctx.decodeAudioData(b))
-      .then((buf) => { if (R.auto) analyseEngine(R, buf); bufs[key] = buf; })
+      .then((buf) => { if (R.auto) analyseEngine(R, buf); if (key === "fire") analyseFire(buf); bufs[key] = buf; })
       .catch((e) => console.warn(`${R.file} not loaded, using the synth engine:`, e));
   }
 }
@@ -395,8 +396,59 @@ export function wingbeat(dist = 30, pan = 0) {
   if (k <= 0) return;
   burst({ type: "lowpass", f: 320, q: 0.7, peak: 0.5 * k, attack: 0.05, decay: 0.32, sweepTo: 90, pan });
 }
-// The dragon's fire: a roaring rush of flame (played every ~0.2 s while it
-// breathes, each overlapping the last).
+// The dragon's fire, from the recording (sound/dragon-fire-breath.mp3): each
+// breath plays it from the start (the whoosh as it catches), then loops its
+// steady middle for as long as the breath lasts, and fades out when it stops.
+// The middle is found from the loudness when it loads (from where it first
+// gets to half its loudest to where it last is), so a fade-out at the end of
+// the file never makes the loop dip. → false until it has loaded (dragon.js
+// then uses the synth flame below).
+const FIRE = { loop: null };
+function analyseFire(buf) {
+  const d = buf.getChannelData(0),
+    W = Math.round(buf.sampleRate * 0.05),
+    rms = [];
+  for (let i = 0; i + W <= d.length; i += W) {
+    let s = 0;
+    for (let k = i; k < i + W; k++) s += d[k] * d[k];
+    rms.push(Math.sqrt(s / W));
+  }
+  const peak = Math.max(...rms, 1e-6);
+  const a = rms.findIndex((r) => r >= peak * 0.5),
+    b = rms.length - 1 - [...rms].reverse().findIndex((r) => r >= peak * 0.5);
+  const s0 = (a + 6) * 0.05, // (a moment past the catch)
+    s1 = (b + 1) * 0.05;
+  FIRE.loop = s1 - s0 > 1 ? [s0, s1] : [0, buf.duration];
+  FIRE.gain = clamp(0.22 / peak, 0.3, 2.5); // (levelled: as loud whatever the file's level)
+  console.info(`dragon fire sound: loop ${FIRE.loop.map((x) => x.toFixed(2)).join("–")} s of ${buf.duration.toFixed(2)} s, level ×${FIRE.gain.toFixed(2)}`);
+}
+let fireSrc = null,
+  fireG = null;
+export function fireBreath(on) {
+  if (!ctx || !bufs.fire || !FIRE.loop) return false;
+  const t = ctx.currentTime;
+  if (on && !fireSrc) {
+    fireSrc = ctx.createBufferSource();
+    fireSrc.buffer = bufs.fire;
+    fireSrc.loop = true;
+    fireSrc.loopStart = FIRE.loop[0];
+    fireSrc.loopEnd = FIRE.loop[1];
+    fireSrc.playbackRate.value = 0.96 + Math.random() * 0.08; // (never quite the same twice)
+    fireG = gain(0);
+    chain(fireSrc, fireG, master);
+    fireG.gain.setTargetAtTime(0.9 * FIRE.gain, t, 0.03);
+    fireSrc.start(t, 0);
+  } else if (!on && fireSrc) {
+    const s = fireSrc;
+    fireG.gain.cancelScheduledValues(t);
+    fireG.gain.setTargetAtTime(0, t, 0.12); // (it dies away)
+    s.stop(t + 0.9);
+    fireSrc = fireG = null;
+  }
+  return true;
+}
+// The synth fire (until the recording has loaded): a roaring rush of flame
+// (played every ~0.2 s while it breathes, each overlapping the last).
 export function flame(dist = 0, pan = 0) {
   if (!live()) return;
   const k = clamp(1 - dist / 400, 0, 1);

@@ -105,11 +105,16 @@
         }
 
         @keyframes controlsIn {
-            from { opacity: 0; transform: translateY(.8em); }
+            from {
+                opacity: 0;
+                transform: translateY(.8em);
+            }
         }
 
         @media (prefers-reduced-motion: reduce) {
-            .c-panel { animation: none; }
+            .c-panel {
+                animation: none;
+            }
         }
 
         .c-head {
@@ -156,7 +161,7 @@
             margin-bottom: .7em;
         }
 
-        .c-basics > div {
+        .c-basics>div {
             display: flex;
             flex-direction: column;
             align-items: center;
@@ -202,7 +207,7 @@
             gap: .7em;
         }
 
-        .c-cols > div {
+        .c-cols>div {
             display: flex;
             flex-direction: column;
             gap: .7em;
@@ -217,12 +222,29 @@
             background: #1c212b;
         }
 
-        .c-web { --a: #7fe3ff; }
-        .c-fists { --a: #ff9468; }
-        .c-sword { --a: #e6a3ff; }
-        .c-gun { --a: #ffd35c; }
-        .c-drive { --a: #86e08f; }
-        .c-fly { --a: #b3bfff; }
+        .c-web {
+            --a: #7fe3ff;
+        }
+
+        .c-fists {
+            --a: #ff9468;
+        }
+
+        .c-sword {
+            --a: #e6a3ff;
+        }
+
+        .c-gun {
+            --a: #ffd35c;
+        }
+
+        .c-drive {
+            --a: #86e08f;
+        }
+
+        .c-fly {
+            --a: #b3bfff;
+        }
 
         .c-card h3 {
             display: flex;
@@ -271,7 +293,7 @@
             font-size: .93em;
         }
 
-        .c-card h3 + p {
+        .c-card h3+p {
             margin-top: 0;
         }
 
@@ -929,6 +951,7 @@
         }
 
         #loading {
+            --accent: #ffc27a;
             position: fixed;
             inset: 0;
             display: flex;
@@ -936,14 +959,85 @@
             gap: 16px;
             align-items: center;
             justify-content: center;
-            background: #9ec7ec;
+            overflow: hidden;
+            background:
+                radial-gradient(ellipse 80% 55% at 50% 108%, color-mix(in srgb, var(--accent) 22%, #10233d) 0%, transparent 70%),
+                radial-gradient(ellipse 60% 40% at 50% -10%, #1a2c4a 0%, transparent 70%),
+                linear-gradient(#070b15, #0b1424 55%, #0f1c30);
             color: #fff;
             font-size: 28px;
             font-weight: 700;
             letter-spacing: 2px;
-            text-shadow: 0 2px 6px rgba(0, 0, 0, .4);
+            text-shadow: 0 2px 10px rgba(0, 0, 0, .5);
             z-index: 100;
-            transition: opacity .45s ease;
+            transition: opacity .45s ease, background .6s ease;
+        }
+
+        #loading[data-world="him"] {
+            --accent: #9ccbff;
+        }
+
+        #loading[data-world="isle"] {
+            --accent: #7fd6c9;
+        }
+
+        /* a field of faint stars, and a low bank of mist drifting across */
+        #loading .lbg,
+        #loading .lbg::after {
+            position: absolute;
+            inset: 0;
+            pointer-events: none;
+        }
+
+        #loading .lbg {
+            background-image:
+                radial-gradient(1px 1px at 12% 18%, #fff9 50%, transparent),
+                radial-gradient(1px 1px at 27% 8%, #fff7 50%, transparent),
+                radial-gradient(1.5px 1.5px at 41% 23%, #fffa 50%, transparent),
+                radial-gradient(1px 1px at 58% 12%, #fff8 50%, transparent),
+                radial-gradient(1px 1px at 69% 27%, #fff6 50%, transparent),
+                radial-gradient(1.5px 1.5px at 83% 9%, #fff9 50%, transparent),
+                radial-gradient(1px 1px at 92% 31%, #fff6 50%, transparent),
+                radial-gradient(1px 1px at 6% 37%, #fff5 50%, transparent),
+                radial-gradient(1px 1px at 35% 41%, #fff4 50%, transparent),
+                radial-gradient(1px 1px at 76% 44%, #fff4 50%, transparent);
+            animation: lTwinkle 5s ease-in-out infinite alternate;
+            will-change: opacity; /* (its own layer: the twinkle costs no repaints) */
+        }
+
+        #loading .lbg::after {
+            content: "";
+            top: auto;
+            height: 45%;
+            background:
+                radial-gradient(ellipse 40% 50% at 20% 100%, #ffffff0f, transparent 70%),
+                radial-gradient(ellipse 45% 55% at 75% 100%, #ffffff0c, transparent 70%);
+            animation: lMist 22s ease-in-out infinite alternate;
+            will-change: transform;
+        }
+
+        @keyframes lTwinkle {
+            from {
+                opacity: .55;
+            }
+
+            to {
+                opacity: 1;
+            }
+        }
+
+        @keyframes lMist {
+            from {
+                transform: translateX(-6%);
+            }
+
+            to {
+                transform: translateX(6%);
+            }
+        }
+
+        #loading > :not(.lbg) {
+            position: relative;
         }
 
         #loading.done {
@@ -955,10 +1049,10 @@
         #loading .lbar {
             position: relative;
             width: min(420px, 70vw);
-            height: 10px;
+            height: 6px;
             border-radius: 6px;
-            background: rgba(255, 255, 255, .28);
-            box-shadow: 0 2px 10px rgba(0, 0, 0, .18) inset;
+            background: rgba(255, 255, 255, .12);
+            box-shadow: 0 0 0 1px rgba(255, 255, 255, .06);
             overflow: hidden;
         }
 
@@ -969,8 +1063,8 @@
             bottom: 0;
             width: 2%;
             border-radius: 6px;
-            background: linear-gradient(90deg, #ffffff, #fff4d6);
-            box-shadow: 0 0 12px rgba(255, 255, 255, .7);
+            background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 60%, #fff), var(--accent));
+            box-shadow: 0 0 14px var(--accent);
             transition: width .35s ease;
         }
 
@@ -988,16 +1082,425 @@
         }
 
         @keyframes loadShine {
-            from { transform: translateX(-100%); }
-            to { transform: translateX(340%); }
+            from {
+                transform: translateX(-100%);
+            }
+
+            to {
+                transform: translateX(340%);
+            }
         }
 
         #loading .lstep {
-            font-size: 14px;
+            font-size: 13px;
             font-weight: 600;
-            letter-spacing: 1px;
-            opacity: .9;
+            letter-spacing: 1.5px;
+            opacity: .7;
             min-height: 18px;
+        }
+
+        /* after the pick: the world's picture, "Loading <world>…", the bar */
+        #loading .lart {
+            width: 210px;
+            height: 280px;
+            border-radius: 20px;
+            overflow: hidden;
+            margin-bottom: 14px;
+            box-shadow: 0 0 0 1px rgba(255, 255, 255, .14), 0 0 70px color-mix(in srgb, var(--accent) 45%, transparent), 0 24px 50px rgba(0, 0, 0, .55);
+            animation: lFloat 4s ease-in-out infinite alternate;
+            will-change: transform; /* (keeps floating even while the world is being built) */
+        }
+
+        #loading .lart svg {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+
+        @keyframes lFloat {
+            from {
+                transform: translateY(-4px);
+            }
+
+            to {
+                transform: translateY(4px);
+            }
+        }
+
+        #loading .lkicker {
+            font-size: 12px;
+            font-weight: 700;
+            letter-spacing: 5px;
+            text-transform: uppercase;
+            color: var(--accent);
+            margin-bottom: -8px;
+        }
+
+        #loading .ltitle {
+            font-size: clamp(26px, 3.2vw, 40px);
+            font-weight: 800;
+            letter-spacing: .5px;
+        }
+
+        /* before the pick: only the cards; after it: the world's picture,
+           "Loading <world>…" and the bar */
+        #loading:not(.picked) .lart,
+        #loading:not(.picked) .lkicker,
+        #loading:not(.picked) .ltitle,
+        #loading:not(.picked) .lbar,
+        #loading:not(.picked) .lstep,
+        #loading.picked #worldPick {
+            display: none;
+        }
+
+        /* ---- where to begin: three illustrated cards */
+        #worldPick {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 26px;
+            max-width: 96vw;
+            letter-spacing: 0;
+            text-shadow: none;
+        }
+
+        #worldPick .wp-head {
+            text-align: center;
+            animation: wpIn .8s cubic-bezier(.2, .8, .2, 1) backwards;
+        }
+
+        #worldPick .wp-kicker {
+            display: inline-flex;
+            align-items: center;
+            gap: 12px;
+            font-size: 12px;
+            font-weight: 700;
+            letter-spacing: 6px;
+            text-transform: uppercase;
+            color: #e9c27a;
+        }
+
+        #worldPick .wp-kicker::before,
+        #worldPick .wp-kicker::after {
+            content: "";
+            width: 46px;
+            height: 1px;
+            background: linear-gradient(90deg, transparent, #e9c27a);
+        }
+
+        #worldPick .wp-kicker::after {
+            transform: scaleX(-1);
+        }
+
+        #worldPick .wp-q {
+            margin: 10px 0 0;
+            font-size: clamp(28px, 3.6vw, 46px);
+            font-weight: 800;
+            letter-spacing: .5px;
+            line-height: 1.1;
+            text-shadow: 0 4px 30px rgba(0, 0, 0, .6);
+        }
+
+        #worldPick .wp-cards {
+            display: flex;
+            gap: 22px;
+            flex-wrap: wrap;
+            justify-content: center;
+        }
+
+        #worldPick .wp-card {
+            --accent: #ffb36b;
+            position: relative;
+            width: 286px;
+            height: min(400px, 50vh);
+            min-height: 330px;
+            padding: 0;
+            overflow: hidden;
+            text-align: left;
+            color: #fff;
+            font: inherit;
+            letter-spacing: 0;
+            background: #0b1220;
+            border: 0;
+            border-radius: 20px;
+            cursor: pointer;
+            box-shadow: 0 0 0 1px rgba(255, 255, 255, .12), 0 18px 40px rgba(0, 0, 0, .5);
+            transition: transform .35s cubic-bezier(.2, .8, .2, 1), box-shadow .35s ease;
+            animation: wpIn .8s cubic-bezier(.2, .8, .2, 1) backwards;
+            animation-delay: var(--d, 0s);
+        }
+
+        #worldPick .wp-him {
+            --accent: #9ccbff;
+        }
+
+        #worldPick .wp-isle {
+            --accent: #7fd6c9;
+        }
+
+        @keyframes wpIn {
+            from {
+                opacity: 0;
+                transform: translateY(26px);
+            }
+        }
+
+        #worldPick .wp-card:hover,
+        #worldPick .wp-card:focus-visible {
+            outline: none;
+            transform: translateY(-10px);
+            box-shadow: 0 0 0 2px var(--accent), 0 0 50px color-mix(in srgb, var(--accent) 45%, transparent), 0 28px 50px rgba(0, 0, 0, .55);
+        }
+
+        /* the picture fills the card; a dark fade under the words */
+        #worldPick .wp-art {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            transition: transform .7s cubic-bezier(.2, .8, .2, 1);
+            will-change: transform;
+        }
+
+        #worldPick .wp-card:hover .wp-art {
+            transform: scale(1.07);
+        }
+
+        #worldPick .wp-shade {
+            position: absolute;
+            inset: 0;
+            background: linear-gradient(180deg, transparent 50%, rgba(5, 9, 18, .72) 70%, rgba(5, 9, 18, .95));
+        }
+
+        #worldPick .wp-body {
+            position: absolute;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            padding: 20px 22px 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        #worldPick .wp-num {
+            font-size: 11px;
+            font-weight: 800;
+            letter-spacing: 3px;
+            color: var(--accent);
+        }
+
+        #worldPick .wp-card b {
+            font-size: 24px;
+            font-weight: 800;
+            letter-spacing: .3px;
+            line-height: 1.1;
+        }
+
+        #worldPick .wp-desc {
+            font-size: 13.5px;
+            font-weight: 500;
+            line-height: 1.45;
+            color: rgba(255, 255, 255, .78);
+        }
+
+        #worldPick .wp-tags {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            margin-top: 2px;
+        }
+
+        #worldPick .wp-tags i {
+            font-style: normal;
+            font-size: 11px;
+            font-weight: 600;
+            letter-spacing: .4px;
+            padding: 3px 9px;
+            border-radius: 99px;
+            background: rgba(255, 255, 255, .09);
+            border: 1px solid rgba(255, 255, 255, .14);
+            color: rgba(255, 255, 255, .85);
+        }
+
+        /* "Begin here →": slides in on hover */
+        #worldPick .wp-go {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-top: 4px;
+            font-size: 13px;
+            font-weight: 800;
+            letter-spacing: 2px;
+            text-transform: uppercase;
+            color: var(--accent);
+            max-height: 0;
+            opacity: 0;
+            transform: translateY(6px);
+            transition: max-height .35s ease, opacity .3s ease, transform .35s ease;
+        }
+
+        #worldPick .wp-go svg {
+            width: 16px;
+            height: 16px;
+            transition: transform .3s ease;
+        }
+
+        #worldPick .wp-card:hover .wp-go,
+        #worldPick .wp-card:focus-visible .wp-go {
+            max-height: 24px;
+            opacity: 1;
+            transform: none;
+        }
+
+        #worldPick .wp-card:hover .wp-go svg {
+            transform: translateX(4px);
+        }
+
+        /* little living details in the pictures */
+        #worldPick .tw,
+        #loading .lart .tw {
+            /* (in a few steps, not every frame: each change repaints the picture) */
+            animation: wpTw 2.4s steps(5) infinite alternate;
+        }
+
+        #worldPick .tw:nth-child(3n),
+        #loading .lart .tw:nth-child(3n) {
+            animation-delay: -1.1s;
+        }
+
+        #worldPick .tw:nth-child(4n),
+        #loading .lart .tw:nth-child(4n) {
+            animation-delay: -.6s;
+        }
+
+        @keyframes wpTw {
+            from {
+                opacity: .35;
+            }
+
+            to {
+                opacity: 1;
+            }
+        }
+
+        #worldPick .drift,
+        #loading .lart .drift {
+            animation: wpDrift 9s steps(36) infinite alternate;
+        }
+
+        @keyframes wpDrift {
+            from {
+                transform: translateX(-14px);
+            }
+
+            to {
+                transform: translateX(14px);
+            }
+        }
+
+        #worldPick .bolt,
+        #loading .lart .bolt {
+            opacity: 0;
+            animation: wpBolt 5.5s step-end infinite;
+        }
+
+        @keyframes wpBolt {
+
+            0%,
+            60%,
+            63%,
+            100% {
+                opacity: 0;
+            }
+
+            61%,
+            64%,
+            66% {
+                opacity: 1;
+            }
+        }
+
+        /* how the worlds join up */
+        #worldPick .wp-routes {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 12px 22px;
+            border-radius: 99px;
+            background: rgba(255, 255, 255, .05);
+            border: 1px solid rgba(255, 255, 255, .09);
+            animation: wpIn .8s cubic-bezier(.2, .8, .2, 1) .45s backwards;
+        }
+
+        #worldPick .wp-node {
+            display: inline-flex;
+            align-items: center;
+            gap: 7px;
+            font-size: 13px;
+            font-weight: 700;
+            letter-spacing: .5px;
+            white-space: nowrap;
+        }
+
+        #worldPick .wp-node svg {
+            width: 18px;
+            height: 18px;
+            color: var(--c);
+        }
+
+        #worldPick .wp-link {
+            position: relative;
+            width: clamp(120px, 15vw, 210px);
+            height: 2px;
+            margin-top: 14px;
+            background: repeating-linear-gradient(90deg, rgba(255, 255, 255, .45) 0 6px, transparent 6px 12px);
+            background-size: 24px 2px;
+        }
+
+        #worldPick .wp-link em {
+            position: absolute;
+            left: 50%;
+            bottom: 7px;
+            transform: translateX(-50%);
+            font-style: normal;
+            font-size: 11px;
+            font-weight: 500;
+            white-space: nowrap;
+            color: rgba(255, 255, 255, .6);
+        }
+
+        #worldPick .wp-note {
+            margin: -12px 0 0;
+            font-size: 13px;
+            font-weight: 500;
+            color: rgba(255, 255, 255, .55);
+            display: flex;
+            align-items: center;
+            gap: 9px;
+            animation: wpIn .8s cubic-bezier(.2, .8, .2, 1) .55s backwards;
+        }
+
+        /* (the city really is being built behind the cards) */
+        #worldPick .wp-note i {
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            background: #7fe0a0;
+            box-shadow: 0 0 10px #7fe0a0;
+            animation: wpTw 1s ease-in-out infinite alternate;
+            will-change: opacity;
+        }
+
+        @media (max-width: 760px) {
+            #worldPick .wp-routes {
+                flex-direction: column;
+                border-radius: 18px;
+            }
+
+            #worldPick .wp-link {
+                display: none;
+            }
         }
 
         #clickToPlay {
@@ -1016,7 +1519,6 @@
     <canvas id="renderCanvas"></canvas>
 
     <div id="title" class="hud">
-        <h1>BABYLON CITY</h1>
         <p>By: Rohan Kasichhwa</p>
     </div>
 
@@ -1025,7 +1527,9 @@
 
     <!-- directions: which way to go next, and how far is left (navhud.js) -->
     <div id="navChip" class="hud">
-        <svg id="navArrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 1.500L21 21.500l-9-4.500-9 4.500z" /></svg>
+        <svg id="navArrow" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 1.500L21 21.500l-9-4.500-9 4.500z" />
+        </svg>
         <div style="min-width:0">
             <div id="navDist"></div>
             <div id="navName"></div>
@@ -1033,7 +1537,10 @@
     </div>
     <div id="navMark" class="hud">
         <span id="navMarkText"></span>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="M12 1.800a7.200 7.200 0 0 0-7.200 7.200c0 5.300 7.200 13.200 7.200 13.200s7.200-7.900 7.200-13.200A7.200 7.200 0 0 0 12 1.800zm0 4.600a2.600 2.600 0 1 1 0 5.200 2.600 2.600 0 0 1 0-5.200z" /></svg>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path fill-rule="evenodd"
+                d="M12 1.800a7.200 7.200 0 0 0-7.200 7.200c0 5.300 7.200 13.200 7.200 13.200s7.200-7.900 7.200-13.200A7.200 7.200 0 0 0 12 1.800zm0 4.600a2.600 2.600 0 1 1 0 5.200 2.600 2.600 0 0 1 0-5.200z" />
+        </svg>
     </div>
 
     <!-- the full map (bigmap.js fills in the card, the tabs and the list) -->
@@ -1057,10 +1564,23 @@
             <button id="bigmapClose" type="button" aria-label="Close map" title="Close (M)">✕</button>
             <div class="bm-north" title="North is up">N</div>
             <div class="bm-tools">
-                <button id="bmIn" type="button" aria-label="Zoom in" title="Zoom in (+)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.500 4h3v6.500H20v3h-6.500V20h-3v-6.500H4v-3h6.500z" /></svg></button>
-                <button id="bmOut" type="button" aria-label="Zoom out" title="Zoom out (−)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10.500h16v3H4z" /></svg></button>
-                <button id="bmMe" type="button" aria-label="Find me" title="Find me (C)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l7.400 19L12 17.200 4.600 21z" /></svg></button>
-                <button id="bmAll" type="button" aria-label="Show the whole map" title="Whole map (Z)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h7v2.500H5.500V10H3zM14 3h7v7h-2.500V5.500H14zM3 14h2.500v4.500H10V21H3zM18.500 14H21v7h-7v-2.500h4.500z" /></svg></button>
+                <button id="bmIn" type="button" aria-label="Zoom in" title="Zoom in (+)"><svg viewBox="0 0 24 24"
+                        aria-hidden="true">
+                        <path d="M10.500 4h3v6.500H20v3h-6.500V20h-3v-6.500H4v-3h6.500z" />
+                    </svg></button>
+                <button id="bmOut" type="button" aria-label="Zoom out" title="Zoom out (−)"><svg viewBox="0 0 24 24"
+                        aria-hidden="true">
+                        <path d="M4 10.500h16v3H4z" />
+                    </svg></button>
+                <button id="bmMe" type="button" aria-label="Find me" title="Find me (C)"><svg viewBox="0 0 24 24"
+                        aria-hidden="true">
+                        <path d="M12 2l7.400 19L12 17.200 4.600 21z" />
+                    </svg></button>
+                <button id="bmAll" type="button" aria-label="Show the whole map" title="Whole map (Z)"><svg
+                        viewBox="0 0 24 24" aria-hidden="true">
+                        <path
+                            d="M3 3h7v2.500H5.500V10H3zM14 3h7v7h-2.500V5.500H14zM3 14h2.500v4.500H10V21H3zM18.500 14H21v7h-7v-2.500h4.500z" />
+                    </svg></button>
             </div>
         </div>
     </div>
@@ -1090,14 +1610,19 @@
         <defs>
             <g id="i-web" style="stroke-width:1.5">
                 <path d="M12 2v20M2 12h20M5 5l14 14M19 5L5 19" />
-                <path d="M12 8l2.8 1.2L16 12l-1.2 2.8L12 16l-2.8-1.2L8 12l1.2-2.8zM12 4l5.7 2.3L20 12l-2.3 5.7L12 20l-5.7-2.3L4 12l2.3-5.7z" />
+                <path
+                    d="M12 8l2.8 1.2L16 12l-1.2 2.8L12 16l-2.8-1.2L8 12l1.2-2.8zM12 4l5.7 2.3L20 12l-2.3 5.7L12 20l-5.7-2.3L4 12l2.3-5.7z" />
             </g>
             <path id="i-sword" d="M20 3l-1 4L9.5 16.5 7.5 14.5 17 5zM6 13l5 5M8.5 15.5L4 20M3 19l2 2" />
-            <path id="i-hit" d="M12 2l2.2 5.6L20 5l-2.6 5.8L22 14l-5.8.8L16 21l-4-4.4L8 21l-.2-6.2L2 14l4.6-3.2L4 5l5.8 2.6z" />
+            <path id="i-hit"
+                d="M12 2l2.2 5.6L20 5l-2.6 5.8L22 14l-5.8.8L16 21l-4-4.4L8 21l-.2-6.2L2 14l4.6-3.2L4 5l5.8 2.6z" />
             <path id="i-aim" d="M12 2v5M12 17v5M2 12h5M17 12h5M19 12a7 7 0 1 1-14 0a7 7 0 1 1 14 0" />
-            <path id="i-wheel" d="M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0M14.5 12a2.5 2.5 0 1 1-5 0a2.5 2.5 0 1 1 5 0M3.5 10.5l6 1M20.5 10.5l-6 1M12 14.5V21" />
-            <path id="i-plane" d="M12 2c1 0 1.5 1.2 1.5 2.5V9l8 5v2l-8-2.5V18l2.5 2v1.5L12 20.5 8 21.5V20l2.5-2v-4.5l-8 2.5v-2l8-5V4.5C10.5 3.2 11 2 12 2z" />
-            <path id="i-pin" d="M12 22s7-7 7-12.5a7 7 0 0 0-14 0C5 15 12 22 12 22zM14.5 9.5a2.5 2.5 0 1 1-5 0a2.5 2.5 0 1 1 5 0" />
+            <path id="i-wheel"
+                d="M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0M14.5 12a2.5 2.5 0 1 1-5 0a2.5 2.5 0 1 1 5 0M3.5 10.5l6 1M20.5 10.5l-6 1M12 14.5V21" />
+            <path id="i-plane"
+                d="M12 2c1 0 1.5 1.2 1.5 2.5V9l8 5v2l-8-2.5V18l2.5 2v1.5L12 20.5 8 21.5V20l2.5-2v-4.5l-8 2.5v-2l8-5V4.5C10.5 3.2 11 2 12 2z" />
+            <path id="i-pin"
+                d="M12 22s7-7 7-12.5a7 7 0 0 0-14 0C5 15 12 22 12 22zM14.5 9.5a2.5 2.5 0 1 1-5 0a2.5 2.5 0 1 1 5 0" />
             <path id="i-more" d="M4 7h16M4 12h16M4 17h10" />
         </defs>
     </svg>
@@ -1110,7 +1635,9 @@
             </div>
             <div class="c-basics">
                 <div><span class="c-wasd"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span>Move</div>
-                <div><span class="k"><svg class="mouse" role="img" aria-label="Mouse"><use href="#m-none" /></svg></span>Look</div>
+                <div><span class="k"><svg class="mouse" role="img" aria-label="Mouse">
+                            <use href="#m-none" />
+                        </svg></span>Look</div>
                 <div><span class="k"><kbd>Shift</kbd></span>Run</div>
                 <div><span class="k"><kbd>Space</kbd></span>Jump</div>
                 <div><span class="k"><kbd>E</kbd></span>Enter / exit</div>
@@ -1120,87 +1647,156 @@
             <div class="c-cols">
                 <div>
                     <section class="c-card c-web">
-                        <h3><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-web" /></svg>Web shooter</h3>
+                        <h3><svg viewBox="0 0 24 24" aria-hidden="true">
+                                <use href="#i-web" />
+                            </svg>Web shooter</h3>
                         <dl>
-                            <dt><svg class="mouse" role="img" aria-label="Left click"><use href="#m-left" /></svg>hold</dt><dd>Swing</dd>
-                            <dt><svg class="mouse" role="img" aria-label="Left click"><use href="#m-left" /></svg>let go</dt><dd>Fly forward</dd>
-                            <dt><svg class="mouse" role="img" aria-label="Right click"><use href="#m-right" /></svg></dt><dd>Zip to the orange marker</dd>
-                            <dt><kbd>W</kbd></dt><dd>Swing faster</dd>
-                            <dt><kbd>A</kbd><kbd>D</kbd></dt><dd>Steer</dd>
+                            <dt><svg class="mouse" role="img" aria-label="Left click">
+                                    <use href="#m-left" />
+                                </svg>hold</dt>
+                            <dd>Swing</dd>
+                            <dt><svg class="mouse" role="img" aria-label="Left click">
+                                    <use href="#m-left" />
+                                </svg>let go</dt>
+                            <dd>Fly forward</dd>
+                            <dt><svg class="mouse" role="img" aria-label="Right click">
+                                    <use href="#m-right" />
+                                </svg></dt>
+                            <dd>Zip to the orange marker</dd>
+                            <dt><kbd>W</kbd></dt>
+                            <dd>Swing faster</dd>
+                            <dt><kbd>A</kbd><kbd>D</kbd></dt>
+                            <dd>Steer</dd>
                         </dl>
                     </section>
                     <section class="c-card">
-                        <h3><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-more" /></svg>More</h3>
+                        <h3><svg viewBox="0 0 24 24" aria-hidden="true">
+                                <use href="#i-more" />
+                            </svg>More</h3>
                         <dl>
-                            <dt><kbd>T</kbd></dt><dd>Talk to people</dd>
-                            <dt><kbd>C</kbd></dt><dd>Continue mission dialogue</dd>
-                            <dt><kbd>V</kbd></dt><dd>First / third person</dd>
-                            <dt><kbd>N</kbd></dt><dd>Skip to night / morning</dd>
-                            <dt><kbd>K</kbd></dt><dd>Sound on / off</dd>
-                            <dt><kbd>O</kbd></dt><dd>Storm on / off (Stormholm Isles)</dd>
-                            <dt><kbd>E</kbd></dt><dd>Ride Ravensvik's dragon (stand beside it) · get down / jump off</dd>
-                            <dt><kbd>Space</kbd> <kbd>Shift</kbd></dt><dd>Dragon: up / down (slow down over dry land and sink to land)</dd>
-                            <dt><kbd>W</kbd> <kbd>S</kbd> <kbd>A</kbd> <kbd>D</kbd></dt><dd>Dragon: faster / slower (to a hover) / turn</dd>
-                            <dt><kbd>Click</kbd> <kbd>R</kbd></dt><dd>Dragon: breathe fire / roar</dd>                        </dl>
+                            <dt><kbd>T</kbd></dt>
+                            <dd>Talk to people</dd>
+                            <dt><kbd>C</kbd></dt>
+                            <dd>Continue mission dialogue</dd>
+                            <dt><kbd>V</kbd></dt>
+                            <dd>First / third person</dd>
+                            <dt><kbd>N</kbd></dt>
+                            <dd>Skip to night / morning</dd>
+                            <dt><kbd>K</kbd></dt>
+                            <dd>Sound on / off</dd>
+                            <dt><kbd>O</kbd></dt>
+                            <dd>Storm on / off (Stormholm Isles)</dd>
+                            <dt><kbd>E</kbd></dt>
+                            <dd>Ride Ravensvik's dragon (stand beside it) · get down / jump off</dd>
+                            <dt><kbd>Space</kbd> <kbd>Shift</kbd></dt>
+                            <dd>Dragon: up / down (slow down over dry land and sink to land)</dd>
+                            <dt><kbd>W</kbd> <kbd>S</kbd> <kbd>A</kbd> <kbd>D</kbd></dt>
+                            <dd>Dragon: faster / slower (to a hover) / turn</dd>
+                            <dt><kbd>Click</kbd> <kbd>R</kbd></dt>
+                            <dd>Dragon: breathe fire / roar</dd>
+                        </dl>
                     </section>
                 </div>
                 <div>
                     <section class="c-card c-fists">
-                        <h3><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-hit" /></svg>Fists</h3>
+                        <h3><svg viewBox="0 0 24 24" aria-hidden="true">
+                                <use href="#i-hit" />
+                            </svg>Fists</h3>
                         <dl>
-                            <dt><svg class="mouse" role="img" aria-label="Left click"><use href="#m-left" /></svg>or<kbd>Q</kbd></dt><dd>Attack</dd>
-                            <dt><kbd>R</kbd>tap</dt><dd>Counter when the bolt flashes</dd>
-                            <dt><kbd>R</kbd>hold</dt><dd>Block</dd>
-                            <dt><kbd>Space</kbd></dt><dd>Dodge</dd>
-                            <dt><kbd>G</kbd></dt><dd>Change fighting style</dd>
+                            <dt><svg class="mouse" role="img" aria-label="Left click">
+                                    <use href="#m-left" />
+                                </svg>or<kbd>Q</kbd></dt>
+                            <dd>Attack</dd>
+                            <dt><kbd>R</kbd>tap</dt>
+                            <dd>Counter when the bolt flashes</dd>
+                            <dt><kbd>R</kbd>hold</dt>
+                            <dd>Block</dd>
+                            <dt><kbd>Space</kbd></dt>
+                            <dd>Dodge</dd>
+                            <dt><kbd>G</kbd></dt>
+                            <dd>Change fighting style</dd>
                         </dl>
                     </section>
                     <section class="c-card c-sword">
-                        <h3><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-sword" /></svg>Sword</h3>
+                        <h3><svg viewBox="0 0 24 24" aria-hidden="true">
+                                <use href="#i-sword" />
+                            </svg>Sword</h3>
                         <dl>
-                            <dt><svg class="mouse" role="img" aria-label="Left click"><use href="#m-left" /></svg>or<kbd>Q</kbd></dt><dd>Attack (leaps at anyone further off)</dd>
-                            <dt><kbd>R</kbd>tap</dt><dd>Counter when the bolt flashes</dd>
-                            <dt><kbd>R</kbd>hold</dt><dd>Block</dd>
-                            <dt><kbd>Space</kbd></dt><dd>Dodge</dd>
+                            <dt><svg class="mouse" role="img" aria-label="Left click">
+                                    <use href="#m-left" />
+                                </svg>or<kbd>Q</kbd></dt>
+                            <dd>Attack (leaps at anyone further off)</dd>
+                            <dt><kbd>R</kbd>tap</dt>
+                            <dd>Counter when the bolt flashes</dd>
+                            <dt><kbd>R</kbd>hold</dt>
+                            <dd>Block</dd>
+                            <dt><kbd>Space</kbd></dt>
+                            <dd>Dodge</dd>
                         </dl>
                         <p><b>The Gatekeeper</b> guards Swayambhu's gate. Dodge her spin and her leap.</p>
                     </section>
                     <section class="c-card c-gun">
-                        <h3><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-aim" /></svg>Gun</h3>
+                        <h3><svg viewBox="0 0 24 24" aria-hidden="true">
+                                <use href="#i-aim" />
+                            </svg>Gun</h3>
                         <dl>
-                            <dt><svg class="mouse" role="img" aria-label="Left click"><use href="#m-left" /></svg></dt><dd>Shoot</dd>
-                            <dt><svg class="mouse" role="img" aria-label="Right click"><use href="#m-right" /></svg>hold</dt><dd>Aim</dd>
+                            <dt><svg class="mouse" role="img" aria-label="Left click">
+                                    <use href="#m-left" />
+                                </svg></dt>
+                            <dd>Shoot</dd>
+                            <dt><svg class="mouse" role="img" aria-label="Right click">
+                                    <use href="#m-right" />
+                                </svg>hold</dt>
+                            <dd>Aim</dd>
                         </dl>
                     </section>
                     <section class="c-card">
-                        <h3><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-pin" /></svg>Explore</h3>
+                        <h3><svg viewBox="0 0 24 24" aria-hidden="true">
+                                <use href="#i-pin" />
+                            </svg>Explore</h3>
                         <p><b>Directions:</b> press M, pick a place, then Go here.<br>
                             <b>Buildings:</b> go inside the ones marked orange on the map.<br>
-                            <b>Himalayas:</b> walk up the pass north of Swayambhu.</p>
+                            <b>Himalayas:</b> walk up the pass north of Swayambhu.
+                        </p>
                     </section>
                 </div>
                 <div>
                     <section class="c-card c-drive">
-                        <h3><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-wheel" /></svg>Driving</h3>
+                        <h3><svg viewBox="0 0 24 24" aria-hidden="true">
+                                <use href="#i-wheel" />
+                            </svg>Driving</h3>
                         <dl>
-                            <dt><kbd>W</kbd><kbd>S</kbd></dt><dd>Go / reverse</dd>
-                            <dt><kbd>A</kbd><kbd>D</kbd></dt><dd>Steer</dd>
-                            <dt><kbd>Space</kbd></dt><dd>Brake</dd>
-                            <dt><kbd>Shift</kbd>+<kbd>W</kbd></dt><dd>Boost</dd>
-                            <dt><kbd>W</kbd>+<kbd>A</kbd>/<kbd>D</kbd>+<kbd>Space</kbd></dt><dd>Drift at speed</dd>
+                            <dt><kbd>W</kbd><kbd>S</kbd></dt>
+                            <dd>Go / reverse</dd>
+                            <dt><kbd>A</kbd><kbd>D</kbd></dt>
+                            <dd>Steer</dd>
+                            <dt><kbd>Space</kbd></dt>
+                            <dd>Brake</dd>
+                            <dt><kbd>Shift</kbd>+<kbd>W</kbd></dt>
+                            <dd>Boost</dd>
+                            <dt><kbd>W</kbd>+<kbd>A</kbd>/<kbd>D</kbd>+<kbd>Space</kbd></dt>
+                            <dd>Drift at speed</dd>
                         </dl>
                     </section>
                     <section class="c-card c-fly">
-                        <h3><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-plane" /></svg>Flying</h3>
+                        <h3><svg viewBox="0 0 24 24" aria-hidden="true">
+                                <use href="#i-plane" />
+                            </svg>Flying</h3>
                         <dl>
-                            <dt><kbd>W</kbd><kbd>S</kbd></dt><dd>More / less power</dd>
-                            <dt><kbd>↑</kbd><kbd>↓</kbd></dt><dd>Nose up / down</dd>
-                            <dt><kbd>A</kbd><kbd>D</kbd></dt><dd>Turn</dd>
-                            <dt><kbd>Space</kbd></dt><dd>Brake on the ground</dd>
-                            <dt><kbd>E</kbd></dt><dd>Get out when stopped, or eject</dd>
+                            <dt><kbd>W</kbd><kbd>S</kbd></dt>
+                            <dd>More / less power</dd>
+                            <dt><kbd>↑</kbd><kbd>↓</kbd></dt>
+                            <dd>Nose up / down</dd>
+                            <dt><kbd>A</kbd><kbd>D</kbd></dt>
+                            <dd>Turn</dd>
+                            <dt><kbd>Space</kbd></dt>
+                            <dd>Brake on the ground</dd>
+                            <dt><kbd>E</kbd></dt>
+                            <dd>Get out when stopped, or eject</dd>
                         </dl>
                         <p><b>Take off:</b> hold W, then press ↑ when you're fast.<br>
-                            <b>Find a plane:</b> Saint-Clair airport.</p>
+                            <b>Find a plane:</b> Saint-Clair airport.
+                        </p>
                     </section>
                 </div>
             </div>
@@ -1209,10 +1805,303 @@
 
     <div id="district" class="hud"></div>
     <div id="loading">
-        <div>Building the city…</div>
+        <div class="lbg"></div>
+        <!-- shown once a world is picked: its picture, "Loading The Himalayas…" and the bar -->
+        <div class="lart"></div>
+        <div class="lkicker">Preparing your world</div>
+        <div class="ltitle">Loading…</div>
         <div class="lbar"><i></i></div>
         <div class="lstep">Loading…</div>
+        <!-- where to begin: picked first (main.js pickWorld reads window.__world) -->
+        <div id="worldPick">
+            <div class="wp-head">
+                <div class="wp-kicker">Choose your world</div>
+                <h1 class="wp-q">Where will your journey begin?</h1>
+            </div>
+            <div class="wp-cards">
+                <!-- ---- the city: sunset over the bay, the big wheel and the stupa -->
+                <button class="wp-card wp-city" data-w="city" style="--d:.1s">
+                    <svg class="wp-art" viewBox="0 0 300 400" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+                        <defs>
+                            <linearGradient id="gCitySky" x1="0" y1="0" x2="0" y2="1">
+                                <stop offset="0" stop-color="#1b1f4a" />
+                                <stop offset=".3" stop-color="#6e3a6c" />
+                                <stop offset=".5" stop-color="#d96d68" />
+                                <stop offset=".61" stop-color="#ffbe7a" />
+                            </linearGradient>
+                            <radialGradient id="gCitySun">
+                                <stop offset="0" stop-color="#fff3cf" />
+                                <stop offset=".3" stop-color="#ffd590" />
+                                <stop offset="1" stop-color="#ffb36b" stop-opacity="0" />
+                            </radialGradient>
+                            <linearGradient id="gCitySea" x1="0" y1="0" x2="0" y2="1">
+                                <stop offset="0" stop-color="#6a4064" />
+                                <stop offset="1" stop-color="#14132a" />
+                            </linearGradient>
+                        </defs>
+                        <rect width="300" height="400" fill="url(#gCitySky)" />
+                        <rect y="300" width="300" height="100" fill="#14132a" />
+                        <!-- (the scene sits high in the card: the words go under it) -->
+                        <g transform="translate(0 -60)">
+                        <g fill="#fff" opacity=".6">
+                            <circle class="tw" cx="40" cy="40" r=".9" />
+                            <circle class="tw" cx="110" cy="22" r=".7" />
+                            <circle class="tw" cx="230" cy="54" r="1" />
+                            <circle class="tw" cx="270" cy="18" r=".7" />
+                            <circle class="tw" cx="170" cy="70" r=".6" />
+                        </g>
+                        <ellipse class="drift" cx="90" cy="150" rx="70" ry="7" fill="#ffd2b0" opacity=".18" />
+                        <ellipse class="drift" cx="220" cy="180" rx="60" ry="5" fill="#ffd2b0" opacity=".14" />
+                        <circle cx="190" cy="262" r="78" fill="url(#gCitySun)" />
+                        <circle cx="190" cy="262" r="26" fill="#ffe4ad" />
+                        <!-- far skyline -->
+                        <path fill="#8b4a6c" opacity=".6"
+                            d="M0 300V250h18v-14h12v20h14v-30h10v30h16v-12h20v-24h8v-10h8v34h22v16h18v-28h14v28h20v-20h16v6h22v-36h12v36h18v-14h22v22h30V300Z" />
+                        <!-- the big wheel -->
+                        <g stroke="#2c2244" fill="none" stroke-width="2">
+                            <circle cx="58" cy="236" r="36" />
+                            <path d="M58 200v72M22 236h72M33 211l50 50M83 211l-50 50" stroke-width="1" />
+                            <path d="M58 236l-20 64M58 236l20 64" stroke-width="3" />
+                        </g>
+                        <g fill="#2c2244">
+                            <circle cx="58" cy="200" r="3" /><circle cx="58" cy="272" r="3" />
+                            <circle cx="22" cy="236" r="3" /><circle cx="94" cy="236" r="3" />
+                            <circle cx="33" cy="211" r="3" /><circle cx="83" cy="211" r="3" />
+                            <circle cx="33" cy="261" r="3" /><circle cx="83" cy="261" r="3" />
+                        </g>
+                        <!-- towers -->
+                        <g fill="#241c3a">
+                            <rect x="98" y="224" width="26" height="80" />
+                            <rect x="124" y="248" width="20" height="56" />
+                            <rect x="146" y="198" width="24" height="106" />
+                            <rect x="157" y="178" width="2" height="22" />
+                            <rect x="172" y="236" width="30" height="68" />
+                            <rect x="202" y="262" width="14" height="42" />
+                        </g>
+                        <!-- Swayambhu's stupa -->
+                        <g fill="#241c3a">
+                            <path d="M218 304q0-34 34-38q34 4 34 38z" />
+                            <rect x="245" y="252" width="14" height="14" />
+                            <path d="M252 206l-8 46h16z" />
+                        </g>
+                        <path d="M252 210L232 262M252 210L280 260" stroke="#ffcf7a" stroke-width=".6" opacity=".7" />
+                        <g fill="#ffcf7a">
+                            <rect class="tw" x="103" y="232" width="3" height="4" />
+                            <rect class="tw" x="112" y="246" width="3" height="4" />
+                            <rect class="tw" x="103" y="268" width="3" height="4" />
+                            <rect class="tw" x="150" y="210" width="3" height="4" />
+                            <rect class="tw" x="160" y="226" width="3" height="4" />
+                            <rect class="tw" x="150" y="250" width="3" height="4" />
+                            <rect class="tw" x="163" y="272" width="3" height="4" />
+                            <rect class="tw" x="178" y="246" width="3" height="4" />
+                            <rect class="tw" x="190" y="262" width="3" height="4" />
+                            <rect class="tw" x="128" y="260" width="3" height="4" />
+                            <rect class="tw" x="206" y="276" width="3" height="4" />
+                        </g>
+                        <rect y="302" width="300" height="98" fill="url(#gCitySea)" />
+                        <g fill="#ffd590" opacity=".55">
+                            <rect x="160" y="308" width="60" height="2" rx="1" />
+                            <rect x="168" y="318" width="44" height="2" rx="1" />
+                            <rect x="175" y="330" width="30" height="2" rx="1" />
+                            <rect x="180" y="344" width="20" height="2" rx="1" />
+                            <rect x="184" y="360" width="12" height="2" rx="1" />
+                        </g>
+                        <path d="M60 120l6 4 6-4M80 132l5 3 5-3" stroke="#2c2244" stroke-width="1.3" fill="none" />
+                        </g>
+                    </svg>
+                    <span class="wp-shade"></span>
+                    <span class="wp-body">
+                        <span class="wp-num">01 · THE HUB</span>
+                        <b>The City</b>
+                        <span class="wp-desc">Where the story starts: busy streets from Kathmandu to London and the bay.</span>
+                        <span class="wp-tags"><i>Missions</i><i>Cars &amp; planes</i><i>Swinging</i></span>
+                        <span class="wp-go">Begin here <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M5 12h14M13 6l6 6-6 6" />
+                            </svg></span>
+                    </span>
+                </button>
+                <!-- ---- the Himalayas: Everest at dusk, prayer flags, base camp -->
+                <button class="wp-card wp-him" data-w="him" style="--d:.2s">
+                    <svg class="wp-art" viewBox="0 0 300 400" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+                        <defs>
+                            <linearGradient id="gHimSky" x1="0" y1="0" x2="0" y2="1">
+                                <stop offset="0" stop-color="#0a1836" />
+                                <stop offset=".35" stop-color="#2d5390" />
+                                <stop offset=".62" stop-color="#9cc0e6" />
+                                <stop offset="1" stop-color="#dfeaf6" />
+                            </linearGradient>
+                            <linearGradient id="gHimSnow" x1="0" y1="0" x2="1" y2="1">
+                                <stop offset="0" stop-color="#ffffff" />
+                                <stop offset="1" stop-color="#c7d8ee" />
+                            </linearGradient>
+                        </defs>
+                        <rect width="300" height="400" fill="url(#gHimSky)" />
+                        <rect y="320" width="300" height="80" fill="#1a2a46" />
+                        <g transform="translate(0 -50)">
+                        <g fill="#fff">
+                            <circle class="tw" cx="30" cy="30" r=".9" />
+                            <circle class="tw" cx="90" cy="60" r=".7" />
+                            <circle class="tw" cx="140" cy="20" r="1.1" />
+                            <circle class="tw" cx="210" cy="44" r=".8" />
+                            <circle class="tw" cx="262" cy="26" r="1" />
+                            <circle class="tw" cx="250" cy="80" r=".6" />
+                            <circle class="tw" cx="60" cy="96" r=".6" />
+                        </g>
+                        <!-- far range -->
+                        <path fill="#5f80b4" opacity=".75" d="M0 258L38 204L66 226L108 172L138 208L176 162L212 204L252 176L300 220V400H0Z" />
+                        <!-- Everest -->
+                        <path fill="url(#gHimSnow)" d="M50 340L150 106L190 166L214 146L290 340Z" />
+                        <path fill="#8ea8cc" d="M150 106L190 166L214 146L290 340H170L176 226Z" />
+                        <path fill="#6f8bb5" opacity=".6" d="M176 226L170 340H240L196 240Z" />
+                        <ellipse class="drift" cx="196" cy="108" rx="44" ry="5" fill="#fff" opacity=".4" />
+                        <ellipse class="drift" cx="70" cy="236" rx="60" ry="9" fill="#fff" opacity=".22" />
+                        <!-- the ridge in front, and base camp -->
+                        <path fill="#1a2a46" d="M0 330L46 302L92 320L140 296L190 324L240 300L300 318V400H0Z" />
+                        <path fill="#e3ecf7" opacity=".5" d="M46 302L60 310L74 306L92 320L70 314ZM140 296L156 306L172 302L190 324L164 312ZM240 300L256 308L272 305L300 318L268 312Z" />
+                        <path fill="#f08a3c" d="M64 338l11-13 11 13z" />
+                        <path fill="#f2c14e" d="M88 340l8-10 8 10z" />
+                        <path fill="#e0563c" d="M222 334l9-11 9 11z" />
+                        <circle class="tw" cx="110" cy="338" r="1.6" fill="#ffcf7a" />
+                        <!-- prayer flags -->
+                        <path d="M10 352Q150 380 290 342" stroke="#cfd8e6" stroke-width=".8" fill="none" />
+                        <g>
+                            <rect x="33" y="357" width="9" height="11" fill="#3b6fd8" />
+                            <rect x="61" y="361" width="9" height="11" fill="#f2f2f2" />
+                            <rect x="89" y="363" width="9" height="11" fill="#d8433b" />
+                            <rect x="117" y="364" width="9" height="11" fill="#3fa45b" />
+                            <rect x="145" y="364" width="9" height="11" fill="#f2c84b" />
+                            <rect x="173" y="362" width="9" height="11" fill="#3b6fd8" />
+                            <rect x="201" y="359" width="9" height="11" fill="#f2f2f2" />
+                            <rect x="229" y="355" width="9" height="11" fill="#d8433b" />
+                            <rect x="257" y="349" width="9" height="11" fill="#3fa45b" />
+                        </g>
+                        </g>
+                    </svg>
+                    <span class="wp-shade"></span>
+                    <span class="wp-body">
+                        <span class="wp-num">02 · THE ROOF OF THE WORLD</span>
+                        <b>The Himalayas</b>
+                        <span class="wp-desc">Wake at Everest base camp. Climb the peaks, but beware the yetis.</span>
+                        <span class="wp-tags"><i>Climbing</i><i>Snow &amp; ice</i><i>Wildlife</i></span>
+                        <span class="wp-go">Begin here <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M5 12h14M13 6l6 6-6 6" />
+                            </svg></span>
+                    </span>
+                </button>
+                <!-- ---- the isles: a longship under a storm, pines on the islands -->
+                <button class="wp-card wp-isle" data-w="isle" style="--d:.3s">
+                    <svg class="wp-art" viewBox="0 0 300 400" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+                        <defs>
+                            <linearGradient id="gIsleSky" x1="0" y1="0" x2="0" y2="1">
+                                <stop offset="0" stop-color="#0c171c" />
+                                <stop offset=".26" stop-color="#29424a" />
+                                <stop offset=".42" stop-color="#5d7b7f" />
+                                <stop offset=".45" stop-color="#7b9696" />
+                            </linearGradient>
+                            <linearGradient id="gIsleSea" x1="0" y1="0" x2="0" y2="1">
+                                <stop offset="0" stop-color="#1f3a41" />
+                                <stop offset="1" stop-color="#081317" />
+                            </linearGradient>
+                        </defs>
+                        <rect width="300" height="400" fill="url(#gIsleSky)" />
+                        <rect y="300" width="300" height="100" fill="#081317" />
+                        <rect class="bolt" width="300" height="178" fill="#cfe9ff" opacity=".18" />
+                        <g transform="translate(0 -85)">
+                        <!-- storm clouds -->
+                        <g fill="#1b2b31">
+                            <ellipse cx="60" cy="58" rx="92" ry="34" />
+                            <ellipse cx="200" cy="40" rx="122" ry="40" />
+                            <ellipse class="drift" cx="262" cy="96" rx="80" ry="24" />
+                            <ellipse class="drift" cx="110" cy="104" rx="96" ry="22" />
+                        </g>
+                        <path class="bolt" d="M216 92L200 140L213 140L193 196" stroke="#eaf7ff" stroke-width="2.6" fill="none" stroke-linejoin="round" />
+                        <!-- islands with pines, a hall's light -->
+                        <path fill="#2a4147" d="M0 262Q40 222 90 238Q130 214 170 240V264H0Z" />
+                        <path fill="#1d3237" d="M176 264Q214 198 300 212V264Z" />
+                        <g fill="#132328">
+                            <path d="M30 236l-6 16h12z" /><path d="M44 230l-7 18h14z" /><path d="M58 236l-6 15h12z" />
+                            <path d="M120 226l-6 16h12z" /><path d="M134 222l-7 18h14z" />
+                            <path d="M222 212l-6 16h12z" /><path d="M238 206l-7 18h14z" /><path d="M256 210l-6 16h12z" /><path d="M272 212l-6 15h12z" />
+                        </g>
+                        <circle class="tw" cx="246" cy="244" r="2" fill="#ffb35a" />
+                        <circle class="tw" cx="80" cy="250" r="1.6" fill="#ffb35a" />
+                        <rect y="262" width="300" height="138" fill="url(#gIsleSea)" />
+                        <g stroke="#4b6c72" stroke-width="1.2" fill="none" opacity=".6">
+                            <path d="M10 284q10-4 20 0t20 0" /><path d="M220 290q10-4 20 0t20 0" />
+                            <path d="M40 360q12-5 24 0t24 0" /><path d="M200 372q12-5 24 0t24 0" />
+                            <path d="M120 386q10-4 20 0t20 0" />
+                        </g>
+                        <!-- the longship -->
+                        <path d="M150 316V232" stroke="#24160f" stroke-width="3" />
+                        <path fill="#d9c6a4" d="M116 240H184Q190 270 184 300H116Q110 270 116 240Z" />
+                        <path fill="#a8322a" d="M126 240h11v60h-11zM148 240h11v60h-11zM170 240h11v60h-11z" opacity=".9" />
+                        <path fill="#3a2418" d="M88 316Q150 346 212 316L204 308Q150 330 96 308Z" />
+                        <path d="M210 316Q226 302 219 284Q228 285 230 276" stroke="#3a2418" stroke-width="4.5" fill="none" stroke-linecap="round" />
+                        <path d="M90 316Q76 302 83 288" stroke="#3a2418" stroke-width="4.5" fill="none" stroke-linecap="round" />
+                        <g>
+                            <circle cx="112" cy="318" r="4.2" fill="#c9a14a" /><circle cx="126" cy="322" r="4.2" fill="#8a2a22" />
+                            <circle cx="140" cy="324" r="4.2" fill="#c9a14a" /><circle cx="154" cy="324" r="4.2" fill="#8a2a22" />
+                            <circle cx="168" cy="323" r="4.2" fill="#c9a14a" /><circle cx="182" cy="320" r="4.2" fill="#8a2a22" />
+                            <circle cx="196" cy="316" r="4.2" fill="#c9a14a" />
+                        </g>
+                        <path d="M118 326l-10 16M140 330l-8 17M162 330l-6 17M184 326l-4 16" stroke="#3a2418" stroke-width="1.6" />
+                        <!-- rain -->
+                        <g stroke="#a9c2c4" stroke-width=".8" opacity=".22">
+                            <path d="M20 120l-8 22M60 160l-8 22M100 130l-8 22M150 170l-8 22M190 120l-8 22M240 150l-8 22M280 190l-8 22M40 210l-8 22M260 230l-8 22M120 200l-8 22" />
+                        </g>
+                        </g>
+                    </svg>
+                    <span class="wp-shade"></span>
+                    <span class="wp-body">
+                        <span class="wp-num">03 · OUT BEYOND THE MIST</span>
+                        <b>The Stormholm Isles</b>
+                        <span class="wp-desc">A Viking village on a stormy sea. Row the islands or fly a dragon.</span>
+                        <span class="wp-tags"><i>Rowing boats</i><i>Dragons</i><i>Storms</i></span>
+                        <span class="wp-go">Begin here <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M5 12h14M13 6l6 6-6 6" />
+                            </svg></span>
+                    </span>
+                </button>
+            </div>
+            <!-- how they join up -->
+            <div class="wp-routes">
+                <span class="wp-node" style="--c:#9ccbff"><svg viewBox="0 0 24 24" fill="currentColor">
+                        <path d="M2 20L9 7l4 6 3-4 6 11z" />
+                    </svg>Himalayas</span>
+                <span class="wp-link"><em>walk or fly north over the pass</em></span>
+                <span class="wp-node" style="--c:#ffb36b"><svg viewBox="0 0 24 24" fill="currentColor">
+                        <path d="M3 21V10h4V5h5v6h3V3h4v18zM8 13h2v2H8zm8-6h1v2h-1zm0 4h1v2h-1z" />
+                    </svg>City</span>
+                <span class="wp-link"><em>sail or fly into the sea mist</em></span>
+                <span class="wp-node" style="--c:#7fd6c9"><svg viewBox="0 0 24 24" fill="currentColor">
+                        <path d="M11 3h2v9h6l-2 4H7l-2-4h6zM3 18c3 2 6 2 9 0 3 2 6 2 9 0v2c-3 2-6 2-9 0-3 2-6 2-9 0z" />
+                    </svg>Isles</span>
+            </div>
+            <p class="wp-note"><i></i>One connected world. Start anywhere, travel anywhere. The world is being built while you choose.</p>
+        </div>
     </div>
+    <script>
+        (() => {
+            const load = document.getElementById("loading");
+            const names = { city: "The City", him: "The Himalayas", isle: "The Stormholm Isles" };
+            // pick a world: the cards go; its picture, "Loading <world>…" and the
+            // bar come up (the city is already being built behind the cards)
+            window.__pickWorld = (w) => {
+                if (window.__world) return;
+                window.__world = names[w] ? w : "city";
+                load.dataset.world = window.__world;
+                const card = load.querySelector(`.wp-card[data-w="${window.__world}"] .wp-art`);
+                // (its own gradient ids: the card's are about to be hidden, and a
+                // hidden gradient can draw as black)
+                if (card) load.querySelector(".lart").innerHTML = card.outerHTML.replace(/(id="|url\(#)(g[A-Za-z]+)/g, "$1$2L");
+                load.querySelector(".ltitle").textContent = "Loading " + names[window.__world] + "…";
+                load.classList.add("picked");
+                dispatchEvent(new Event("worldpick"));
+            };
+            for (const b of document.querySelectorAll("#worldPick button"))
+                b.addEventListener("click", () => window.__pickWorld(b.dataset.w));
+        })();
+    </script>
 
     <!-- let "Building the city…" paint before the (long, blocking) world build starts -->
     <script type="module">

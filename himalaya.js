@@ -848,6 +848,7 @@ function passColour(x, z, h, ny) {
   return [r, g, b];
 }
 export function buildHimalayaGateway() {
+  const meshes0 = scene.meshes.length;
   // the ground of the pass (10 m grid, drawn just over the coast's grass)
   const STEP = 10,
     X0 = NPASS.x - NPASS.half,
@@ -932,6 +933,9 @@ export function buildHimalayaGateway() {
   }
   signpost(null, NPASS.x + 6, WORLD_GATE.z - 30, Math.PI, "HIMALAYAS ↑", "Everest base camp — keep going north", stone);
   buildWaySigns(stone);
+  // none of it moves: frozen, which is also what lets main.js sleepCity switch
+  // it off while you're out in the Himalayas or the isles
+  for (const mm of scene.meshes.slice(meshes0)) if (!mm.parent && !mm.isWorldMatrixFrozen) mm.freezeWorldMatrix();
   return m;
 }
 
@@ -2061,6 +2065,19 @@ export function himTrigger(x, z, inRealm) {
   if (!inRealm) return z > WORLD.z1 - 9 && Math.abs(x - NPASS.x) < NPASS.half - 60 ? "enter" : null;
   const [ex, ez] = toWorld(EXIT_L.u, EXIT_L.v);
   return Math.hypot(x - ex, z - ez) < 10 || (z < ez && Math.abs(x - ex) < 45) ? "leave" : null;
+}
+// How thick the cloud on the pass is where you stand (0…1): it closes in over
+// the last stretch before himTrigger fires, so you walk into the white and
+// come out of it at the other end, with no loading screen between.
+export function himPassMist(x, z, inRealm) {
+  const ramp = (a, b, t) => clamp((t - a) / (b - a), 0, 1);
+  if (!inRealm) {
+    const edge = NPASS.half - 60 - Math.abs(x - NPASS.x); // (fading out toward the pass's sides)
+    return ramp(WORLD.z1 - 75, WORLD.z1 - 9, z) * ramp(-40, 0, edge);
+  }
+  const [ex, ez] = toWorld(EXIT_L.u, EXIT_L.v);
+  // (base camp's arrival point is 55 m up the trail: clear of it)
+  return 1 - ramp(10, 45, Math.hypot(x - ex, Math.max(0, z - ez)));
 }
 // height above sea level for the HUD (base camp = 5,364 m)
 // (scaled so base camp reads 5,364 m and Everest's summit exactly 8,848 m)

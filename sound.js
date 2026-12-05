@@ -960,9 +960,11 @@ export function update(dt, s) {
 
   // ---- wind: only on foot (web-swinging, falling) — silent while driving
   // (in a plane: the rush of air past the cockpit)
-  const w = v ? (v.plane ? clamp(Math.abs(v.speed) / 120, 0, 1) * 0.7 : 0) : clamp(s.windSpeed / 45, 0, 1);
-  L.windG.gain.setTargetAtTime(w * w * 0.32, t, 0.15);
-  L.windB.frequency.setTargetAtTime(250 + w * 1600, t, 0.15);
+  // (on the dragon: main.js says how much — a roar diving, a hush gliding)
+  const dw = s.dragonWind >= 0;
+  const w = dw ? s.dragonWind : v ? (v.plane ? clamp(Math.abs(v.speed) / 120, 0, 1) * 0.7 : 0) : clamp(s.windSpeed / 45, 0, 1);
+  L.windG.gain.setTargetAtTime(w * w * (dw ? 0.42 : 0.32), t, dw ? 0.35 : 0.15);
+  L.windB.frequency.setTargetAtTime(250 + w * 1600, t, dw ? 0.35 : 0.15);
 
   // ---- horn
   L.hornG.gain.setTargetAtTime(s.horn ? 0.12 : 0, t, 0.015);

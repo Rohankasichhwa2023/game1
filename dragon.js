@@ -51,11 +51,13 @@ export const DRAGON = {
   posed: 1600, // m: further off than this the bones aren't moved (too small to see)
   // the one you ride
   ride: {
-    cruise: 34, // m/s: what it settles to with nothing pressed
+    cruise: 20, // m/s: what it settles to with nothing pressed
     max: 80, // m/s: beating hard (W held)
     dive: 150, // m/s: in a dive (Shift)
     climb: 12, // m/s up (Space)
     sink: 17, // m/s down (Shift)
+    noseMax: [0.85, 1.5], // rad: furthest the nose goes down … up (arrow keys; 1.5 ≈ 86°, standing on its tail)
+    noseRate: 1.0, // rad/s: how fast the nose tips (hold the key longer, it goes further)
     turn: [1.2, 0.72], // rad/s: hovering … flat out
     ceiling: 1500, // m
     land: 15, // m/s: slower than this it can touch down
@@ -322,6 +324,7 @@ export async function buildDragons(parent, perch = null) {
       h: 0,
       vy: 0,
       pitch: 0,
+      nose: 0, // (ridden: where you've tipped the nose with the arrow keys)
       bank: 0,
       turn: 0,
       speed: 32,
@@ -502,6 +505,7 @@ function steer(d, dt, K) {
     d.h += d.turn * dt;
     d.speed = 0;
     d.vy = 0;
+    d.nose = 0;
     if (K.up || K.fwd) {
       d.onGround = false;
       d.vy = K.up ? 10 : 6;
@@ -518,8 +522,20 @@ function steer(d, dt, K) {
     else if (K.back) d.speed = Math.max(0, sp - 14 * dt);
     else if (sp > R.cruise) d.speed = Math.max(R.cruise, sp - 3 * dt);
     else if (sp > 8) d.speed = Math.min(R.cruise, sp + 2 * dt);
-    // up and down: Space climbs, Shift dives (faster the steeper)
-    const vyT = K.up ? R.climb : K.down ? -R.sink : 0;
+    // the nose: ↑ tips it up, ↓ down; let go and it eases back to level.
+    // It points the flight: nose up climbs (and bleeds speed), nose down
+    // dives (and picks it up)
+    if (!Number.isFinite(d.nose)) d.nose = 0; // (unset)
+    const nT = K.noseUp ? R.noseMax[1] : K.noseDown ? -R.noseMax[0] : null;
+    if (nT !== null)
+      d.nose += clamp(nT - d.nose, -R.noseRate * dt, R.noseRate * dt);
+    else d.nose -= clamp(d.nose, -R.noseRate * 0.6 * dt, R.noseRate * 0.6 * dt);
+    if (d.nose > 0.05)
+      d.speed = Math.max(6, d.speed - 9.8 * Math.sin(d.nose) * 0.6 * dt);
+    // up and down: Space climbs (flapping), Shift glides down (faster the
+    // steeper), on top of where the nose points
+    const vyT =
+      d.speed * Math.sin(d.nose) + (K.up ? R.climb : K.down ? -R.sink : 0);
     d.vy += (vyT - d.vy) * Math.min(1, dt * 2.2);
     if (d.vy < -5 && d.speed > 8)
       d.speed = Math.min(R.dive, d.speed - d.vy * 0.45 * dt);
@@ -585,6 +601,10 @@ function steer(d, dt, K) {
     pitchT =
       Math.atan2(d.vy, Math.max(d.speed, 10)) * 0.85 +
       0.32 * (1 - Math.min(1, d.speed / 16));
+    // ridden: the body follows the nose you've set with the arrows, right up
+    // to standing on its tail (even once the climb has bled off its speed)
+    if (d.nose > 0) pitchT = Math.max(pitchT, d.nose);
+    else if (d.nose < 0) pitchT = Math.min(pitchT, d.nose);
     bankT = -d.turn * clamp(d.speed / 26, 0.25, 1.3);
   }
   const kp = Math.min(1, dt * 3);
@@ -644,6 +664,7 @@ function steer(d, dt, K) {
     speed: d.speed,
     vy: d.vy,
     onGround: !!d.onGround,
+    amp: d.amp, // how hard the wings beat (0: held out, gliding)
     agl: Math.max(0, agl),
     mist,
   };
@@ -896,10 +917,12 @@ export function mountDragon() {
 // onGround, agl (m of air under its feet), mist (turning back from it) }
 export function rideDragon(dt, keys) {
   return steer(tame, dt, {
-    fwd: keys.KeyW || keys.ArrowUp,
-    back: keys.KeyS || keys.ArrowDown,
+    fwd: keys.KeyW,
+    back: keys.KeyS,
     left: keys.KeyA || keys.ArrowLeft,
     right: keys.KeyD || keys.ArrowRight,
+    noseUp: keys.ArrowUp,
+    noseDown: keys.ArrowDown,
     up: keys.Space,
     down: keys.ShiftLeft || keys.ShiftRight || keys.KeyC,
   });

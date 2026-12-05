@@ -62,7 +62,13 @@ export function missionJumpSpot() {
 // Big map open: the mission card, banner and waypoint get out of the way.
 export function setMissionUIHidden(h) {
   mapOpen = h;
-  for (const el of [hud, subsEl, banner, marker, phoneEl, timerEl]) if (el) el.style.visibility = h ? "hidden" : "";
+  applyHidden();
+}
+// The missions belong to the city: in the Himalayas / the isles none of their UI shows.
+let away = false;
+function applyHidden() {
+  const h = mapOpen || away;
+  for (const el of [hud, subsEl, banner, marker, phoneEl, timerEl, choiceEl]) if (el) el.style.visibility = h ? "hidden" : "";
 }
 const inM2 = () => archDone() && midnightStarted() && !midnightDone();
 // Things a bullet can hit that aren't ordinary solids (boats, chase cars).
@@ -90,6 +96,7 @@ export function missionOnPedDown() {}
 // ---------------------------------------------------------------- per frame
 // ctx: { pos, vehicle, inside }
 export function updateMission(dt, ctx) {
+  if (!!ctx.away !== away) { away = !!ctx.away; applyHidden(); }
   trackPlayer(dt, ctx.pos);
   if (goons.length) updateGoons(dt, ctx);
   updateCars(dt, ctx);

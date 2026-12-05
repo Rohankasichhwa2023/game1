@@ -4178,7 +4178,7 @@ function onDragon(v) {
   armL.sh.rotation.z = -0.12;
   armR.sh.rotation.z = 0.12;
   toast(
-    `THE DRAGON<small><kbd>Space</kbd> up · <kbd>Shift</kbd> down · <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> fly · <kbd>Click</kbd> fire</small>`,
+    `THE DRAGON<small><kbd>Space</kbd> flap up · <kbd>Shift</kbd> glide down · <kbd>↑</kbd><kbd>↓</kbd> nose · <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> fly · <kbd>Click</kbd> fire</small>`,
     5000,
   );
 }
@@ -6561,11 +6561,21 @@ function updateSound(dt) {
   const boost = !!(keys.ShiftLeft || keys.ShiftRight);
   let veh = null,
     windSpeed = 0,
+    dragonWind = -1, // (on the dragon: 0..1 rush of air, -1 = not riding)
     rowing = -1; // (a rowing boat: no engine, the oars splashing — sound.js's swimming loop, quieter)
   const onDragonNow = !!vehicle && vehicle.kind === "dragon";
   if (onDragonNow) {
-    // (no engine and no wind on the dragon: just its wing-beats and its
-    // fire — dragon.js)
+    // no engine: its wing-beats and fire are dragon.js's. The air: a roar in
+    // a dive (Shift), a soft hush on a glide (wings held out), nothing while
+    // the wings are beating (they drown it)
+    const r = vehicle.info;
+    dragonWind = 0;
+    if (r && !r.onGround) {
+      const dive = clamp((-r.vy - 5) / 25, 0, 1),
+        fast = clamp((r.speed - 30) / 90, 0, 1);
+      if (r.vy < -5) dragonWind = 0.5 + 0.5 * Math.max(dive, fast);
+      else if (r.amp < 0.15) dragonWind = 0.28 + 0.12 * clamp(r.speed / 80, 0, 1);
+    }
   } else if (vehicle && specOf(vehicle).rowed) {
     const sp = Math.abs(vehicle.speed);
     if (sp > 0.5 || keys.KeyW || keys.ArrowUp || keys.KeyS || keys.ArrowDown)
@@ -6625,6 +6635,7 @@ function updateSound(dt) {
   sfx.update(dt, {
     vehicle: veh,
     windSpeed,
+    dragonWind,
     horn: !!(veh && keys.KeyH),
     night: state.night,
     inside: !!home || realm,
@@ -8117,7 +8128,7 @@ engine.runRenderLoop(() => {
       shove: shovePlayer,
     });
   else hideCharacterUI();
-  updateMission(dt, { pos, vehicle, inside: !!home || realm });
+  updateMission(dt, { pos, vehicle, inside: !!home || realm, away: !!realm });
   if (!home && !realm) updateCrowd(dt, pos, camera); // (once everyone has moved)
   // (animals only know the ground: a plane in the air is out of their world)
   if (!home)

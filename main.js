@@ -133,7 +133,7 @@ import {
   climberSpots,
   WORLD_GATE,
 } from "./himalaya.js";
-import { HIM, REALM, ISLE, MIST } from "./realm.js";
+import { HIM, REALM, ISLE, MIST, isleSea } from "./realm.js";
 import { gateLine, gatePast } from "./isleGen.js";
 import {
   buildIsles,
@@ -264,6 +264,7 @@ import {
 } from "./melee.js";
 import { loadHero } from "./hero.js";
 import { tameDragon, mountDragon, rideDragon, dismountDragon, dragonRoar, breatheFire, DRAGON_SEAT } from "./dragon.js";
+import { horseNear, mountHorse, rideHorse, dismountHorse, horseNeigh, HORSE_SEAT } from "./horse.js";
 import {
   loadVillain,
   updateVillain,
@@ -3757,6 +3758,10 @@ function enterVehicle(v) {
     onDragon(v);
     return;
   }
+  if (v.kind === "horse") {
+    onHorse(v);
+    return;
+  }
   const li = loose.indexOf(v);
   if (li >= 0) loose.splice(li, 1);
   swing = null;
@@ -3822,6 +3827,10 @@ function enterVehicle(v) {
 function exitVehicle(carry = false) {
   if (vehicle.kind === "dragon") {
     offDragon(vehicle.info.onGround ? "ground" : "drop");
+    return;
+  }
+  if (vehicle.kind === "horse") {
+    offHorse();
     return;
   }
   const v = vehicle,
@@ -4122,6 +4131,16 @@ function nearestUsable() {
       }
     }
   }
+  // a village's horse: walk up beside it (shoulder to rump)
+  if (realm === "isle" && !best && onGround) {
+    const h = horseNear(pos.x, pos.y, pos.z);
+    if (h) {
+      horseV.mesh = h.holder;
+      horseV.heading = h.h;
+      horseV.horse = h;
+      best = horseV;
+    }
+  }
   return best;
 }
 
@@ -4304,6 +4323,161 @@ function dragonCamera(dt) {
   keepCameraLevel();
   camera.fov += (1.0 + 0.15 * clamp((r.speed - 20) / 40, 0, 1) - camera.fov) * Math.min(1, dt * 2);
 }
+
+// ---------------------------------------------------------------- riding a horse (horse.js)
+// While you ride one it's `vehicle` (kind "horse"): its own going (W a brisk
+// trot, Shift a gallop, Space a jump), its own chase camera, you in the
+// saddle (on its seat node, which rises and falls with its back).
+const horseV = {
+  kind: "horse",
+  spec: { name: "Horse", label: "Ride the horse", hw: 0.4, hd: 1.2, camDist: 6, camH: 2.2, max: 15 },
+  mesh: null,
+  heading: 0,
+  speed: 0,
+  info: null,
+  horse: null,
+};
+let neighHeld = false,
+  balkToastAt = 0;
+function onHorse(v) {
+  swing = null;
+  zip = null;
+  ropeFx = null;
+  hideRope();
+  airVel.x = airVel.z = 0;
+  firing = false;
+  aiming = false;
+  aimTimer = 0;
+  resetStunts();
+  vehicle = v;
+  v.info = mountHorse(v.horse);
+  v.heading = v.info.h;
+  v.speed = 0;
+  blob.setEnabled(false);
+  gun.setEnabled(false);
+  yaw = v.heading;
+  pitch = 0.25;
+  lastMouseAt = 0;
+  pcInit = false;
+  sfx.door();
+  // in the saddle: knees out round its barrel, feet in the stirrups, hands on the reins
+  player.parent = v.info.seat;
+  player.position.set(HORSE_SEAT[0], HORSE_SEAT[1], HORSE_SEAT[2]);
+  player.rotation.y = 0;
+  body.position.y = 0;
+  body.position.z = 0;
+  body.rotation.x = 0.12;
+  for (const [L, s] of [[legL, -1], [legR, 1]]) {
+    L.hip.rotation.x = -1.05;
+    L.hip.rotation.z = s * 0.42;
+    L.knee.rotation.x = 1.25;
+  }
+  armL.sh.rotation.x = armR.sh.rotation.x = -0.75;
+  armL.el.rotation.x = armR.el.rotation.x = -0.75;
+  armL.sh.rotation.z = -0.1;
+  armR.sh.rotation.z = 0.1;
+  toast(
+    `ON HORSEBACK<small><kbd>W</kbd> trot · <kbd>Shift</kbd>+<kbd>W</kbd> gallop · <kbd>S</kbd> pull up / back · <kbd>A</kbd><kbd>D</kbd> turn · <kbd>Space</kbd> jump · <kbd>H</kbd> whinny · <kbd>E</kbd> get down</small>`,
+    5500,
+  );
+}
+// Down off its left side (or its right, or behind it); it stays there
+function offHorse() {
+  const r = vehicle.info;
+  dismountHorse();
+  vehicle = null;
+  player.parent = null;
+  player.setEnabled(true);
+  body.rotation.x = 0;
+  legL.hip.rotation.z = legR.hip.rotation.z = 0;
+  armL.sh.rotation.z = -0.16;
+  armR.sh.rotation.z = 0.16;
+  blob.setEnabled(true);
+  gun.setEnabled(weapon === "gun");
+  beam.setEnabled(false);
+  const h = r.h;
+  facing = h;
+  yaw = h;
+  pushX = pushZ = 0;
+  airVel.x = airVel.z = 0;
+  let spot = null;
+  for (const [side, fwd] of [[-1.1, 0.1], [1.1, 0.1], [-1.1, -0.8], [1.1, -0.8], [0, -2.2], [0, 2.4]]) {
+    const x = r.x + Math.cos(h) * side + Math.sin(h) * fwd,
+      z = r.z - Math.sin(h) * side + Math.cos(h) * fwd,
+      y = supportHeight(x, z, r.y + 1);
+    if (Math.abs(y - r.y) < 1.2 && !inWater(x, z, y) && playerFits(x, y, z)) {
+      spot = [x, y, z];
+      break;
+    }
+  }
+  if (!spot) spot = [r.x, r.y + 1.7, r.z]; // (nowhere to step down: off over its back)
+  pos.set(spot[0], spot[1], spot[2]);
+  vy = 0;
+  onGround = spot[1] <= supportHeight(spot[0], spot[2], spot[1] + 0.1) + 0.05;
+}
+function updateHorseRide(dt) {
+  const v = vehicle;
+  beam.setEnabled(false);
+  if (keys.KeyH && !neighHeld) horseNeigh();
+  neighHeld = !!keys.KeyH;
+  const r = rideHorse(dt, keys);
+  v.info = r;
+  v.speed = r.speed;
+  v.heading = r.h;
+  pos.set(r.x, r.y, r.z);
+  if (r.bump > 0) {
+    sfx.bump(r.bump, "wall");
+    shake = Math.max(shake, Math.min(0.5, r.bump * 0.03));
+  }
+  if (r.balk && performance.now() > balkToastAt) {
+    balkToastAt = performance.now() + 6000;
+    toast(
+      `THE HORSE WON'T GO ON<small>${isleSea(r.x + Math.sin(r.h) * 2 * Math.sign(r.speed || 1), r.z + Math.cos(r.h) * 2 * Math.sign(r.speed || 1)) ? "It wades the shallows but won't swim — take a rowing boat across" : "Too steep for it — find a way round"}</small>`,
+      2600,
+    );
+  }
+}
+// The chase camera on horseback: behind and a little above, looking past its
+// head; the mouse swings it round, and left alone it settles back behind.
+function horseCamera(dt) {
+  const r = vehicle.info;
+  if (performance.now() - Math.max(lastMouseAt, lastMouseYAt) > 1500) {
+    const k = Math.min(1, dt * 2.5);
+    yaw += angDiff(r.h, yaw) * k;
+    pitch += (0.24 - pitch) * k;
+  }
+  pitch = clamp(pitch, -0.45, 1.2);
+  const d = (5.2 + 2.2 * clamp(Math.abs(r.speed) / 15, 0, 1)) * (camDist / 6),
+    cp = Math.cos(pitch);
+  const wx = -Math.sin(yaw) * cp * d,
+    wy = Math.sin(pitch) * d,
+    wz = -Math.cos(yaw) * cp * d;
+  if (!pcInit) {
+    pcOff.set(wx, wy, wz);
+    pcInit = true;
+  }
+  const k = 1 - Math.exp(-dt * 7);
+  pcOff.x += (wx - pcOff.x) * k;
+  pcOff.y += (wy - pcOff.y) * k;
+  pcOff.z += (wz - pcOff.z) * k;
+  const tx = r.x,
+    ty = r.y + 2.1,
+    tz = r.z;
+  let cy = ty + pcOff.y;
+  const gy = terrainH(tx + pcOff.x, tz + pcOff.z) + 0.6;
+  if (cy < gy) cy = gy;
+  camera.position.set(tx + pcOff.x, cy, tz + pcOff.z);
+  camBase.copyFrom(camera.position);
+  if (shake > 0.001) {
+    const s2 = shake * shake * 0.8;
+    camera.position.addInPlaceFromFloats((Math.random() - 0.5) * s2, (Math.random() - 0.5) * s2, (Math.random() - 0.5) * s2);
+    shake = Math.max(0, shake - dt * 1.6);
+  }
+  camTarget.set(tx + Math.sin(r.h) * 2.5, ty, tz + Math.cos(r.h) * 2.5);
+  camera.setTarget(camTarget);
+  keepCameraLevel();
+  camera.fov += (1.0 + 0.12 * clamp((Math.abs(r.speed) - 6) / 9, 0, 1) - camera.fov) * Math.min(1, dt * 2);
+}
 let steepToastAt = 0;
 function updateVehicle(dt) {
   const v = vehicle;
@@ -4313,6 +4487,10 @@ function updateVehicle(dt) {
   }
   if (v.kind === "dragon") {
     updateDragonRide(dt);
+    return;
+  }
+  if (v.kind === "horse") {
+    updateHorseRide(dt);
     return;
   }
   const boat = v.kind === "boat";
@@ -6004,6 +6182,11 @@ function updateCamera(dt) {
     dragonCamera(dt);
     return;
   }
+  if (vehicle && vehicle.kind === "horse") {
+    swingCam = rideT = 0;
+    horseCamera(dt);
+    return;
+  }
   if (fpActive()) {
     updateFirstPersonCamera(dt);
     return;
@@ -6576,6 +6759,9 @@ function updateSound(dt) {
       if (r.vy < -5) dragonWind = 0.5 + 0.5 * Math.max(dive, fast);
       else if (r.amp < 0.15) dragonWind = 0.28 + 0.12 * clamp(r.speed / 80, 0, 1);
     }
+  } else if (vehicle && vehicle.kind === "horse") {
+    // no engine: the hoof-beats are horse.js's; the air rushing by at a gallop
+    windSpeed = Math.abs(vehicle.speed) * 0.8;
   } else if (vehicle && specOf(vehicle).rowed) {
     const sp = Math.abs(vehicle.speed);
     if (sp > 0.5 || keys.KeyW || keys.ArrowUp || keys.KeyS || keys.ArrowDown)
@@ -6689,6 +6875,7 @@ function updateHud(dt) {
     const r = vehicle.info;
     loc = `On the dragon · Altitude ${Math.round(r.y).toLocaleString()} m · ${r.onGround ? "on the ground" : Math.round(r.agl).toLocaleString() + " m above the ground"}`;
   }
+  if (vehicle && vehicle.kind === "horse" && vehicle.info) loc = `On horseback · ${vehicle.info.gait}`;
   if (!loc && !vehicle && aboveGround() > 8 && onGround) loc = "Rooftop";
   if (!loc && !vehicle && swimming)
     loc = "Swimming · <kbd>Space</kbd> climb out";
@@ -6754,6 +6941,11 @@ function updateHud(dt) {
     const r = vehicle.info;
     // (just what matters now: the rest is in the toast when you climb on, and in the controls list)
     pr = r && r.onGround ? "<kbd>Space</kbd> take off · <kbd>E</kbd> get down" : "<kbd>Click</kbd> fire · <kbd>E</kbd> jump off";
+  } else if (vehicle && vehicle.kind === "horse") {
+    pr =
+      Math.abs(vehicle.speed) < 1
+        ? "<kbd>W</kbd> trot · <kbd>Shift</kbd>+<kbd>W</kbd> gallop · <kbd>E</kbd> get down"
+        : "<kbd>Shift</kbd> gallop · <kbd>Space</kbd> jump · <kbd>S</kbd> pull up · <kbd>E</kbd> get down";
   } else if (vehicle) pr = "<kbd>E</kbd> Get out";
   else if (swing)
     pr =
@@ -7334,6 +7526,9 @@ window.__city = {
   setTime,
   fire,
   edges,
+  get vehicle() {
+    return vehicle; // (what you're riding: for tests)
+  },
 };
 yaw = START.yaw; // look out over the bay
 {

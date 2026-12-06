@@ -396,6 +396,59 @@ export function wingbeat(dist = 30, pan = 0) {
   if (k <= 0) return;
   burst({ type: "lowpass", f: 320, q: 0.7, peak: 0.5 * k, attack: 0.05, decay: 0.32, sweepTo: 90, pan });
 }
+// Horses (the isles: horse.js). One hoof striking the ground: a hollow
+// knock over a dull thud, harder at a gallop (hard 0…1), fainter further off.
+export function hoof(dist = 0, pan = 0, hard = 0.5) {
+  if (!live()) return;
+  const k = clamp(1 - dist / 60, 0, 1);
+  if (k < 0.03) return;
+  const f = 330 + 220 * hard + Math.random() * 70;
+  tone({ type: "triangle", f, to: f * 0.55, peak: (0.06 + 0.07 * hard) * k, attack: 0.001, decay: 0.05, pan });
+  burst({ type: "bandpass", f: 850 + 450 * hard, q: 1.6, peak: (0.04 + 0.05 * hard) * k, attack: 0.001, decay: 0.045, pan });
+  burst({ type: "lowpass", f: 200, peak: (0.06 + 0.1 * hard) * k, attack: 0.002, decay: 0.09, pan });
+}
+// A whinny: a high cry, shaking faster as it falls away, then a breath out.
+export function neigh(dist = 0, pan = 0) {
+  if (!live()) return;
+  const k = clamp(1 - dist / 250, 0.04, 1),
+    t0 = ctx.currentTime,
+    dur = 1.15;
+  const o = ctx.createOscillator(),
+    lfo = ctx.createOscillator(),
+    lg = gain(0),
+    g = gain(),
+    bp = filt("bandpass", 1500, 1.2),
+    p = panner(pan);
+  o.type = "sawtooth";
+  o.frequency.setValueAtTime(620, t0);
+  o.frequency.linearRampToValueAtTime(1150, t0 + 0.12);
+  o.frequency.exponentialRampToValueAtTime(820, t0 + 0.5);
+  o.frequency.exponentialRampToValueAtTime(430, t0 + dur);
+  lfo.frequency.setValueAtTime(11, t0);
+  lfo.frequency.linearRampToValueAtTime(17, t0 + dur);
+  lg.gain.setValueAtTime(40, t0);
+  lg.gain.linearRampToValueAtTime(110, t0 + dur);
+  lfo.connect(lg);
+  lg.connect(o.frequency);
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.exponentialRampToValueAtTime(0.15 * k, t0 + 0.06);
+  g.gain.setValueAtTime(0.15 * k, t0 + 0.6);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  chain(o, bp, g, p, master);
+  o.start(t0);
+  lfo.start(t0);
+  o.stop(t0 + dur + 0.05);
+  lfo.stop(t0 + dur + 0.05);
+  burst({ type: "bandpass", f: 700, q: 0.8, peak: 0.12 * k, attack: 0.02, decay: 0.3, pan, at: dur - 0.05 });
+}
+// A snort: air blown hard through the nose.
+export function snort(dist = 0, pan = 0) {
+  if (!live()) return;
+  const k = clamp(1 - dist / 80, 0, 1);
+  if (k < 0.03) return;
+  burst({ type: "bandpass", f: 650, q: 1.1, peak: 0.2 * k, attack: 0.01, decay: 0.22, sweepTo: 300, pan });
+  burst({ type: "lowpass", f: 400, peak: 0.12 * k, attack: 0.01, decay: 0.18, pan, at: 0.12 });
+}
 // The dragon's fire, from the recording (sound/dragon-fire-breath.mp3): each
 // breath plays it from the start (the whoosh as it catches), then loops its
 // steady middle for as long as the breath lasts, and fades out when it stops.

@@ -32,6 +32,7 @@
 //             thunder, whitecaps). While you're here the camera runs through
 //             a DefaultRenderingPipeline: bloom, colour grading, vignette.
 //   dragons   two black dragons wheeling over the peaks and fjords (dragon.js).
+//   horses    saddled horses by every village and market square, to ride (horse.js).
 import { scene, camera, sun, hemi, glow, hex, V3, C3, clamp, canvasTex, radialTex, addSolidR, state } from "./engine.js";
 import { ISLE } from "./realm.js";
 import * as IG from "./isleGen.js";
@@ -39,6 +40,7 @@ import "./isleShaders.js";
 import { spawnRowboats } from "./vehicles.js";
 import { buildFolk, updateFolk, folkScare, loadFolkModels } from "./isleFolk.js";
 import { buildDragons, updateDragons } from "./dragon.js";
+import { buildHorses, updateHorses, scareHorses, noticeHorses } from "./horse.js";
 
 const { GS, GE, gAt, isleGround, isleSmooth, isleNy, riverNear, riverPaths, PEAKS, ISLANDS, FJORDS, CANYON, ARCHES, SITES, perlin, fbm, sstep } = IG;
 const MB = BABYLON.MeshBuilder;
@@ -2656,6 +2658,56 @@ function dragonPerch() {
   return { x, z, h: best.yaw };
 }
 
+// Where the horses stand (horse.js): four at Ravensvik, two in each market
+// town, one in each hamlet, on open, level ground a little way out from the
+// square (the nearest such spots, round the ring from a different start in
+// each town, spread apart), clear of the houses, the stalls, the woodpiles,
+// the towers, the streets and the dragon. → [{ x, z, h }] (world)
+function horseSpots(perch) {
+  const out = [],
+    taken = [];
+  const [pu, pv] = perch ? [perch.x - ISLE.x, perch.z - ISLE.z] : [1e9, 1e9];
+  for (const t of plan.towns) {
+    const want = t.S.main ? 4 : t.S.market ? 2 : 1,
+      r0 = (t.plazaR || 14) + 8;
+    let n = 0;
+    for (let r = r0; r <= Math.min(t.r * 0.85, r0 + 130) && n < want; r += 6)
+      for (let k = 0; k < 36 && n < want; k++) {
+        const a = (k / 36) * Math.PI * 2 + t.u * 0.001 + r * 0.37,
+          u = t.plaza.u + Math.sin(a) * r,
+          v = t.plaza.v + Math.cos(a) * r;
+        const yaw = a + Math.PI / 2 + Math.sin(u * 0.7 + v) * 0.6; // (side-on to the square, more or less)
+        if (Math.hypot(u - pu, v - pv) < 22 || taken.some(([tu, tv]) => Math.hypot(tu - u, tv - v) < 8)) continue;
+        if (!horseFits(t, u, v, yaw)) continue;
+        taken.push([u, v]);
+        const [x, z] = toW(u, v);
+        out.push({ x, z, h: yaw });
+        n++;
+        k += 6; // (the next one further round)
+      }
+  }
+  return out;
+}
+function horseFits(t, u, v, yaw) {
+  const fu = Math.sin(yaw),
+    fv = Math.cos(yaw);
+  let lo = 1e9,
+    hi = -1e9;
+  for (const s of [-1.4, 0, 1.4])
+    for (const w of [-0.7, 0.7]) {
+      const g = isleGround(u + fu * s + fv * w, v + fv * s - fu * w);
+      if (g < 2) return false;
+      lo = Math.min(lo, g);
+      hi = Math.max(hi, g);
+    }
+  if (hi - lo > 0.45) return false;
+  if (t.houses.some((hs) => Math.hypot(hs.u - u, hs.v - v) < hs.len / 2 + 5)) return false;
+  if (t.props.some((p) => Math.hypot(p.u - u, p.v - v) < 6)) return false;
+  if (t.towers.some(([tu, tv]) => Math.hypot(tu - u, tv - v) < 7)) return false;
+  if (t.work.some((w) => Math.hypot(w.u - u, w.v - v) < 4)) return false;
+  return pathDist(u, v, t.streets) >= 4;
+}
+
 // ---------------------------------------------------------------- building it all (behind the loading screen)
 export async function buildIsles(progress) {
   if (built) return;
@@ -2707,10 +2759,17 @@ export async function buildIsles(progress) {
   buildBirds();
   buildSmoke();
   progress(0.91, "Waking the dragons");
+  const perch = dragonPerch();
   try {
-    await buildDragons(root, dragonPerch());
+    await buildDragons(root, perch);
   } catch (e) {
     console.warn("isles: no dragons", e); // (the isles do without)
+  }
+  progress(0.92, "Saddling the horses");
+  try {
+    await buildHorses(root, horseSpots(perch));
+  } catch (e) {
+    console.warn("isles: no horses", e);
   }
   setupSights();
   progress(0.94, "Drawing the map");
@@ -2748,11 +2807,14 @@ export function leaveIsles() {
 // pl: where you are ({ x, z, onFoot }) → a line a villager says to you, or null
 export function updateIsleFolk(dt, cam, pl) {
   if (!built || !active) return null;
+  noticeHorses(pl); // (the horses look up at you)
   return updateFolk(dt, cam.position, pl);
 }
-// gunfire / explosions out here send the villagers running
+// gunfire / explosions out here send the villagers running (and the horses bolting)
 export function isleScare(x, z, r) {
-  if (active) folkScare(x, z, r);
+  if (!active) return;
+  folkScare(x, z, r);
+  scareHorses(x, z, r);
 }
 
 // ---------------------------------------------------------------- per frame
@@ -2833,6 +2895,7 @@ export function updateIsles(dt, cam) {
   updateRays(p, atmo.ray * 0.16, t0);
   updateBirds(dt, t0);
   updateDragons(dt, cam);
+  updateHorses(dt, cam);
   // flames flicker; the hemisphere light jumps with the lightning
   for (let i = 0; i < flames.length; i++) {
     const f = flames[i],

@@ -86,14 +86,15 @@ function swaySetup() {
 // The nearest stairway to (x, z): { d (metres off its centre line), h (its height there), seg, t (0..1 along it) }
 export function swayPath(x, z) {
   swaySetup();
-  let best = null, bd = Infinity;
+  // (the answer made once, for the winner: this runs ~300k times as the hill is built)
+  let bs = null, bd = Infinity, bt = 0;
   for (const s of SWAY_SEGS) {
     const px = x - s.ax, pz = z - s.az;
     const t = Math.max(0, Math.min(s.len, px * s.ux + pz * s.uz));
     const d = Math.hypot(px - s.ux * t, pz - s.uz * t);
-    if (d < bd) { bd = d; best = { d, h: s.ah + (s.bh - s.ah) * (t / s.len), seg: s, t: t / s.len }; }
+    if (d < bd) { bd = d; bs = s; bt = t; }
   }
-  return best;
+  return bs && { d: bd, h: bs.ah + (bs.bh - bs.ah) * (bt / bs.len), seg: bs, t: bt / bs.len };
 }
 // the hill's height (before the stairways are cut in)
 function swayNatural(x, z) {

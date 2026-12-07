@@ -19,6 +19,34 @@ export const engine = new BABYLON.Engine(canvas, true, { stencil: false });
 export const scene = new BABYLON.Scene(engine);
 scene.skipPointerMovePicking = true;
 
+// ---- holding Babylon's material updates while a world is built
+// Every time a material property is set (a texture, backFaceCulling, a
+// colour that changes its shader), Babylon walks EVERY mesh in the scene
+// looking for the ones that use it. With ~29k meshes and hundreds of
+// materials being set up, that walking alone took ~2 s of the city's build.
+// So it's held from here until the first frame (and during a world's build
+// in realmJump); releaseMaterials() then flags every mesh's shader settings
+// for a re-check in one walk (Babylon's own release walks once per material).
+export function holdMaterials() {
+  scene.blockMaterialDirtyMechanism = true;
+}
+export function releaseMaterials() {
+  if (!scene.blockMaterialDirtyMechanism) return;
+  const probe = scene.meshes.find((m) => m.subMeshes && m.subMeshes.length);
+  if (probe && !Array.isArray(probe.subMeshes[0]._drawWrappers)) {
+    scene.blockMaterialDirtyMechanism = false; // (a Babylon without _drawWrappers: its own, slower, release)
+    return;
+  }
+  scene._blockMaterialDirtyMechanism = false;
+  for (const m of scene.meshes) {
+    if (!m.subMeshes) continue;
+    for (const sm of m.subMeshes)
+      for (const dw of sm._drawWrappers) if (dw && dw.defines && dw.defines.markAllAsDirty) dw.defines.markAllAsDirty();
+  }
+  scene.resetCachedMaterial();
+}
+holdMaterials();
+
 export const SKY = new C3(0.62, 0.78, 0.93);
 export const NIGHT_SKY = new C3(0.035, 0.05, 0.1);
 scene.clearColor = new BABYLON.Color4(SKY.r, SKY.g, SKY.b, 1);
@@ -630,11 +658,14 @@ export function flushAccs() {
     if (a.mesh || !a.pos.length) continue;
     const mesh = new BABYLON.Mesh(a.name, scene);
     const vd = new BABYLON.VertexData();
-    vd.positions = a.pos;
-    vd.normals = a.nrm;
-    vd.uvs = a.uv;
-    vd.indices = a.idx;
-    vd.applyToMesh(mesh);
+    vd.positions = new Float32Array(a.pos);
+    vd.normals = new Float32Array(a.nrm);
+    vd.uvs = new Float32Array(a.uv);
+    vd.indices = a.pos.length / 3 < 65535 ? new Uint16Array(a.idx) : new Uint32Array(a.idx);
+    // the geometry made whole first, then put on the mesh: vd.applyToMesh adds
+    // the parts one at a time, and the mesh then works out its bounds the
+    // slow way, index by index (~1.4 s over the city's chunks)
+    new BABYLON.Geometry(BABYLON.Geometry.RandomId(), scene, vd, false, mesh);
     mesh.material = a.mat;
     mesh.freezeWorldMatrix();
     mesh.isPickable = false;

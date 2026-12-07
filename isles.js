@@ -284,13 +284,59 @@ function pathDist(u, v, paths) {
     }
   return best;
 }
+// pathDist(u, v, plan.paths), for when only the near tracks matter: the
+// same distance if it's under PG_R, else PG_R (or more). Every track segment
+// is filed in a grid under each cell its box (grown by PG_R) touches, so a
+// point only looks at the few near it, not every track on the isles (that
+// walk was ~1.3 s of their build: the ground is asked about at every vertex).
+// Re-filed if plan.paths has grown since.
+const PG = 32,
+  PG_R = 7;
+let pgrid = null,
+  pgridN = -1;
+function nearPathDist(u, v) {
+  if (pgridN !== plan.paths.length) {
+    pgrid = new Map();
+    pgridN = plan.paths.length;
+    for (const pts of plan.paths)
+      for (let i = 0; i < pts.length - 1; i++) {
+        const [ax, az] = pts[i],
+          [bx, bz] = pts[i + 1];
+        const i0 = Math.floor((Math.min(ax, bx) - PG_R) / PG),
+          i1 = Math.floor((Math.max(ax, bx) + PG_R) / PG),
+          j0 = Math.floor((Math.min(az, bz) - PG_R) / PG),
+          j1 = Math.floor((Math.max(az, bz) + PG_R) / PG);
+        for (let gi = i0; gi <= i1; gi++)
+          for (let gj = j0; gj <= j1; gj++) {
+            const k = gi * 65536 + gj;
+            let c = pgrid.get(k);
+            if (!c) pgrid.set(k, (c = []));
+            c.push(ax, az, bx, bz);
+          }
+      }
+  }
+  const c = pgrid.get(Math.floor(u / PG) * 65536 + Math.floor(v / PG));
+  let best = PG_R;
+  if (c)
+    for (let i = 0; i < c.length; i += 4) {
+      const ax = c[i],
+        az = c[i + 1],
+        ex = c[i + 2] - ax,
+        ez = c[i + 3] - az,
+        l2 = ex * ex + ez * ez;
+      const t = clamp(((u - ax) * ex + (v - az) * ez) / l2, 0, 1);
+      const d = Math.hypot(u - ax - ex * t, v - az - ez * t);
+      if (d < best) best = d;
+    }
+  return best;
+}
 // worn ground: the village green and the tracks
 function dirtK(u, v) {
   const { S, d } = nearTown(u, v);
   if (d > 1300 && Math.abs(u - SITES.strip.a[0]) > 1200) return 0;
   const dv = d + S.r;
   let k = d < 0 ? (1 - sstep(S.r * 0.35, S.r * 0.95, dv)) * clamp(0.35 + fbm(u / 40, v / 40, 2) * 1.4, 0, 0.8) : 0;
-  const pd = pathDist(u, v, plan.paths);
+  const pd = nearPathDist(u, v); // (≥ 7 m adds nothing: the sstep below is 1 there)
   k = Math.max(k, (1 - sstep(2, 7, pd)) * 0.85);
   return k;
 }
@@ -601,6 +647,14 @@ function chunkGeom(c, lod, U0, V0, I0, J0, size) {
     }
   }
   const m = new BABYLON.Mesh(`isleLand${c.ci}_${c.cj}_${lod}`, scene);
+  // (all of it under the sea: no triangles, so no geometry at all. Given an
+  // empty index list, Babylon draws it as if it had none — as many indices
+  // as vertices, out of an empty buffer — and WebGL refuses that every frame:
+  // "glDrawElements: Insufficient buffer size")
+  if (!ni) {
+    m.setEnabled(false);
+    return m;
+  }
   const vd = new BABYLON.VertexData();
   vd.positions = pos;
   vd.normals = nrm;
@@ -1443,7 +1497,7 @@ function buildVillage(T) {
       const ang = a,
         u = VIL.u + Math.cos(ang) * Rp,
         v = VIL.v + Math.sin(ang) * Rp;
-      const open = Math.abs(ang - gate) < 0.07 || isleGround(u, v) < 2 || pathDist(u, v, plan.paths) < 5;
+      const open = Math.abs(ang - gate) < 0.07 || isleGround(u, v) < 2 || nearPathDist(u, v) < 5;
       if (!open) {
         const [x, z] = toW(u, v),
           h = isleGround(u, v);

@@ -43,6 +43,8 @@ import {
   beginStatic,
   flushStatic,
   updateAmbient,
+  holdMaterials,
+  releaseMaterials,
 } from "./engine.js";
 import { createFacades, facadeList } from "./textures.js";
 import {
@@ -7713,10 +7715,13 @@ async function realmJump(to, sub, place) {
   await wait(60);
   const build = to === "him" ? !himalayaBuilt() : to === "isle" ? !islesBuilt() : false;
   if (build) {
+    holdMaterials(); // (see engine.js: material set-up is much faster with this held)
     try {
       if (to === "him") await buildHimalaya((p, label) => setRealmProgress(p * 0.8, label));
       else await buildIsles((p, label) => setRealmProgress(p * 0.8, label));
+      releaseMaterials();
     } catch (e) {
+      releaseMaterials();
       console.error(`${to}: build failed`, e);
       hideRealmLoading();
       fadeEl.classList.remove("on");
@@ -8214,6 +8219,8 @@ function frameDt() {
   // Every mover sub-steps its collisions, so the bigger step is safe.
   return Math.min(Math.max(d, 0), 0.1);
 }
+// (material updates were held through the build, engine.js: flag them all now, before the first frame)
+releaseMaterials();
 engine.runRenderLoop(() => {
   perfBegin();
   const rdt = frameDt();

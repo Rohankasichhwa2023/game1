@@ -301,6 +301,7 @@ export const ICONS = {
   person: "M12 2.600a4.400 4.400 0 1 0 0 8.800 4.400 4.400 0 0 0 0-8.800zM3.600 21.400c0-4.900 3.500-8.400 8.400-8.400s8.400 3.500 8.400 8.400z",
   all: "M3 3h8v8H3zM13 3h8v8h-8zM3 13h8v8H3zM13 13h8v8h-8z",
   tent: "M12 3l10 18h-7l-3-6-3 6H2z",
+  train: "M6.5 2.5h11A2.5 2.5 0 0 1 20 5v10.5a3 3 0 0 1-2.2 2.9l2 2.6h-2.6l-1.6-2.2H8.4L6.8 21H4.2l2-2.6A3 3 0 0 1 4 15.5V5a2.5 2.5 0 0 1 2.5-2.5zM6.6 5.4v5h10.8v-5zM8 13.2a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm8 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z",
 };
 export const iconSvg = (name) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="${ICONS[name]}"/></svg>`;
 const paths = {};

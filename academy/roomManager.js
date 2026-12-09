@@ -1,4 +1,4 @@
-// academy/roomManager.js — Valdrath Academy's rooms, one at a time.
+// academy/roomManager.js — Hogwarts Academy's rooms, one at a time.
 //
 // Only the room you're in exists. Going through a door fades to black,
 // disposes the room you're leaving (meshes, materials, textures, lights,
@@ -52,9 +52,12 @@ function makeCtx(room, from) {
     from, // the room you came from (an id; null coming in from the world)
     ask: H.ask,
     go: (exit) => academy.go(exit),
-    say: (name, line) => H.toast(`${esc(name.toUpperCase())}<small>“${esc(line)}”</small>`, 3800),
+    say: (name, line) =>
+      H.toast(`${esc(name.toUpperCase())}<small>“${esc(line)}”</small>`, 3800),
     toast: (html, ms) => H.toast(html, ms),
-    sfx: new Proxy(H.sfx, { get: (o, k) => (typeof o[k] === "function" ? o[k] : () => {}) }),
+    sfx: new Proxy(H.sfx, {
+      get: (o, k) => (typeof o[k] === "function" ? o[k] : () => {}),
+    }),
     flag: S.flag,
     setFlag: S.setFlag,
     addPoints: S.addPoints,
@@ -81,27 +84,46 @@ function isolateLights(on) {
       l.includeOnlyWithLayerMask = NOBODY;
     }
   } else if (!on && lightMasks) {
-    for (const [l, m] of lightMasks) if (!l.isDisposed()) l.includeOnlyWithLayerMask = m;
+    for (const [l, m] of lightMasks)
+      if (!l.isDisposed()) l.includeOnlyWithLayerMask = m;
     lightMasks = null;
   }
 }
-const info = () => cur && { id: cur.def.id, name: cur.def.name, floor: cur.def.floor };
+const info = () =>
+  cur && { id: cur.def.id, name: cur.def.name, floor: cur.def.floor };
+// Rooms are authored in their own metres and built spread out (kit.js
+// SPREAD): the player is placed in real metres and read back in authored
+// ones, so exits, spawns and interactables keep the numbers they were written with.
+const spreadOf = () => (cur ? cur.k.S : 1);
+const localOf = (p) => {
+  const S = spreadOf();
+  return { x: (p.x - ORIGIN.x) / S, y: p.y, z: (p.z - ORIGIN.z) / S };
+};
 function place(spawn, facing) {
-  const x = spawn[0], y = spawn[1] || 0, z = spawn[2];
-  H.place(ORIGIN.x + x, y, ORIGIN.z + z, facing || 0);
+  const x = spawn[0],
+    y = spawn[1] || 0,
+    z = spawn[2];
+  const S = spreadOf();
+  H.place(ORIGIN.x + x * S, y, ORIGIN.z + z * S, facing || 0);
   lastPlayer = { x, y, z };
   // an exit whose trigger you arrive inside stays quiet until you step out of
   // it once, so a spawn near a stair can't bounce you straight back
   disarmed = new Set();
   for (const e of (cur && cur.def.exits) || []) {
-    if (!e.side && e.pos && Math.hypot(x - e.pos[0], z - e.pos[2]) <= (e.r || 1.8)) disarmed.add(e);
+    if (
+      !e.side &&
+      e.pos &&
+      Math.hypot(x - e.pos[0], z - e.pos[2]) <= (e.r || 1.8)
+    )
+      disarmed.add(e);
   }
 }
 function crossedDoor(def, exits, prev, p, inter) {
   const { w, d } = def.dimensions;
   for (const e of exits || []) {
     const it = inter.get("exit:" + e.id);
-    if (it && (typeof it.enabled === "function" ? !it.enabled() : !it.enabled)) continue;
+    if (it && (typeof it.enabled === "function" ? !it.enabled() : !it.enabled))
+      continue;
     if (!e.side && e.pos) {
       const before = Math.hypot(prev.x - e.pos[0], prev.z - e.pos[2]);
       const now = Math.hypot(p.x - e.pos[0], p.z - e.pos[2]);
@@ -109,15 +131,36 @@ function crossedDoor(def, exits, prev, p, inter) {
         if (now > (e.r || 1.8) + 0.2) disarmed.delete(e);
         continue;
       }
-      if (now <=(e.r || 1.8) && now < before && Math.abs(p.y - (e.pos[1] || 0)) < 1.5) return e;
+      if (
+        now <= (e.r || 1.8) &&
+        now < before &&
+        Math.abs(p.y - (e.pos[1] || 0)) < 1.5
+      )
+        return e;
       continue;
     }
     if (!e.side) continue;
     let before, now, along0, along1;
-    if (e.side === "n") before = prev.z - d / 2, now = p.z - d / 2, along0 = prev.x, along1 = p.x;
-    else if (e.side === "s") before = -prev.z - d / 2, now = -p.z - d / 2, along0 = prev.x, along1 = p.x;
-    else if (e.side === "e") before = prev.x - w / 2, now = p.x - w / 2, along0 = prev.z, along1 = p.z;
-    else before = -prev.x - w / 2, now = -p.x - w / 2, along0 = prev.z, along1 = p.z;
+    if (e.side === "n")
+      ((before = prev.z - d / 2),
+        (now = p.z - d / 2),
+        (along0 = prev.x),
+        (along1 = p.x));
+    else if (e.side === "s")
+      ((before = -prev.z - d / 2),
+        (now = -p.z - d / 2),
+        (along0 = prev.x),
+        (along1 = p.x));
+    else if (e.side === "e")
+      ((before = prev.x - w / 2),
+        (now = p.x - w / 2),
+        (along0 = prev.z),
+        (along1 = p.z));
+    else
+      ((before = -prev.x - w / 2),
+        (now = -p.x - w / 2),
+        (along0 = prev.z),
+        (along1 = p.z));
     const threshold = 1.35;
     if (now <= before || now < -threshold || before > 0.5) continue;
     const target = before < -threshold ? -threshold : before;
@@ -153,12 +196,19 @@ async function transition(work) {
     await work();
   } catch (e) {
     console.error("academy:", e);
-    H.toast("THE WAY IS BARRED<small>That room couldn't be built — see the console</small>", 4000);
+    H.toast(
+      "THE WAY IS BARRED<small>That room couldn't be built — see the console</small>",
+      4000,
+    );
   }
   // compile the new room's shaders while the screen is still black (bounded)
   if (cur) {
     const t0 = performance.now();
-    while (performance.now() - t0 < 2500 && !cur.k.meshes.every((m) => !m.isEnabled() || m.isReady(true))) await wait(40);
+    while (
+      performance.now() - t0 < 2500 &&
+      !cur.k.meshes.every((m) => !m.isEnabled() || m.isReady(true))
+    )
+      await wait(40);
   }
   await nextFrame();
   await nextFrame();
@@ -171,7 +221,11 @@ function nearest() {
   const p = H.player();
   // doorways are walked through; an exit with no doorway (pos: a stair, a hatch)
   // or one marked press: true is used with E like anything else
-  return cur.inter.nearest({ x: p.x - ORIGIN.x, y: p.y, z: p.z - ORIGIN.z }, p.yaw, (it) => it.kind !== "exit" || it.exit.press);
+  return cur.inter.nearest(
+    localOf(p),
+    p.yaw,
+    (it) => it.kind !== "exit" || it.exit.press,
+  );
 }
 
 export const academy = {
@@ -198,7 +252,9 @@ export const academy = {
     if (active || busy) return false;
     const def = ROOMS[id];
     if (!def) {
-      console.warn(`academy: no room "${id}" — rooms: ${Object.keys(ROOMS).join(", ")}`);
+      console.warn(
+        `academy: no room "${id}" — rooms: ${Object.keys(ROOMS).join(", ")}`,
+      );
       return false;
     }
     const sp = at || def.entry || { spawn: [0, 0, 0], facing: 0 };
@@ -232,7 +288,9 @@ export const academy = {
         throw e;
       }
       H.setInside(true, info());
-      const sp = exit.spawn ? exit : ROOMS[exit.to].entry || { spawn: [0, 0, 0], facing: 0 };
+      const sp = exit.spawn
+        ? exit
+        : ROOMS[exit.to].entry || { spawn: [0, 0, 0], facing: 0 };
       place(sp.spawn, sp.facing);
     });
   },
@@ -244,7 +302,7 @@ export const academy = {
     if (!cur || !active || busy) return;
     time += dt;
     const p = H.player();
-    const local = { x: p.x - ORIGIN.x, y: p.y, z: p.z - ORIGIN.z };
+    const local = localOf(p);
     const prev = lastPlayer || local;
     lastPlayer = local;
     cur.k.player = local;
@@ -277,10 +335,16 @@ export const academy = {
       fc = s.fogColor,
       cc = s.clearColor;
     const fog = th.fog;
-    s.fogStart = fog ? fog.start : 1e5;
-    s.fogEnd = fog ? fog.end : 2e5;
-    if (fog) s.fogColor = (cur._fogC ||= BABYLON.Color3.FromHexString(fog.color));
-    s.clearColor = (cur && (cur._clearC ||= BABYLON.Color4.FromHexString((th.clear || "#000000") + "ff"))) || cc;
+    const S = spreadOf();
+    s.fogStart = fog ? fog.start * S : 1e5;
+    s.fogEnd = fog ? fog.end * S : 2e5;
+    if (fog) s.fogColor = cur._fogC ||= BABYLON.Color3.FromHexString(fog.color);
+    s.clearColor =
+      (cur &&
+        (cur._clearC ||= BABYLON.Color4.FromHexString(
+          (th.clear || "#000000") + "ff",
+        ))) ||
+      cc;
     try {
       draw();
     } finally {
@@ -298,7 +362,9 @@ export const academy = {
       room: cur.def.id,
       buildMs: Math.round(cur.buildMs),
       meshes: k.meshes.length,
-      drawnMeshes: k.meshes.filter((m) => m.isEnabled() && m.getTotalVertices() > 0).length,
+      drawnMeshes: k.meshes.filter(
+        (m) => m.isEnabled() && m.getTotalVertices() > 0,
+      ).length,
       materials: k.materials.length,
       textures: k.allTextures.length,
       lights: k.lights.length,

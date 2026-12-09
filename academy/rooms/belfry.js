@@ -18,8 +18,21 @@ export default {
   dimensions: { w: W, d: D, h: H },
   theme: {
     mood: "Wind, height, bronze; the whole range laid out below",
-    fill: { color: "#cfd8e6", ground: "#4a4238", intensity: 0.9, dir: [0.3, 1, -0.2] },
-    lights: [{ at: [0, 4.6, 0], color: "#ffb56a", intensity: 0.5, range: 10, flicker: 0.1 }],
+    fill: {
+      color: "#cfd8e6",
+      ground: "#4a4238",
+      intensity: 0.9,
+      dir: [0.3, 1, -0.2],
+    },
+    lights: [
+      {
+        at: [0, 4.6, 0],
+        color: "#ffb56a",
+        intensity: 0.5,
+        range: 10,
+        flicker: 0.1,
+      },
+    ],
     fog: { color: "#9ea9b8", start: 90, end: 900 },
     clear: "#9ea9b8",
     night: {
@@ -35,20 +48,77 @@ export default {
     t: 1.2,
     skirting: false,
     openings: [
-      { side: "s", at: 0, w: 4.6, h: 4.8, arch: "round", kind: "arch", void: false },
-      { side: "w", at: 0, w: 4.6, h: 4.8, arch: "round", kind: "arch", void: false },
-      { side: "n", at: -1.4, w: 3.4, h: 4.4, arch: "round", kind: "arch", void: false },
+      {
+        side: "s",
+        at: 0,
+        w: 4.6,
+        h: 4.8,
+        arch: "round",
+        kind: "arch",
+        void: false,
+      },
+      {
+        side: "w",
+        at: 0,
+        w: 4.6,
+        h: 4.8,
+        arch: "round",
+        kind: "arch",
+        void: false,
+      },
+      {
+        side: "n",
+        at: -1.4,
+        w: 3.4,
+        h: 4.4,
+        arch: "round",
+        kind: "arch",
+        void: false,
+      },
     ],
   },
   exits: [
-    { id: "stair", to: "bellTower", side: "n", at: 2.9, w: 1.3, h: 2.4, arch: "round", door: "single", label: "Down the tower stair", spawn: [2.5, 0, 3.1], facing: PI },
-    { id: "aqueduct", to: "aqueductWalk", side: "e", at: 0, w: 2, h: 3.2, arch: "round", spawn: [-33.8, 0, 0], facing: PI / 2 },
+    {
+      id: "stair",
+      to: "bellTower",
+      side: "n",
+      at: 2.9,
+      w: 1.3,
+      h: 2.4,
+      arch: "round",
+      door: "single",
+      label: "Down the tower stair",
+      spawn: [2.5, 0, 3.1],
+      facing: PI,
+    },
+    {
+      id: "aqueduct",
+      to: "aqueductWalk",
+      side: "e",
+      at: 0,
+      w: 2,
+      h: 3.2,
+      arch: "round",
+      spawn: [-33.8, 0, 0],
+      facing: PI / 2,
+    },
   ],
   props: [{ type: "hangingLantern", at: [3.2, 3.6, -3.2], chain: 3.4 }],
   interactables: [
     {
-      kind: "trapdoor", id: "hatch", at: [-2.7, 0, -2.7], w: 1.1, d: 1.1, yaw: PI / 2,
-      exit: { id: "ladder", to: "bellTower", spawn: [-1.5, 0, -1.5], facing: 0, label: "Climb down the ladder" },
+      kind: "trapdoor",
+      id: "hatch",
+      at: [-2.7, 0, -2.7],
+      w: 1.1,
+      d: 1.1,
+      yaw: PI / 2,
+      exit: {
+        id: "ladder",
+        to: "bellTower",
+        spawn: [-1.5, 0, -1.5],
+        facing: 0,
+        label: "Climb down the ladder",
+      },
     },
   ],
 
@@ -60,7 +130,8 @@ export default {
     balustrade(k, -3.1, D / 2 - 0.2, 0.3, D / 2 - 0.2, 0);
     // the headstock and the bell
     beam(k, [-W / 2, 6.1, 0], [W / 2, 6.1, 0], 0.4, 0.5, "darkWood");
-    for (const x of [-1.4, 1.4]) beam(k, [x, 6.1, -W / 2], [x, 6.1, W / 2], 0.3, 0.35, "darkWood");
+    for (const x of [-1.4, 1.4])
+      beam(k, [x, 6.1, -W / 2], [x, 6.1, W / 2], 0.3, 0.35, "darkWood");
     room.bell = k.part(
       "bell",
       (T) => {
@@ -72,7 +143,9 @@ export default {
         T.cyl(0, -1.6, 0, 1.05, 0.05, "#3a3a3a", { n: 5 });
         T.sphere(0, -1.6, 0, 0.18, "#3a3a3a", { seg: 6 });
       },
-      0, 5.85, 0,
+      0,
+      5.85,
+      0,
     );
   },
 
@@ -90,9 +163,16 @@ export default {
         ctx.sfx.bell(0);
         if (!room.told) {
           room.told = true;
-          ctx.toast("THE VALDRATH BELL<small>Rung for the founders' night, for the first sky-race of the year, and for anyone who climbs all these stairs.</small>", 5200);
+          ctx.toast(
+            "THE Hogwarts BELL<small>Rung for the founders' night, for the first sky-race of the year, and for anyone who climbs all these stairs.</small>",
+            5200,
+          );
         }
-        await k.tween(2.4, (t) => (room.bell.rotation.x = Math.sin(t * PI * 3) * 0.45 * (1 - t)), (t) => t);
+        await k.tween(
+          2.4,
+          (t) => (room.bell.rotation.x = Math.sin(t * PI * 3) * 0.45 * (1 - t)),
+          (t) => t,
+        );
         room.ringing = false;
       },
     });

@@ -107,11 +107,14 @@ function skyMat(k, name, o) {
 
 // A flat enchanted ceiling (x0..x1, z0..z1 at height y), facing down.
 export function enchantedCeiling(k, x0, z0, x1, z1, y, o = {}) {
-  const w = x1 - x0,
-    d = z1 - z0;
+  // (in the spread room: see kit.js)
+  const w = (x1 - x0) * k.s,
+    d = (z1 - z0) * k.s;
+  const [cx, cz] = k.real((x0 + x1) / 2, (z0 + z1) / 2);
   const m = skyMat(k, "ceiling", { ...o, dome: false, day: 0, scale: [w / 10, d / 10] });
   const mesh = BABYLON.MeshBuilder.CreateGround(`${k.tag}_ceiling`, { width: w, height: d, subdivisions: 1 }, scene);
-  mesh.position.set((x0 + x1) / 2, y, (z0 + z1) / 2);
+  mesh.position.set(cx, y, cz);
+  mesh.rotation.y = k.yaw;
   mesh.rotation.x = Math.PI; // (face down)
   mesh.material = m;
   mesh.alwaysSelectAsActiveMesh = true;

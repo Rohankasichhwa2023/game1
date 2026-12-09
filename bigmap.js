@@ -52,6 +52,7 @@ let o = null, // (see initBigMap)
 //   here()    you: { x, z, heading }
 //   straight() no roads for you right now (flying, sailing)?
 //   area(x, z) what that part of the world is called
+//   rails()   railway lines to draw in this world: [[[x, z]…]…]
 //   close()   close the map
 // }
 export function initBigMap(opts) {
@@ -289,7 +290,8 @@ function markers() {
     out.push({ key: "gate", cat: "place", icon: "flag", colour: CATS.travel.colour, ...gate, name: H.gateName || "Trail home", desc: H.gateDesc || "Back down to Kathmandu" });
     for (const p of labels)
       out.push({
-        key: "peak " + p.t, cat: "place", icon: p.village ? "flag" : p.sight || p.island ? "pin" : "mountain", colour: p.everest ? STAR : "#4b6f97", x: p.x, z: p.z,
+        key: "peak " + p.t, cat: p.travel ? "travel" : "place", icon: p.icon || (p.village ? "flag" : p.sight || p.island ? "pin" : "mountain"),
+        colour: p.travel ? CATS.travel.colour : p.everest ? STAR : "#4b6f97", x: p.x, z: p.z,
         name: p.t.replace(/\S+/g, (w) => w[0] + w.slice(1).toLowerCase()), desc: p.s + (p.everest && !H.isle ? ", the highest point on Earth" : p.everest ? ", the highest peak in the isles" : ""),
       });
     return out;
@@ -567,6 +569,21 @@ function paint() {
     drawCityMap(ctx, o.city, { z: view.z, x0: view.x - hw, y0: view.y - hh, x1: view.x + hw, y1: view.y + hh });
   }
   ctx.restore();
+
+  // ---- railway lines: a dark line with white dashes, as on a printed map
+  for (const pts of o.rails ? o.rails() : []) {
+    ctx.beginPath();
+    pts.forEach(([x, z], i) => (i ? ctx.lineTo(...toScreen(x, z)) : ctx.moveTo(...toScreen(x, z))));
+    ctx.lineCap = ctx.lineJoin = "round";
+    ctx.strokeStyle = "#2b2f36";
+    ctx.lineWidth = 4.5;
+    ctx.stroke();
+    ctx.setLineDash([6, 6]);
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
 
   // ---- the way there: the one you're following, and (lighter) to what's selected
   if (nav.dest) {

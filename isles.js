@@ -42,6 +42,8 @@ import { buildFolk, updateFolk, folkScare, loadFolkModels } from "./isleFolk.js"
 import { buildDragons, updateDragons } from "./dragon.js";
 import { buildHorses, updateHorses, scareHorses, noticeHorses } from "./horse.js";
 import { buildBrooms, updateBrooms } from "./broom.js";
+import { buildIsleLine, trainMapData } from "./train.js";
+import { buildAcademyGate, updateAcademyGate, gateWorld, GATE } from "./academyGate.js";
 import { CASTLE, PITCH, castleClear, castleForest, castlePaths } from "./castleLayout.js";
 import { buildCastle, castleNight } from "./castle.js";
 
@@ -2648,6 +2650,13 @@ export function isleMapData() {
     const [x, z] = toW(CASTLE.u + X, CASTLE.v + Y);
     labels.push({ x, z, t: t.toUpperCase(), s, island: true });
   }
+  // the way in to the academy
+  {
+    const [x, z] = gateWorld(GATE.face + 4, 0);
+    labels.push({ x, z, t: GATE.name.toUpperCase(), s: "The entrance · walk through the great doors to go inside", icon: "building" });
+  }
+  // the Sea Line's station in the castle cove
+  for (const st of trainMapData("isle")) labels.push({ x: st.x, z: st.z, t: st.name.toUpperCase(), s: st.desc, travel: true, icon: "train" });
   const [cx, cz] = toW(VIL.u, VIL.v);
   return {
     canvas: mapCanvas,
@@ -2840,6 +2849,11 @@ export async function buildIsles(progress) {
     chimneys.push({ ...c.chimney, t: bt });
     spawnRowboats(c.moorings);
   }
+  try {
+    buildAcademyGate(root); // (the grand entrance to the academy, in the viaduct courtyard)
+  } catch (e) {
+    console.warn("isles: no academy gate", e);
+  }
   buildFolk(plan.towns, root);
   progress(0.84, "Waking the villagers");
   try {
@@ -2870,6 +2884,11 @@ export async function buildIsles(progress) {
     buildBrooms(root);
   } catch (e) {
     console.warn("isles: no brooms", e);
+  }
+  try {
+    buildIsleLine(root); // (the Sea Line's platform in the castle cove, and its track out to sea)
+  } catch (e) {
+    console.warn("isles: no train", e);
   }
   setupSights();
   progress(0.94, "Drawing the map");
@@ -2997,6 +3016,7 @@ export function updateIsles(dt, cam) {
   updateDragons(dt, cam);
   updateHorses(dt, cam);
   updateBrooms(dt, cam);
+  updateAcademyGate(dt);
   // flames flicker; the hemisphere light jumps with the lightning
   for (let i = 0; i < flames.length; i++) {
     const f = flames[i],

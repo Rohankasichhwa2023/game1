@@ -30,6 +30,12 @@ import { INSIDE_MASK, RENDER_SHIFT } from "../interiors.js";
 import * as ART from "./art.js";
 
 export const ORIGIN = RENDER_SHIFT;
+// Spread: every room is built this much wider and deeper than it's authored
+// (heights stay), so halls breathe — x and z of walls, floors, the room's
+// own build() geometry, exits, spawns and interactables all scale; props,
+// people, levers and dials (built inside k.unscaled) keep their real size,
+// only their places spread out. A room may set def.spread (1 = as authored).
+export const SPREAD = 1.3;
 export const LIGHT_BUDGET = 3; // dynamic point lights per room (plus its one fill light)
 const MAX_LIGHTS = 4; // per material (fill + 3 points)
 
@@ -109,7 +115,9 @@ export class RoomKit {
     this.textures = [];
     this.dynMeshes = []; // animated meshes / nodes made by k.part / NPCs
     this.pointLights = 0;
-    this.F = frame(0, 0, 0);
+    this.F = frame(0, 0, 0); // (in real metres: authored × spread)
+    this.S = def.spread ?? SPREAD; // the room's spread
+    this.s = this.S; // the current frame's: S, or 1 inside k.unscaled
     this.disposed = false;
   }
 
@@ -155,7 +163,7 @@ export class RoomKit {
   // run fn in a frame at (x, z) turned by yaw, inside the current one
   at(x, z, yaw, fn) {
     const prev = this.F;
-    const [rx, rz] = rot(prev, x, z);
+    const [rx, rz] = rot(prev, x * this.s, z * this.s);
     this.F = frame(rx, rz, prev.yaw + yaw);
     this._applyXF();
     try {
@@ -165,9 +173,26 @@ export class RoomKit {
       this._applyXF();
     }
   }
-  // a point of the current frame in room metres, and the frame's yaw
+  // Run fn with the room's spread off: what it builds in the current frame
+  // keeps its real size (props, people, puzzle pieces), though the frame
+  // itself was placed in the spread room.
+  unscaled(fn) {
+    const s0 = this.s;
+    this.s = 1;
+    try {
+      fn(this);
+    } finally {
+      this.s = s0;
+    }
+  }
+  // a point of the current frame in (authored) room metres, and the frame's yaw
   toRoom(lx, lz) {
-    return rot(this.F, lx, lz);
+    const [x, z] = rot(this.F, lx * this.s, lz * this.s);
+    return [x / this.S, z / this.S];
+  }
+  // the same point in real metres from the room's middle (for meshes placed by hand)
+  real(lx, lz) {
+    return rot(this.F, lx * this.s, lz * this.s);
   }
   get yaw() {
     return this.F.yaw;
@@ -291,24 +316,27 @@ export class RoomKit {
   atlasQuad(atlasName, painter, emit, opts = {}) {
     const q = (this._atlasQ ||= new Map());
     if (!q.has(atlasName)) q.set(atlasName, { opts, items: [] });
-    q.get(atlasName).items.push({ painter, emit, F: this.F });
+    q.get(atlasName).items.push({ painter, emit, F: this.F, s: this.s });
   }
   flushAtlases() {
     if (!this._atlasQ) return;
     for (const [name, { opts, items }] of this._atlasQ) {
       const m = this.atlas(name, items.map((i) => i.painter), opts);
-      items.forEach((it, i) => this.inFrame(it.F, () => it.emit(m, m.uvOf(i))));
+      items.forEach((it, i) => this.inFrame(it.F, () => it.emit(m, m.uvOf(i)), it.s));
     }
     this._atlasQ = null;
   }
-  inFrame(F, fn) {
-    const prev = this.F;
+  inFrame(F, fn, s = this.s) {
+    const prev = this.F,
+      s0 = this.s;
     this.F = F;
+    this.s = s;
     this._applyXF();
     try {
       fn(this);
     } finally {
       this.F = prev;
+      this.s = s0;
       this._applyXF();
     }
   }
@@ -330,6 +358,11 @@ export class RoomKit {
   box(x0, y0, z0, x1, y1, z1, matKey, o = {}) {
     const a = this.acc(matKey);
     const skip = o.skip;
+    const k = this.s;
+    x0 *= k;
+    x1 *= k;
+    z0 *= k;
+    z1 *= k;
     addBox(x0, y0, z0, x1, y1, z1, skip ? (d) => (skip.includes(d) ? null : a) : a);
     if (!o.solid) return null;
     const s = addSolid(x0, y0, z0, x1, y1, z1);
@@ -338,7 +371,8 @@ export class RoomKit {
   }
   // a collider only (current frame)
   solid(x0, y0, z0, x1, y1, z1, walkOver = false) {
-    const s = addSolid(x0, y0, z0, x1, y1, z1);
+    const k = this.s;
+    const s = addSolid(x0 * k, y0, z0 * k, x1 * k, y1, z1 * k);
     if (walkOver) s.walkOver = true;
     return s;
   }
@@ -347,7 +381,8 @@ export class RoomKit {
     const prev = currentXF();
     captureSolids(this.solids);
     this._applyXF();
-    const s = addSolid(x0, y0, z0, x1, y1, z1);
+    const k = this.s;
+    const s = addSolid(x0 * k, y0, z0 * k, x1 * k, y1, z1 * k);
     captureSolids(null);
     if (prev) setXF(prev);
     else clearXF();
@@ -358,11 +393,19 @@ export class RoomKit {
   // main axis, in the material's tile size.
   poly(pts, ref, matKey, uvs) {
     const a = this.acc(matKey);
+    const k = this.s;
+    if (k !== 1) {
+      pts = pts.map((p) => [p[0] * k, p[1], p[2] * k]);
+      ref = [ref[0] * k, ref[1], ref[2] * k];
+    }
     let fn = uvs;
     if (Array.isArray(uvs)) {
       let i = 0;
       fn = () => uvs[i++];
-    } else if (!fn) {
+    } else if (fn) {
+      // (a builder's own uv function sees its points as it wrote them)
+      if (k !== 1) fn = (p) => uvs([p[0] / k, p[1], p[2] / k]);
+    } else {
       const e1 = [pts[1][0] - pts[0][0], pts[1][1] - pts[0][1], pts[1][2] - pts[0][2]];
       const e2 = [pts[2][0] - pts[0][0], pts[2][1] - pts[0][1], pts[2][2] - pts[0][2]];
       const n = [Math.abs(e1[1] * e2[2] - e1[2] * e2[1]), Math.abs(e1[2] * e2[0] - e1[0] * e2[2]), Math.abs(e1[0] * e2[1] - e1[1] * e2[0])];
@@ -522,9 +565,10 @@ export class RoomKit {
   // A copy of a template at (x, y, z) of the current frame, turned by yaw;
   // scale: a number or [sx, sy, sz].
   inst(tpl, x, y, z, yaw = 0, scale = 1) {
-    const [rx, rz] = this.toRoom(x, z);
+    const [rx, rz] = this.real(x, z);
     const s = typeof scale === "number" ? [scale, scale, scale] : scale;
-    const M = BABYLON.Matrix.Compose(new V3(s[0], s[1], s[2]), BABYLON.Quaternion.RotationYawPitchRoll(this.F.yaw + yaw, 0, 0), new V3(rx, y, rz));
+    const k = this.s; // (a horizontal stretch commutes with the yaw)
+    const M = BABYLON.Matrix.Compose(new V3(s[0] * k, s[1], s[2] * k), BABYLON.Quaternion.RotationYawPitchRoll(this.F.yaw + yaw, 0, 0), new V3(rx, y, rz));
     (tpl.m || (tpl.m = [])).push(M);
     return tpl.m.length - 1;
   }
@@ -534,9 +578,10 @@ export class RoomKit {
   part(name, build, x, y, z, yaw = 0) {
     const tpl = this.template(`${name}#${this.dynMeshes.length}`, build);
     const node = new BABYLON.TransformNode(`${this.tag}_${name}`, scene);
-    const [rx, rz] = this.toRoom(x, z);
+    const [rx, rz] = this.real(x, z);
     node.position.set(rx, y, rz);
     node.rotation.y = this.F.yaw + yaw;
+    if (this.s !== 1) node.scaling.set(this.s, 1, this.s);
     for (const m of [tpl.lit, tpl.glow]) {
       if (!m) continue;
       m.setEnabled(true);
@@ -569,11 +614,11 @@ export class RoomKit {
       return null;
     }
     this.pointLights++;
-    const l = new BABYLON.PointLight(`${this.tag}_light${this.pointLights}`, new V3(at[0], at[1], at[2]), scene);
+    const l = new BABYLON.PointLight(`${this.tag}_light${this.pointLights}`, new V3(at[0] * this.S, at[1], at[2] * this.S), scene);
     l.diffuse = hex(color);
     l.specular = hex(color).scale(0.3);
     l.intensity = intensity;
-    l.range = range;
+    l.range = range * this.S;
     l.includeOnlyWithLayerMask = INSIDE_MASK;
     this.lights.push(l);
     if (flicker) this.flicker.push({ l, base: intensity, k: flicker, ph: Math.random() * 10 });

@@ -1,26 +1,46 @@
-// academy/state.js — Valdrath Academy's lasting state: the four Orders, their
+// academy/state.js — Hogwarts Academy's lasting state: the four Orders, their
 // points, and the flags rooms set (a puzzle solved, a fire doused). Kept in
 // localStorage so a solved seal stays solved; plain data, no Babylon.
 
 export const ORDERS = {
   emberhold: {
-    id: "emberhold", name: "Emberhold", element: "fire", sigil: "flame",
-    primary: "#8e1a1a", secondary: "#d6a73a", glow: "#ff6a2a",
+    id: "emberhold",
+    name: "Emberhold",
+    element: "fire",
+    sigil: "flame",
+    primary: "#8e1a1a",
+    secondary: "#d6a73a",
+    glow: "#ff6a2a",
     motto: "Kindle, and keep kindling",
   },
   tidewatch: {
-    id: "tidewatch", name: "Tidewatch", element: "water", sigil: "wave",
-    primary: "#176b6e", secondary: "#c3cbd0", glow: "#3fe0d0",
+    id: "tidewatch",
+    name: "Tidewatch",
+    element: "water",
+    sigil: "wave",
+    primary: "#176b6e",
+    secondary: "#c3cbd0",
+    glow: "#3fe0d0",
     motto: "Patience wears the mountain",
   },
   galecrest: {
-    id: "galecrest", name: "Galecrest", element: "air", sigil: "wind",
-    primary: "#e9eae4", secondary: "#79b4e3", glow: "#a8dcff",
+    id: "galecrest",
+    name: "Galecrest",
+    element: "air",
+    sigil: "wind",
+    primary: "#e9eae4",
+    secondary: "#79b4e3",
+    glow: "#a8dcff",
     motto: "Rise on what pushes against you",
   },
   stonereach: {
-    id: "stonereach", name: "Stonereach", element: "earth", sigil: "mountain",
-    primary: "#4b6a2c", secondary: "#6e4a2a", glow: "#9be05a",
+    id: "stonereach",
+    name: "Stonereach",
+    element: "earth",
+    sigil: "mountain",
+    primary: "#4b6a2c",
+    secondary: "#6e4a2a",
+    glow: "#9be05a",
     motto: "Roots before branches",
   },
 };
@@ -33,23 +53,47 @@ export const ORDER_IDS = Object.keys(ORDERS);
 //   accent: trim · glow: the house's light
 export const HOUSES = {
   cindermarch: {
-    id: "cindermarch", name: "Gryffinmarch", emblem: "hound", virtues: "courage and action",
-    primary: "#2b2724", secondary: "#c0703a", accent: "#ff7a1f", glow: "#ff7a2a",
+    id: "cindermarch",
+    name: "Gryffinmarch",
+    emblem: "hound",
+    virtues: "courage and action",
+    primary: "#2b2724",
+    secondary: "#c0703a",
+    accent: "#ff7a1f",
+    glow: "#ff7a2a",
     motto: "Forward, and first",
   },
   hollowmere: {
-    id: "hollowmere", name: "Hufflemere", emblem: "otter", virtues: "loyalty and care",
-    primary: "#4f6b33", secondary: "#efe3c2", accent: "#8a6238", glow: "#d8eaa0",
+    id: "hollowmere",
+    name: "Hufflemere",
+    emblem: "otter",
+    virtues: "loyalty and care",
+    primary: "#4f6b33",
+    secondary: "#efe3c2",
+    accent: "#8a6238",
+    glow: "#d8eaa0",
     motto: "No one walks alone",
   },
   skyglass: {
-    id: "skyglass", name: "Ravenglass", emblem: "heron", virtues: "curiosity and knowledge",
-    primary: "#3a2160", secondary: "#c19a45", accent: "#f0dc96", glow: "#b9a0ff",
+    id: "skyglass",
+    name: "Ravenglass",
+    emblem: "heron",
+    virtues: "curiosity and knowledge",
+    primary: "#3a2160",
+    secondary: "#c19a45",
+    accent: "#f0dc96",
+    glow: "#b9a0ff",
     motto: "Look further",
   },
   duskledger: {
-    id: "duskledger", name: "Slytheger", emblem: "fox", virtues: "ambition and cunning",
-    primary: "#232a5c", secondary: "#e8e0cc", accent: "#b9c1cc", glow: "#8fa6ff",
+    id: "duskledger",
+    name: "Slytheger",
+    emblem: "fox",
+    virtues: "ambition and cunning",
+    primary: "#232a5c",
+    secondary: "#e8e0cc",
+    accent: "#b9c1cc",
+    glow: "#8fa6ff",
     motto: "Count twice, move once",
   },
 };
@@ -57,7 +101,7 @@ export const HOUSE_IDS = Object.keys(HOUSES);
 // an Order or a house, by id (banners, students' robes)
 export const colorsOf = (id) => ORDERS[id] || HOUSES[id] || null;
 
-const KEY = "valdrath.academy.v1";
+const KEY = "Hogwarts.academy.v1";
 const DEFAULTS = () => ({
   points: { emberhold: 412, tidewatch: 398, galecrest: 431, stonereach: 377 },
   flags: {},

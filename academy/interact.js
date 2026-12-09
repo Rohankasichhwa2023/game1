@@ -85,7 +85,7 @@ export const KINDS = {
     const [x, z] = o.at;
     let on = false;
     let handle;
-    k.at(x, z, o.yaw || 0, () => {
+    k.at(x, z, o.yaw || 0, () => k.unscaled(() => {
       k.box(-0.3, 0, -0.22, 0.3, 0.95, 0.22, "darkStone", { solid: true });
       k.box(-0.34, 0.95, -0.26, 0.34, 1.02, 0.26, "paleStone");
       k.box(-0.06, 1.02, -0.2, 0.06, 1.04, 0.2, "iron");
@@ -98,7 +98,7 @@ export const KINDS = {
         },
         0, 1.03, 0,
       );
-    });
+    }));
     const tilt = (v) => (handle.rotation.x = v ? 0.55 : -0.55);
     on = o.flag ? room.ctx.flag(o.flag) : !!o.start;
     tilt(on);
@@ -138,13 +138,13 @@ export const KINDS = {
     const n = faces.length;
     const [x, y, z] = o.at;
     let node, ix, iz;
-    k.at(x, z, o.yaw || 0, () => {
+    k.at(x, z, o.yaw || 0, () => k.unscaled(() => {
       [ix, iz] = k.toRoom(0, -0.7);
       // a carved frame and a pointer at the top
       k.box(-0.62, y - 0.62, 0.02, 0.62, y + 0.62, 0.12, "darkStone", { solid: true });
       k.box(-0.06, y + 0.5, -0.06, 0.06, y + 0.7, 0.04, "brass");
       node = k.part("dial", (T) => T.cyl(0, -0.05, 0, 0.1, 1.0, "#3b3832", { n: 24, rot: [PI / 2, 0, 0], center: true }), 0, y, 0);
-    });
+    }));
     // the face: one texture, the glyphs round the disc (top, then clockwise)
     const mat = k.paintMat("dialFace" + faces.join(""), (ctx, w, h) => {
       const g = ctx.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2);

@@ -71,7 +71,7 @@ export function spawnNpcs(k, list, inter) {
       hair = c4(HAIR[(h >>> 4) % HAIR.length]);
     const root = new BABYLON.TransformNode(`${k.tag}_npc_${sp.id}`, scene);
     const [x, z] = sp.at;
-    root.position.set(x, sp.y || 0, z);
+    root.position.set(x * k.S, sp.y || 0, z * k.S); // (the room's spread: see kit.js)
     root.rotation.y = sp.facing || 0;
     const s = sp.scale || 0.92 + ((h >>> 8) % 13) / 100;
     root.scaling.setAll(s);
@@ -91,8 +91,8 @@ export function spawnNpcs(k, list, inter) {
     part(sp.role === "student" && h % 3 === 0 ? "hood" : "hair", sp.role === "student" && h % 3 === 0 ? c4(look.robe) : hair);
     part("hand", skin, -0.3, 0.98, 0.12);
     part("hand", skin, 0.3, 0.98, 0.12);
-    k.solid(x - 0.32, sp.y || 0, z - 0.32, x + 0.32, (sp.y || 0) + 1.8, z + 0.32);
-    const p = { sp, root, base: sp.facing || 0, yaw: sp.facing || 0, ph: (h % 100) / 16, line: 0, s };
+    k.at(x, z, 0, () => k.unscaled(() => k.solid(-0.32, sp.y || 0, -0.32, 0.32, (sp.y || 0) + 1.8, 0.32)));
+    const p = { sp, x, z, root, base: sp.facing || 0, yaw: sp.facing || 0, ph: (h % 100) / 16, line: 0, s };
     people.push(p);
     if (sp.lines && sp.lines.length)
       inter.add({
@@ -115,8 +115,8 @@ export function spawnNpcs(k, list, inter) {
       p.root.scaling.y = p.s * (1 + Math.sin(t * 1.6 + p.ph) * 0.008);
       let want = p.base;
       if (pl) {
-        const dx = pl.x - p.root.position.x,
-          dz = pl.z - p.root.position.z;
+        const dx = pl.x - p.x,
+          dz = pl.z - p.z;
         const d = Math.hypot(dx, dz);
         if (d < 3.2 || (p.talkT > 0 && d < 6)) want = Math.atan2(dx, dz);
       }

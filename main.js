@@ -223,6 +223,7 @@ import {
   bakeCityMap,
   drawPin,
   drawYou,
+  drawMarker,
   SEA,
   ROUTE,
   PIN,
@@ -268,6 +269,7 @@ import { loadHero } from "./hero.js";
 import { tameDragon, mountDragon, rideDragon, dismountDragon, dragonRoar, breatheFire, DRAGON_SEAT } from "./dragon.js";
 import { horseNear, mountHorse, rideHorse, dismountHorse, horseNeigh, HORSE_SEAT } from "./horse.js";
 import { broomNear, mountBroom, rideBroom, dismountBroom, setBroomGround, BROOM, BROOM_SEAT } from "./broom.js";
+import { buildCityLine, stationNear, beginRide, rideStep, rideJumped, rideCamera, endRide, updateTrains, trainMapData, onSeaLinePier, seaLinePier } from "./train.js";
 import { academy } from "./academy/roomManager.js";
 import { CASTLE, GHF } from "./castleLayout.js";
 import {
@@ -492,6 +494,12 @@ flushAccs();
 flushStatic();
 initKathmanduCulling();
 for (const f of postFlush) f();
+// the Sea Line: London's pier station and its track out to the mist (train.js)
+try {
+  buildCityLine(terrainH);
+} catch (e) {
+  console.warn("no Sea Line", e);
+}
 await loadStep(86, "Cars and traffic");
 initVehicleTemplates();
 spawnParked(START);
@@ -3788,6 +3796,10 @@ function enterVehicle(v) {
     onBroom(v);
     return;
   }
+  if (v.kind === "train") {
+    onTrain(v);
+    return;
+  }
   const li = loose.indexOf(v);
   if (li >= 0) loose.splice(li, 1);
   swing = null;
@@ -3861,6 +3873,10 @@ function exitVehicle(carry = false) {
   }
   if (vehicle.kind === "broom") {
     offBroom(vehicle.info.onGround ? "ground" : "drop");
+    return;
+  }
+  if (vehicle.kind === "train") {
+    offTrain(endRide()); // (cut short: onto the platform at whichever end you're at)
     return;
   }
   const v = vehicle,
@@ -4179,6 +4195,16 @@ function nearestUsable() {
       broomV.heading = b.h;
       broomV.broom = b;
       best = broomV;
+    }
+  }
+  // on the Sea Line's platform (London's pier, or the castle cove)
+  if (!best && !home && onGround) {
+    const l = stationNear(pos.x, pos.y, pos.z, realm);
+    if (l) {
+      trainV.line = l;
+      trainV.mesh = l.train.cars[0].node;
+      trainV.spec.label = l.label;
+      best = trainV;
     }
   }
   return best;
@@ -4694,6 +4720,124 @@ function broomCamera(dt) {
   keepCameraLevel();
   camera.fov += (1.0 + 0.25 * clamp((r.speed - 15) / 40, 0, 1) - camera.fov) * Math.min(1, dt * 2);
 }
+// ---------------------------------------------------------------- the Sea Line (train.js)
+// Board at either station and it's `vehicle` (kind "train") until you're
+// off at the far end: nothing to steer, the camera cuts between set shots,
+// and halfway the worlds switch (realmJump) behind the fade.
+const trainV = {
+  kind: "train",
+  spec: { name: "Sea Line", label: "Board the train", hw: 1.5, hd: 36, camDist: 6, camH: 3, max: 80 },
+  mesh: null,
+  heading: 0,
+  speed: 0,
+  info: null,
+  line: null,
+};
+let trainBoarding = false,
+  trainJumping = false;
+async function onTrain(v) {
+  if (trainBoarding) return;
+  trainBoarding = true;
+  homeBusy = true;
+  for (const k in keys) keys[k] = false;
+  firing = false;
+  aiming = false;
+  aimTimer = 0;
+  swing = null;
+  zip = null;
+  ropeFx = null;
+  hideRope();
+  resetStunts();
+  sfx.door();
+  fadeEl.classList.add("on");
+  await wait(380);
+  vehicle = v;
+  v.speed = 0;
+  player.setEnabled(false);
+  blob.setEnabled(false);
+  gun.setEnabled(false);
+  beam.setEnabled(false);
+  v.info = beginRide(v.line);
+  v.heading = v.info.h;
+  pos.set(v.info.x, v.info.y, v.info.z);
+  lastPos.copyFrom(pos);
+  airVel.x = airVel.z = 0;
+  vy = 0;
+  camera.minZ = 0.3;
+  updateCamera(1);
+  await wait(150);
+  fadeEl.classList.remove("on");
+  homeBusy = false;
+  trainBoarding = false;
+  toast(
+    `THE SEA LINE<small>${v.line.realm === "isle" ? "From the castle cove to London" : "From London to the castle cove"}, across the sea — sit back and enjoy the view</small>`,
+    4500,
+  );
+}
+// spot: where you get off (train.js endRide), or null
+function offTrain(spot) {
+  const from = trainV.line;
+  vehicle = null;
+  trainJumping = false;
+  player.parent = null;
+  player.setEnabled(true);
+  blob.setEnabled(true);
+  gun.setEnabled(weapon === "gun");
+  camera.minZ = realm ? 0.2 : 0.12;
+  if (!spot) return;
+  pos.set(spot.x, spot.y, spot.z);
+  lastPos.copyFrom(pos);
+  vy = 0;
+  onGround = true;
+  airVel.x = airVel.z = 0;
+  pushX = pushZ = 0;
+  yaw = facing = spot.h;
+  pitch = 0.1;
+  pcInit = false;
+  if (spot.line !== from)
+    toast(
+      spot.line.realm === "isle"
+        ? "THE CASTLE COVE<small>Along the jetty, through the boathouse and up the steps to the castle</small>"
+        : "LONDON<small>Down the ramp off the pier and into the streets</small>",
+      5000,
+    );
+}
+function updateTrainRide(dt) {
+  const v = vehicle;
+  const r = rideStep(dt);
+  v.info = r;
+  v.speed = r.speed;
+  v.heading = r.h;
+  pos.set(r.x, r.y, r.z);
+  if (r.phase === "jump" && !trainJumping) {
+    // into the mist: across to the other world, behind the fade
+    trainJumping = true;
+    let across = false;
+    realmJump(r.to, r.to === "isle" ? "across the sea to the castle" : "across the sea to London", () => {
+      const p = rideJumped();
+      if (!p) return;
+      across = true;
+      pos.set(p.x, p.y, p.z);
+      lastPos.copyFrom(pos);
+    }).then((ok) => {
+      trainJumping = false;
+      // (that world couldn't be built, or has no station: off onto the nearest platform)
+      if (!ok || !across) offTrain(endRide());
+    });
+  } else if (r.phase === "arrived") offTrain(endRide());
+}
+// The ride's camera: train.js's set shots (kept above the ground and the sea)
+function trainCamera(dt) {
+  const c = rideCamera();
+  if (!c) return;
+  const gy = planeGround(c.px, c.pz, realm).y + 1.2;
+  camera.position.set(c.px, Math.max(c.py, gy), c.pz);
+  camBase.copyFrom(camera.position);
+  camTarget.set(c.tx, c.ty, c.tz);
+  camera.setTarget(camTarget);
+  keepCameraLevel();
+  camera.fov += (c.fov - camera.fov) * (c.cut ? 1 : Math.min(1, dt * 2));
+}
 let steepToastAt = 0;
 function updateVehicle(dt) {
   const v = vehicle;
@@ -4711,6 +4855,10 @@ function updateVehicle(dt) {
   }
   if (v.kind === "broom") {
     updateBroomRide(dt);
+    return;
+  }
+  if (v.kind === "train") {
+    updateTrainRide(dt);
     return;
   }
   const boat = v.kind === "boat";
@@ -5581,13 +5729,21 @@ function clampToWorld() {
     pos.z = clamp(pos.z, HIM.z - HIM.walk, HIM.z + HIM.walk);
     return;
   }
+  // (London's Sea Line pier runs out past the east edge: along it, and in
+  // the water round it, you can go on out to its end)
+  const pier = seaLinePier();
+  if (pier && pos.x > WORLD.x1 - 2 && pos.z > pier.z0 - 3 && pos.z < pier.z1 + 3) {
+    pos.x = Math.min(pos.x, pier.x1);
+    pos.z = clamp(pos.z, pier.z0, pier.z1);
+    return;
+  }
   pos.x = clamp(pos.x, WORLD.x0 + 2, WORLD.x1 - 2);
   pos.z = clamp(pos.z, WORLD.z0 + 2, WORLD.z1 - 2);
 }
 function inWater(x, z, y = pos.y) {
-  if (realm === "isle") return !home && seaAt(x, z); // (the isles' sea: wherever the land is under it)
+  if (realm === "isle") return !home && seaAt(x, z) && !onSeaLinePier(x, z, y); // (the isles' sea: wherever the land is under it)
   if (home || realm) return false; // (interiors are built far out in what is now open sea)
-  if (seaAt(x, z)) return !(onBridge(x, z) && y >= deckAt(x, z) - 1.6);
+  if (seaAt(x, z)) return !(onBridge(x, z) && y >= deckAt(x, z) - 1.6) && !onSeaLinePier(x, z, y);
   return riverDist(x, z) < RW - 0.3 && roadDist(x, z) > 0;
 }
 // Left/right placement (-1..1) of a world point relative to the camera.
@@ -6412,6 +6568,11 @@ function updateCamera(dt) {
     broomCamera(dt);
     return;
   }
+  if (vehicle && vehicle.kind === "train") {
+    swingCam = rideT = 0;
+    trainCamera(dt);
+    return;
+  }
   if (fpActive()) {
     updateFirstPersonCamera(dt);
     return;
@@ -7030,6 +7191,8 @@ function updateSound(dt) {
   } else if (vehicle && vehicle.kind === "horse") {
     // no engine: the hoof-beats are horse.js's; the air rushing by at a gallop
     windSpeed = Math.abs(vehicle.speed) * 0.8;
+  } else if (vehicle && vehicle.kind === "train") {
+    windSpeed = vehicle.speed * 0.4;
   } else if (vehicle && vehicle.kind === "broom") {
     // no engine: the air rushing past (a roar flat out)
     windSpeed = Math.hypot(vehicle.speed, vehicle.info ? vehicle.info.vy : 0);
@@ -7107,7 +7270,7 @@ function webPrompt(what) {
   return parts.join(" · ");
 }
 function updateHud(dt) {
-  let loc = home ? (home.academy ? `Valdrath Academy · ${home.label}` : `${home.typeLabel || home.label} · No. ${home.no}`) : "";
+  let loc = home ? (home.academy ? `Hogwarts Academy · ${home.label}` : `${home.typeLabel || home.label} · No. ${home.no}`) : "";
   for (const e of enterables) {
     if (inEnterable(e, pos.x, pos.z)) {
       const fl = Math.floor((pos.y + 0.4) / e.fh);
@@ -7147,6 +7310,7 @@ function updateHud(dt) {
     loc = `On the dragon · Altitude ${Math.round(r.y).toLocaleString()} m · ${r.onGround ? "on the ground" : Math.round(r.agl).toLocaleString() + " m above the ground"}`;
   }
   if (vehicle && vehicle.kind === "horse" && vehicle.info) loc = `On horseback · ${vehicle.info.gait}`;
+  if (vehicle && vehicle.kind === "train" && vehicle.info) loc = `On the Sea Line · ${Math.round(vehicle.info.speed * 3.6)} km/h`;
   if (vehicle && vehicle.kind === "broom" && vehicle.info) {
     const r = vehicle.info;
     loc = `On a broom · ${Math.round(r.speed * 3.6)} km/h · ${r.onGround ? "hovering" : Math.round(r.agl).toLocaleString() + " m above the ground"}`;
@@ -7216,6 +7380,8 @@ function updateHud(dt) {
     const r = vehicle.info;
     // (just what matters now: the rest is in the toast when you climb on, and in the controls list)
     pr = r && r.onGround ? "<kbd>Space</kbd> take off · <kbd>E</kbd> get down" : "<kbd>Click</kbd> fire · <kbd>E</kbd> jump off";
+  } else if (vehicle && vehicle.kind === "train") {
+    pr = "Sit back and enjoy the ride";
   } else if (vehicle && vehicle.kind === "broom") {
     const r = vehicle.info;
     pr =
@@ -7239,6 +7405,7 @@ function updateHud(dt) {
     if (u)
       pr = `<kbd>E</kbd> ${u.e ? "Take the " + u.spec.name : u.spec.label}`;
     else if (talkPrompt()) pr = talkPrompt();
+    else if (nearAcademyDoors()) pr = "Walk through the great doors to enter <b>Hogwarts Academy</b>";
     else if (hm) pr = `<kbd>E</kbd> Enter ${hm.label.toLowerCase()}`;
     else if (weapon === "web" && !home) pr = webPrompt("Web launch");
   }
@@ -7306,7 +7473,8 @@ const toMapCity = cityMap.toMap;
 let toMap = toMapCity,
   mapImg = baked,
   himMap = null,
-  miniZoom = 0.9; // pixels per metre: the faster you go, the more it shows
+  miniZoom = 0.9, // pixels per metre: the faster you go, the more it shows
+  miniRails = { realm: undefined, lines: [] }; // (the Sea Line in the world you're in, for the minimap)
 // where to head for out there: up the range to Everest, or round the isles' sights
 function realmObjective() {
   return realm === "isle" ? isleObjective(pos) : himObjective(pos);
@@ -7395,6 +7563,35 @@ function drawMinimap() {
     mctx.strokeStyle = style.line;
     mctx.lineWidth = 4.6 / msc;
     trace();
+  }
+  // the Sea Line in this world: its track out to sea, and its station (upright)
+  if (!home && realm !== "him") {
+    if (miniRails.realm !== realm) miniRails = { realm, lines: trainMapData(realm) };
+    mctx.lineCap = mctx.lineJoin = "round";
+    for (const l of miniRails.lines) {
+      mctx.beginPath();
+      l.track.forEach(([x, z], i) => {
+        const [tx, tz] = toMap(x, z);
+        i ? mctx.lineTo(tx - px, tz - pz) : mctx.moveTo(tx - px, tz - pz);
+      });
+      mctx.strokeStyle = "#2b2f36";
+      mctx.lineWidth = 4 / msc;
+      mctx.stroke();
+      mctx.setLineDash([5 / msc, 5 / msc]);
+      mctx.strokeStyle = "#ffffff";
+      mctx.lineWidth = 1.8 / msc;
+      mctx.stroke();
+      mctx.setLineDash([]);
+      const [sx, sz] = toMap(l.x, l.z);
+      if (Math.abs(sx - px) < (R / msc) * 1.3 && Math.abs(sz - pz) < (R / msc) * 1.3) {
+        mctx.save();
+        mctx.translate(sx - px, sz - pz);
+        mctx.rotate(yaw);
+        mctx.scale(1 / msc, 1 / msc);
+        drawMarker(mctx, 0, 0, 9, "#6949d1", "train");
+        mctx.restore();
+      }
+    }
   }
   const dot = (x, z, r, col) => {
     const [tx, tz] = toMap(x, z);
@@ -7589,7 +7786,7 @@ const navState = {
     return (
       realm ||
       !!chute ||
-      (!!vehicle && (vehicle.kind === "plane" || vehicle.kind === "boat" || vehicle.kind === "dragon" || vehicle.kind === "broom"))
+      (!!vehicle && (vehicle.kind === "plane" || vehicle.kind === "boat" || vehicle.kind === "dragon" || vehicle.kind === "broom" || vehicle.kind === "train"))
     );
   },
 };
@@ -7721,6 +7918,9 @@ MAP_PLACES.push({
   name: "Airport",
   desc: "Walk up to a plane and press E",
 });
+// London's Sea Line station (the train to the castle)
+for (const st of trainMapData(false))
+  MAP_PLACES.push({ key: "seaLine", cat: "travel", icon: "train", x: st.x, z: st.z, name: st.name, desc: st.desc });
 // (two moorings to a jetty: the marker goes between them)
 for (let i = 0; i + 1 < MOORINGS.length; i += 2) {
   const x = (MOORINGS[i].x + MOORINGS[i + 1].x) / 2,
@@ -7776,6 +7976,7 @@ initBigMap({
   },
   straight: () => navState.straight,
   area: areaName,
+  rails: () => (realm === "him" ? [] : trainMapData(realm).map((l) => l.track)),
   changed: () => updateNav(0),
   close: () => toggleBigMap(false),
 });
@@ -7898,15 +8099,24 @@ function homeTransition(entering, h) {
   }, 380);
 }
 
-// ---------------------------------------------------------------- Valdrath Academy
+// ---------------------------------------------------------------- Hogwarts Academy
 // The academy's rooms (academy/) run on the homes' indoor path: while you're
 // in one, `home` is ACADEMY (so the city sleeps, the camera stays close, the
 // minimap hides), and E and the HUD prompt go to academy.interact / prompt.
 // In from the address bar (?academy, or ?academy=<room id>; ?academyReset
 // clears its saved state) or the console (academy.enter("archive")).
-const ACADEMY = { academy: true, label: "Valdrath Academy", tx: 0, tz: 0 };
+const ACADEMY = { academy: true, label: "Hogwarts Academy", tx: 0, tz: 0 };
 const ACADEMY_DOOR = { x: ISLE.x + CASTLE.u + GHF.x, z: ISLE.z + CASTLE.v + GHF.y, c: Math.cos(GHF.ang), s: Math.sin(GHF.ang) };
 let academyDoorPrev = null;
+// in front of the great doors: on the carpet from the courtyard to them
+function nearAcademyDoors() {
+  if (realm !== "isle" || home || vehicle || Math.abs(pos.y - CASTLE.H) > 3) return false;
+  const dx = pos.x - ACADEMY_DOOR.x,
+    dz = pos.z - ACADEMY_DOOR.z;
+  const a = dx * ACADEMY_DOOR.c + dz * ACADEMY_DOOR.s,
+    b = -dx * ACADEMY_DOOR.s + dz * ACADEMY_DOOR.c;
+  return a > 38 && a < 62 && Math.abs(b) < 6;
+}
 function academyDoorCrossing(x, z) {
   if (realm !== "isle" || x === undefined) { academyDoorPrev = null; return null; }
   const dx = x - ACADEMY_DOOR.x, dz = z - ACADEMY_DOOR.z;
@@ -7943,7 +8153,7 @@ academy.init({
       ACADEMY.tx = pos.x; // (the map shows where you went in)
       ACADEMY.tz = pos.z;
     }
-    ACADEMY.label = room ? room.name : "Valdrath Academy";
+    ACADEMY.label = room ? room.name : "Hogwarts Academy";
     home = on ? ACADEMY : null;
     camera.layerMask = on ? INSIDE_MASK : WORLD_MASK;
   },
@@ -8229,7 +8439,8 @@ function updateIsleCrossing(cloudK) {
       ? 0
       : himPassMist(pos.x, pos.z, realm === "him");
   const crossing = !!vehicle && (vehicle.kind === "boat" || vehicle.kind === "plane");
-  const past = crossing && !home && realm !== "him" ? mistPast(pos.x, pos.z) : null;
+  const onTrainNow = !!vehicle && vehicle.kind === "train";
+  const past = (crossing || onTrainNow) && !home && realm !== "him" ? mistPast(pos.x, pos.z) : null;
   let side = null,
     sMax = -1e9;
   isleMist = 0;
@@ -8251,7 +8462,7 @@ function updateIsleCrossing(cloudK) {
       cloudEl.style.opacity = String(k);
     }
   }
-  if (isleBusy || planeRealmBusy || homeBusy || playerDead || home || !past) return;
+  if (isleBusy || planeRealmBusy || homeBusy || playerDead || home || !past || onTrainNow) return;
   if (sMax > MIST_CROSS) isleSwitch(!realm, side);
 }
 async function isleSwitch(entering, side) {
@@ -8306,7 +8517,7 @@ document.body.appendChild(hurtEl);
 let hpShown = -1,
   hurtShown = -1;
 function hurtPlayer(n, fx = 0, fz = 0) {
-  if (playerDead || home || homeBusy) return;
+  if (playerDead || home || homeBusy || (vehicle && vehicle.kind === "train")) return;
   if (vehicle) n *= 0.5;
   playerHP -= n;
   hurtAt = performance.now();
@@ -8601,6 +8812,9 @@ engine.runRenderLoop(() => {
       if (vehicle.kind === "plane") leavePlane();
       else if (vehicle.kind === "dragon") leaveDragon();
       else if (vehicle.kind === "broom") leaveBroom();
+      else if (vehicle.kind === "train") {
+        /* no getting off between stations */
+      }
       else exitVehicle(true);
     } else if (downTimer <= 0) {
       const u = nearestUsable();
@@ -8655,6 +8869,7 @@ engine.runRenderLoop(() => {
   checkSwordFight(); // (her fight: sword in hand)
   if (!homeBusy && loose.length) updateLoose(dt);
   if (!homeBusy) updatePlanes(dt, { vehicle, pos, realm, camera });
+  updateTrains(dt, home ? null : realm);
   if (!homeBusy && ghosts.length) updateGhosts(dt);
   if (homeBusy) {
     /* frozen while the screen is black */

@@ -639,6 +639,46 @@ export function bell(dist = 0, pan = 0) {
     tone({ type: "sine", f: f0 * m, peak: a * k, attack: 0.004, decay: d, pan });
   burst({ type: "bandpass", f: 900, q: 2, peak: 0.12 * k, attack: 0.001, decay: 0.06, pan });
 }
+// A steam whistle: three reedy notes held together, breathy, ~1.5 s
+// (dist: how far off it blows, m; long: the long blast as it sets off)
+export function trainWhistle(dist = 0, pan = 0, long = false) {
+  if (!live()) return;
+  const k = clamp(1 - dist / 900, 0.1, 1),
+    t0 = ctx.currentTime,
+    hold = long ? 1.6 : 0.8;
+  const shape = (g, peak) => {
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(peak, t0 + 0.09);
+    g.gain.setValueAtTime(peak, t0 + hold);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + hold + 0.35);
+  };
+  for (const [f, a] of [[466, 0.05], [587, 0.04], [698, 0.035]]) {
+    const o = ctx.createOscillator(),
+      g = gain(),
+      p = panner(pan);
+    o.type = "triangle";
+    o.frequency.setValueAtTime(f * 0.94, t0);
+    o.frequency.exponentialRampToValueAtTime(f, t0 + 0.12);
+    shape(g, a * k);
+    chain(o, g, p, master);
+    o.start(t0);
+    o.stop(t0 + hold + 0.45);
+  }
+  const s = noise(true),
+    b = filt("bandpass", 1500, 1.2),
+    g = gain(),
+    p = panner(pan);
+  shape(g, 0.05 * k);
+  chain(s, b, g, p, master);
+  s.start(t0);
+  s.stop(t0 + hold + 0.45);
+}
+// One chuff of a steam engine (loud: 0 … 1)
+export function chuff(loud = 1, pan = 0) {
+  if (!live()) return;
+  burst({ type: "lowpass", f: 700, q: 0.8, peak: 0.12 * loud, attack: 0.006, decay: 0.16, sweepTo: 260, pan });
+  burst({ type: "bandpass", f: 2400, q: 1.5, peak: 0.035 * loud, attack: 0.004, decay: 0.1, pan });
+}
 // Your phone buzzing with a message / call.
 export function phoneBuzz() {
   if (!live()) return;

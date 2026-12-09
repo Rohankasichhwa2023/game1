@@ -268,6 +268,7 @@ import { loadHero } from "./hero.js";
 import { tameDragon, mountDragon, rideDragon, dismountDragon, dragonRoar, breatheFire, DRAGON_SEAT } from "./dragon.js";
 import { horseNear, mountHorse, rideHorse, dismountHorse, horseNeigh, HORSE_SEAT } from "./horse.js";
 import { academy } from "./academy/roomManager.js";
+import { CASTLE, GHF } from "./castleLayout.js";
 import {
   loadVillain,
   updateVillain,
@@ -1470,6 +1471,8 @@ let vy = 0,
   walkPhase = 0,
   visY = null, // the body's displayed height (steps smoothed)
   visOff = null,
+  visRef = null, // the height the body's smoothed against (see the stairs, below)
+  visBuilt = false, // … and whether that's a bridge / floor over the land
   climbS = 0, // -1 going down steps … +1 going up
   moveAmt = 0;
 let pushX = 0,
@@ -3243,7 +3246,7 @@ function updatePlayer(dt) {
     // up in the mountains: hard going up the steep stuff
     let climb = 1;
     if (realm && onGround) {
-      const sl = terrainSlope(pos.x, pos.z, mx / len, mz / len);
+      const sl = footSlope(mx / len, mz / len);
       climbSl = sl;
       if (sl > 0.35) climb = clamp(1 - (sl - 0.35) * 0.55, 0.38, 1);
       if (sl < -0.6) climb = 0.7; // picking your way down
@@ -3400,8 +3403,16 @@ function updatePlayer(dt) {
   // (physics stays exactly on the tread; only what you see is smoothed). It's
   // smoothed relative to the ground, so plain slopes are followed exactly.
   {
-    const gref = terrainH(pos.x, pos.z),
-      off = pos.y - gref;
+    // Up on something built over the land (a bridge deck, a pier, a floor),
+    // the land below isn't what you walk on: hold the reference where it was,
+    // so a hill falling away under a bridge doesn't drag the body down with it.
+    const land = terrainH(pos.x, pos.z),
+      built = onGround && visRef !== null && pos.y - land > 0.6,
+      gref = built ? visRef : land;
+    if (visOff !== null && visRef !== null && built !== visBuilt) visOff -= gref - visRef; // (no jump as you step on or off)
+    visRef = gref;
+    visBuilt = built;
+    const off = pos.y - gref;
     if (
       visOff === null ||
       !onGround ||
@@ -3531,6 +3542,13 @@ function updatePlayer(dt) {
   }
   slopeMoving = len > 0 && !downed && onGround && !swimming;
 }
+// The slope underfoot along (dx, dz): the land's, unless you're up on
+// something built over it (a bridge deck, a pier, a floor), which is level
+// whatever the hillside below is doing.
+function footSlope(dx, dz) {
+  if (pos.y - terrainH(pos.x, pos.z) > 0.6) return 0;
+  return terrainSlope(pos.x, pos.z, dx, dz);
+}
 // Up in the mountains the body follows the ground: leaning into a hike up a
 // slope (high knees, arms pumping), down on all fours scrambling up the steep
 // faces (hands reaching up the rock in turn, knees pushing), crouched and
@@ -3650,7 +3668,7 @@ function syncHero(dt, snapAim = false) {
     climbDown = 0;
   if (hero.canClimb && realm && onGround && !s.busy && !swimming && !downed && !home && !slopeGunUp() && !strikeLocked()) {
     const still = moveAmt < 0.05;
-    const sl = still ? terrainSlope(pos.x, pos.z, Math.sin(facing), Math.cos(facing)) : climbSl;
+    const sl = still ? footSlope(Math.sin(facing), Math.cos(facing)) : climbSl;
     climbUp = smooth(0.8, 1.0, sl);
     climbDown = smooth(0.8, 1.0, -sl);
     s.climbTilt = Math.PI / 2 - Math.atan(Math.max(0.8, Math.abs(sl)));
@@ -7627,6 +7645,20 @@ function homeTransition(entering, h) {
 // In from the address bar (?academy, or ?academy=<room id>; ?academyReset
 // clears its saved state) or the console (academy.enter("archive")).
 const ACADEMY = { academy: true, label: "Valdrath Academy", tx: 0, tz: 0 };
+const ACADEMY_DOOR = { x: ISLE.x + CASTLE.u + GHF.x, z: ISLE.z + CASTLE.v + GHF.y, c: Math.cos(GHF.ang), s: Math.sin(GHF.ang) };
+let academyDoorPrev = null;
+function academyDoorCrossing(x, z) {
+  if (realm !== "isle" || x === undefined) { academyDoorPrev = null; return null; }
+  const dx = x - ACADEMY_DOOR.x, dz = z - ACADEMY_DOOR.z;
+  const a = dx * ACADEMY_DOOR.c + dz * ACADEMY_DOOR.s;
+  const b = -dx * ACADEMY_DOOR.s + dz * ACADEMY_DOOR.c;
+  const prev = academyDoorPrev;
+  academyDoorPrev = { a, b, x: pos.x, y: pos.y, z: pos.z, yaw: facing };
+  if (!prev || prev.a <= 38 || a > 38 || a >= prev.a) return null;
+  const t = (38 - prev.a) / (a - prev.a);
+  const atB = prev.b + (b - prev.b) * t;
+  return Math.abs(atB) <= 2.3 && Math.abs(pos.y - CASTLE.H) < 5 ? prev : null;
+}
 academy.init({
   fade: (on) => fadeEl.classList.toggle("on", on),
   setBusy(on) {
@@ -8361,6 +8393,10 @@ engine.runRenderLoop(() => {
   }
   if (vehicle && !homeBusy) syncHero(dt); // (riding a bike / boat)
   if (home && home.academy) academy.update(dt); // (its flames, people, puzzles)
+  if (!home && !vehicle && !homeBusy && onGround && realm === "isle") {
+    const backAt = academyDoorCrossing(pos.x, pos.z);
+    if (backAt) academy.enter(undefined, undefined, backAt);
+  } else academyDoorCrossing();
   if (!home && !realm)
     updatePeds(dt, {
       pos,

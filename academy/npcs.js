@@ -6,14 +6,14 @@
 // when you come close, and say something when you talk to them (E).
 //
 // A spawn: { id, name, role, order, at: [x, z], facing, lines: [...], scale,
-//   model } — role: student (in their Order's colours), faculty, healer,
+//   model } — role: student (in their Order's or house's colours), faculty, healer,
 //   archivist, porter; model: reserved for a GLB character to replace the
 //   figure (not wired up yet: the city's crowd.js does that for Mixamo models).
 import { scene, hex } from "../engine.js";
-import { ORDERS } from "./state.js";
+import { ORDERS, colorsOf } from "./state.js";
 
 const ROLES = {
-  student: (o) => ({ robe: (ORDERS[o] || ORDERS.galecrest).primary, trim: (ORDERS[o] || ORDERS.galecrest).secondary }),
+  student: (o) => ({ robe: (colorsOf(o) || ORDERS.galecrest).primary, trim: (colorsOf(o) || ORDERS.galecrest).secondary }),
   faculty: () => ({ robe: "#25212b", trim: "#b9b7c2" }),
   healer: () => ({ robe: "#d6d0bf", trim: "#4f7a4a" }),
   archivist: () => ({ robe: "#4a3a2a", trim: "#c4a03c" }),

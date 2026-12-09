@@ -1,7 +1,8 @@
 // The Gatehouse Atrium — the hub. You come in through the great doors from
 // the mountain; ahead is the arch to the Convocation Hall, left the Cloister
 // Garden, right the Hall of Honors. Twin flights climb the side walls to a
-// gallery (the Infirmary east, the Faculty Lounge west). In the middle stand
+// gallery (the Infirmary east, the Faculty Lounge west); under the gallery,
+// left of the hall arch, the way through to the Dormitory Wing. In the middle stand
 // the four Orders' crystal pillars: each fills with its Order's light as it
 // gains points (state.js), and you can read them.
 import { stairs, balustrade, pillar, beam } from "../builders.js";
@@ -50,6 +51,7 @@ export default {
     { id: "cloister", to: "cloisterGarden", side: "w", at: -10, w: 2.6, h: 4, arch: "pointed", spawn: [12.8, 0, 0], facing: -PI / 2 },
     { id: "infirmary", to: "infirmary", side: "e", at: 8, y0: G, w: 2, h: 3.4, arch: "round", door: "single", spawn: [-3.8, 0, -11], facing: PI / 2 },
     { id: "lounge", to: "facultyLounge", side: "w", at: 8, y0: G, w: 2, h: 3.4, arch: "round", door: "single", spawn: [3.8, 0, 0], facing: -PI / 2 },
+    { id: "dorms", to: "dormitoryWing", side: "n", at: -6.75, w: 2.6, h: 4, arch: "pointed", spawn: [12, 0, -2.4], facing: 0 },
   ],
   props: [
     // light: torches by the doors and along the walls (pools of light, no lights of their own)
@@ -85,6 +87,7 @@ export default {
         "Mind the flagstones by the doors — the frost gets under them every winter.",
         "The crystals count your Order's points. Watch them climb, or don't — they climb all the same.",
         "Hall's straight on. Honours to the right, the cloister to the left, and the stairs if you've business upstairs.",
+        "Dormitories are through the door under the gallery, left of the hall. Mind which house's door you knock on.",
       ],
     },
     {

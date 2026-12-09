@@ -5,7 +5,7 @@
 //
 // An interactable: { id, kind, at: [x, y, z] (room metres), r (reach, m),
 //   label (string, or fn(ctx) → string), enabled (bool or fn), use(ctx) }.
-// ctx (from roomManager.js): { k, room, go(exit), say(name, line),
+// ctx (from roomManager.js): { k, room, from (the room you came from), go(exit), say(name, line),
 //   toast(html, ms), sfx, flag, setFlag, addPoints, points }.
 //
 // Room definitions list theirs in interactables[] as plain data; the kinds
@@ -37,12 +37,13 @@ export class Interactions {
   }
   // the one you'd mean: within reach, about level with you, and the more in
   // front of where you're looking the better
-  nearest(p, yaw) {
+  nearest(p, yaw, filter) {
     const fx = Math.sin(yaw),
       fz = Math.cos(yaw);
     let best = null,
       bs = Infinity;
     for (const it of this.list) {
+      if (filter && !filter(it)) continue;
       if (typeof it.enabled === "function" ? !it.enabled() : !it.enabled) continue;
       const dx = it.at[0] - p.x,
         dz = it.at[2] - p.z,

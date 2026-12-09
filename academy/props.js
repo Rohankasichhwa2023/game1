@@ -449,7 +449,15 @@ export const PROPS = {
   // ---------------------------------------------------------- on the walls
   banner: {
     build(k, o, y) {
-      wallBanner(k, o.order, 0, y || 6, -0.06, o.w || 1.6, o.h || 4.2);
+      wallBanner(k, o.order || o.house, 0, y || 6, -0.06, o.w || 1.6, o.h || 4.2);
+    },
+  },
+  // a house's crest (o.house), a painted shield on the wall, centred at y
+  crest: {
+    build(k, o, y) {
+      const w = o.w || 1.1,
+        h = o.h || 1.3;
+      k.atlasQuad("crests", ART.crest(o.house), (m, uv) => k.quad(0, y || 3, -0.05, w, h, m, uv), { cols: 4, cell: 256, alpha: true, spec: 0.3 });
     },
   },
   // a painting in a gilt frame (o.seed picks the sitter; o.w, o.h)

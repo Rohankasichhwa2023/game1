@@ -26,6 +26,37 @@ export const ORDERS = {
 };
 export const ORDER_IDS = Object.keys(ORDERS);
 
+// The four houses of the Dormitory Wing — where students live (the Orders
+// are what they study). Each has its common room (rooms/*Common.js) and its
+// own way in from the wing's corridor (rooms/dormitoryWing.js).
+//   primary: the banner's field · secondary: its emblem and border ·
+//   accent: trim · glow: the house's light
+export const HOUSES = {
+  cindermarch: {
+    id: "cindermarch", name: "Cindermarch", emblem: "hound", virtues: "courage and action",
+    primary: "#2b2724", secondary: "#c0703a", accent: "#ff7a1f", glow: "#ff7a2a",
+    motto: "Forward, and first",
+  },
+  hollowmere: {
+    id: "hollowmere", name: "Hollowmere", emblem: "otter", virtues: "loyalty and care",
+    primary: "#4f6b33", secondary: "#efe3c2", accent: "#8a6238", glow: "#d8eaa0",
+    motto: "No one walks alone",
+  },
+  skyglass: {
+    id: "skyglass", name: "Skyglass", emblem: "heron", virtues: "curiosity and knowledge",
+    primary: "#3a2160", secondary: "#c19a45", accent: "#f0dc96", glow: "#b9a0ff",
+    motto: "Look further",
+  },
+  duskledger: {
+    id: "duskledger", name: "Duskledger", emblem: "fox", virtues: "ambition and cunning",
+    primary: "#232a5c", secondary: "#e8e0cc", accent: "#b9c1cc", glow: "#8fa6ff",
+    motto: "Count twice, move once",
+  },
+};
+export const HOUSE_IDS = Object.keys(HOUSES);
+// an Order or a house, by id (banners, students' robes)
+export const colorsOf = (id) => ORDERS[id] || HOUSES[id] || null;
+
 const KEY = "valdrath.academy.v1";
 const DEFAULTS = () => ({
   points: { emberhold: 412, tidewatch: 398, galecrest: 431, stonereach: 377 },

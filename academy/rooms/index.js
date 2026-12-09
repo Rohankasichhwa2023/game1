@@ -13,6 +13,14 @@
 //     └──────────────────── Aqueduct Walk ── Belfry ── Bell Tower ─┘
 //                                                 (stair, trapdoor)
 //   (Cloister Garden ── Bell Tower too.) The great doors lead outside.
+//
+// Phase 2 — the Dormitory Wing, off the atrium (under the gallery), and the
+// four houses' common rooms, each through its own way in:
+//
+//   Gatehouse Atrium ── Dormitory Wing ─┬─ iron gate (wheel) ── Cindermarch
+//                                       ├─ vault door (sigil) ── Duskledger
+//                                       ├─ round door (knock) ── Hollowmere
+//                                       └─ spiral stair ──────── Skyglass
 import gatehouseAtrium from "./gatehouseAtrium.js";
 import convocationHall from "./convocationHall.js";
 import waitingVestibule from "./waitingVestibule.js";
@@ -25,12 +33,18 @@ import coveredBridge from "./coveredBridge.js";
 import bellTower from "./bellTower.js";
 import belfry from "./belfry.js";
 import aqueductWalk from "./aqueductWalk.js";
+import dormitoryWing from "./dormitoryWing.js";
+import cindermarchCommon from "./cindermarchCommon.js";
+import hollowmereCommon from "./hollowmereCommon.js";
+import skyglassCommon from "./skyglassCommon.js";
+import duskledgerCommon from "./duskledgerCommon.js";
 import { sidePoint } from "../builders.js";
 import { LIGHT_BUDGET } from "../kit.js";
 
 const LIST = [
   gatehouseAtrium, convocationHall, waitingVestibule, archive, infirmary, hallOfHonors, facultyLounge,
   cloisterGarden, coveredBridge, bellTower, belfry, aqueductWalk,
+  dormitoryWing, cindermarchCommon, hollowmereCommon, skyglassCommon, duskledgerCommon,
 ];
 export const ROOMS = Object.fromEntries(LIST.map((r) => [r.id, r]));
 export const START_ROOM = "gatehouseAtrium";

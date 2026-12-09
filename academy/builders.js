@@ -8,7 +8,7 @@
 // frame: x along the wall, its inner face at z = 0, the stone running out to
 // z = t (so things hung on a wall sit at small negative z, facing -z).
 // Every solid piece is also a collider.
-import { ORDERS } from "./state.js";
+import { colorsOf } from "./state.js";
 import { banner as bannerArt } from "./art.js";
 
 const PI = Math.PI;
@@ -348,6 +348,45 @@ export function shell(k, def) {
     });
   }
 }
+// A round room (a regular n-sided polygon, R to its corners): a wall on each
+// side (with openings cut, glazed or fitted with doors, as in shell), skirting,
+// cornice, and — unless left out (null) — a square floor slab and a flat
+// ceiling (rooms with a sunken floor or an open top build their own).
+// Side i faces out at yaw i·2π/n (side 0 faces +z, then round toward +x).
+// openings: [{ seg, x (along the side, from its middle), w, h, y0, arch,
+//   kind: "window" | "door" | "arch", door, void }]
+export function roundShell(k, { R, n = 12, h, t = 1, wall: wmat = "stone", floor = "flagstone", ceiling = null, wallH, openings = [], skirting = true, cornice = true }) {
+  const ap = R * Math.cos(PI / n),
+    side = 2 * R * Math.sin(PI / n) + 0.02;
+  if (floor) k.box(-R - t, -0.5, -R - t, R + t, 0, R + t, floor, { solid: true, skip: ["-y"] });
+  if (ceiling) k.box(-R - t, h, -R - t, R + t, h + 0.5, R + t, ceiling, { solid: true, skip: ["+y"] });
+  for (let i = 0; i < n; i++) {
+    const yaw = (i * 2 * PI) / n;
+    const ops = openings.filter((o) => o.seg === i).map((o) => ({ ...o, x: o.x || 0 }));
+    k.at(Math.sin(yaw) * ap, Math.cos(yaw) * ap, yaw, () => {
+      wall(k, side, { h: wallH ?? h + 0.5, t, mat: wmat, openings: ops });
+      for (const op of ops) {
+        if (op.kind === "window") glazing(k, op, t, { shaftLen: op.shaft ?? 0 });
+        else if (op.kind === "door") doorway(k, op, t, op.door || "double");
+        else if (op.kind === "arch" && op.void !== false) {
+          const sill = op.y0 || 0;
+          const out = openingOutline(op, op.x - op.w / 2, op.x + op.w / 2, sill).map(([x, y]) => [x, y, t - 0.02]);
+          k.poly(out, [op.x, sill + 1, t + 1], "void");
+        }
+      }
+      if (skirting) for (const [a, b] of freeRuns(side, ops)) k.box(a, 0, -0.1, b, 0.45, 0, "darkStone");
+      if (cornice && ceiling) k.box(-side / 2, h - 0.4, -0.28, side / 2, h, 0, "paleStone");
+    });
+  }
+  return { apothem: ap, side };
+}
+// a point d metres out from the middle of a round room toward side `seg`
+// (n sides), and the yaw that looks out that way
+export function roundPoint(n, seg, d) {
+  const yaw = (seg * 2 * PI) / n;
+  return { x: Math.sin(yaw) * d, z: Math.cos(yaw) * d, yaw };
+}
+
 // where an exit / opening on a side wall is, in room metres (on the inner
 // face, at its sill), and the yaw that faces out through it
 export function sidePoint(def, side, at, y = 0) {
@@ -359,11 +398,10 @@ export function sidePoint(def, side, at, y = 0) {
 }
 
 // ---------------------------------------------------------------- decoration helpers
-// A banner of an Order hung flat on the current frame's z plane (a wall's
+// A banner of an Order (or a house) hung flat on the current frame's z plane (a wall's
 // face), from a rod, top edge at y.
 export function wallBanner(k, orderId, x, y, z = -0.06, w = 1.6, h = 4.2) {
-  const O = ORDERS[orderId];
-  if (!O) return;
+  if (!colorsOf(orderId)) return; // (an Order's or a house's id)
   k.atlasQuad("banners", bannerPainter(orderId), (m, uv) => k.quad(x, y - h / 2, z, w, h, m, uv), { cols: 4, cell: 128, cellH: 384, alpha: true });
   k.box(x - w / 2 - 0.15, y - 0.03, z - 0.06, x + w / 2 + 0.15, y + 0.05, z + 0.02, "iron");
 }

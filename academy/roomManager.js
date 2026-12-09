@@ -37,15 +37,17 @@ let cur = null,
   busy = false,
   time = 0,
   back = null,
-  lightMasks = null;
+  lightMasks = null,
+  lastPlayer = null;
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const nextFrame = () => new Promise((r) => requestAnimationFrame(() => r()));
 const nameOf = (id) => (ROOMS[id] ? ROOMS[id].name : id);
 
-function makeCtx(room) {
+function makeCtx(room, from) {
   return {
     k: room.k,
     room,
+    from, // the room you came from (an id; null coming in from the world)
     go: (exit) => academy.go(exit),
     say: (name, line) => H.toast(`${esc(name.toUpperCase())}<small>“${esc(line)}”</small>`, 3800),
     toast: (html, ms) => H.toast(html, ms),
@@ -56,10 +58,10 @@ function makeCtx(room) {
     points: S.points,
   };
 }
-function load(id) {
+function load(id, from = null) {
   if (!ROOMS[id]) throw new Error(`academy: no room "${id}"`);
   const t0 = performance.now();
-  cur = assemble(ROOMS[id], makeCtx, nameOf);
+  cur = assemble(ROOMS[id], (room) => makeCtx(room, from), nameOf);
   cur.buildMs = performance.now() - t0;
 }
 function unload() {
@@ -82,7 +84,32 @@ function isolateLights(on) {
 }
 const info = () => cur && { id: cur.def.id, name: cur.def.name, floor: cur.def.floor };
 function place(spawn, facing) {
-  H.place(ORIGIN.x + spawn[0], spawn[1] || 0, ORIGIN.z + spawn[2], facing || 0);
+  const x = spawn[0], y = spawn[1] || 0, z = spawn[2];
+  H.place(ORIGIN.x + x, y, ORIGIN.z + z, facing || 0);
+  lastPlayer = { x, y, z };
+}
+function crossedDoor(def, exits, prev, p, inter) {
+  const { w, d } = def.dimensions;
+  for (const e of exits || []) {
+    if (!e.side) continue;
+    const it = inter.get("exit:" + e.id); // (a shut gate or a sealed door: not yet)
+    if (it && (typeof it.enabled === "function" ? !it.enabled() : it.enabled === false)) continue;
+    let before, now, along0, along1;
+    if (e.side === "n") before = prev.z - d / 2, now = p.z - d / 2, along0 = prev.x, along1 = p.x;
+    else if (e.side === "s") before = -prev.z - d / 2, now = -p.z - d / 2, along0 = prev.x, along1 = p.x;
+    else if (e.side === "e") before = prev.x - w / 2, now = p.x - w / 2, along0 = prev.z, along1 = p.z;
+    else before = -prev.x - w / 2, now = -p.x - w / 2, along0 = prev.z, along1 = p.z;
+    const threshold = 1.35;
+    if (before >= -threshold || now < -threshold || now <= before) continue;
+    const t = (-threshold - before) / (now - before);
+    const along = along0 + (along1 - along0) * t;
+    const y = prev.y + (p.y - prev.y) * t;
+    const y0 = e.y0 || 0;
+    if (Math.abs(along - e.at) > Math.max(0.35, (e.w || 2) / 2 - 0.2)) continue;
+    if (y < y0 - 0.2 || y + 1.55 > y0 + (e.h || 4) + 0.1) continue;
+    return e;
+  }
+  return null;
 }
 // out of the academy, back to where you came in
 function leaveNow() {
@@ -118,7 +145,9 @@ async function transition(work) {
 }
 function nearest() {
   const p = H.player();
-  return cur.inter.nearest({ x: p.x - ORIGIN.x, y: p.y, z: p.z - ORIGIN.z }, p.yaw);
+  // doorways are walked through; an exit with no doorway (pos: a stair, a hatch)
+  // or one marked press: true is used with E like anything else
+  return cur.inter.nearest({ x: p.x - ORIGIN.x, y: p.y, z: p.z - ORIGIN.z }, p.yaw, (it) => it.kind !== "exit" || !it.exit.side || it.exit.press);
 }
 
 export const academy = {
@@ -136,8 +165,12 @@ export const academy = {
   get room() {
     return info();
   },
+  // the live room (for the console: academy.current.inter.list, .k.meshes …)
+  get current() {
+    return cur;
+  },
   // In from the world (a door, or ?academy=<room> in the address).
-  async enter(id = START_ROOM, at) {
+  async enter(id = START_ROOM, at, returnAt) {
     if (active || busy) return false;
     const def = ROOMS[id];
     if (!def) {
@@ -145,7 +178,7 @@ export const academy = {
       return false;
     }
     const sp = at || def.entry || { spawn: [0, 0, 0], facing: 0 };
-    back = H.player();
+    back = returnAt || H.player();
     await transition(async () => {
       isolateLights(true);
       try {
@@ -165,10 +198,11 @@ export const academy = {
   async go(exit) {
     if (busy || !active) return;
     if (exit.to === "outside") return academy.leave();
+    const from = cur ? cur.def.id : null;
     await transition(async () => {
       unload();
       try {
-        load(exit.to);
+        load(exit.to, from);
       } catch (e) {
         leaveNow(); // (no room to stand in: back out to the world)
         throw e;
@@ -183,12 +217,17 @@ export const academy = {
     await transition(async () => leaveNow());
   },
   update(dt) {
-    if (!cur || !active) return;
+    if (!cur || !active || busy) return;
     time += dt;
     const p = H.player();
-    cur.k.player = { x: p.x - ORIGIN.x, y: p.y, z: p.z - ORIGIN.z };
+    const local = { x: p.x - ORIGIN.x, y: p.y, z: p.z - ORIGIN.z };
+    const prev = lastPlayer || local;
+    lastPlayer = local;
+    cur.k.player = local;
     cur.k.update(dt, time);
     if (cur.update) cur.update(dt, time);
+    const exit = crossedDoor(cur.def, cur.def.exits, prev, local, cur.inter);
+    if (exit) academy.go(exit);
   },
   // the HUD prompt for whatever's in reach ("" for nothing)
   prompt() {

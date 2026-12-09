@@ -1,10 +1,11 @@
 // academy/art.js — canvas painters for the academy's placeholder textures:
 // ashlar walls, flagstones, floorboards, timber, plaster, the four Orders'
-// sigils and banners, portraits, brass plaques, rugs. Each takes a 2D
+// sigils and banners, the four houses' emblems and crests, portraits,
+// brass plaques, rugs, star charts, a trade map. Each takes a 2D
 // context and its size; kit.js turns them into textures (made per room,
 // disposed with it). Swap any of them for real texture files later by
 // giving kit.js a material override (see setMaterialOverride there).
-import { ORDERS } from "./state.js";
+import { colorsOf } from "./state.js";
 
 // a small seeded RNG per painting, so the same room always looks the same
 export function rng(seed) {
@@ -258,8 +259,8 @@ export function sigil(ctx, kind, cx, cy, r, color, line = "rgba(0,0,0,0.35)") {
 }
 // A hanging banner: the Order's field, a border, the sigil, a pointed foot
 // (cut out: the texture has alpha).
-export function banner(orderId) {
-  const O = ORDERS[orderId];
+export function banner(id) {
+  const O = colorsOf(id);
   return (ctx, w, h) => {
     ctx.clearRect(0, 0, w, h);
     const foot = h * 0.12;
@@ -293,7 +294,286 @@ export function banner(orderId) {
       ctx.fillRect(x - w / 12, 0, w / 6, h);
     }
     ctx.restore();
-    sigil(ctx, O.sigil, w / 2, h * 0.42, w * 0.3, O.secondary);
+    if (O.emblem) {
+      emblem(ctx, O.emblem, w / 2, h * 0.42, w * 0.34, O.secondary, "rgba(0,0,0,0.45)", O.accent);
+      ctx.fillStyle = O.accent;
+      ctx.fillRect(w * 0.18, h * 0.72, w * 0.64, h * 0.018);
+    } else sigil(ctx, O.sigil, w / 2, h * 0.42, w * 0.3, O.secondary);
+  };
+}
+
+// ---------------------------------------------------------------- the houses' emblems
+// Plain silhouettes from a few ellipses, polygons and curves, in a ±1 box
+// scaled to r round (cx, cy): the Cindermarch hound (sitting, alert), the
+// Hollowmere otter (upright, a pebble in its paws), the Skyglass heron (on
+// one leg among the reeds), the Duskledger fox (sitting, its brush round its
+// feet). `eye` marks the eye; `tip` (if given) the fox's tail tip.
+export function emblem(ctx, kind, cx, cy, r, color, eye = "rgba(0,0,0,0.5)", tip = null) {
+  const TAU = Math.PI * 2;
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(r, r);
+  ctx.fillStyle = color;
+  ctx.strokeStyle = color;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  const poly = (pts) => {
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (const p of pts.slice(1)) ctx.lineTo(p[0], p[1]);
+    ctx.closePath();
+    ctx.fill();
+  };
+  const ell = (x, y, rx, ry, rot = 0) => {
+    ctx.beginPath();
+    ctx.ellipse(x, y, rx, ry, rot, 0, TAU);
+    ctx.fill();
+  };
+  // a stroked cubic: a start point, then control, control, end
+  const curve = (w, a, b, c, d) => {
+    ctx.lineWidth = w;
+    ctx.beginPath();
+    ctx.moveTo(a[0], a[1]);
+    ctx.bezierCurveTo(b[0], b[1], c[0], c[1], d[0], d[1]);
+    ctx.stroke();
+  };
+  const dot = (x, y, rr = 0.035) => {
+    ctx.fillStyle = eye;
+    ell(x, y, rr, rr * 0.85);
+    ctx.fillStyle = color;
+  };
+  if (kind === "hound") {
+    ell(-0.3, 0.42, 0.38, 0.44, -0.25); // haunch
+    poly([[-0.55, 0.55], [-0.2, -0.05], [0.12, -0.25], [0.4, -0.05], [0.38, 0.55], [0.05, 0.85], [-0.45, 0.88]]);
+    poly([[0.1, -0.2], [0.22, -0.58], [0.5, -0.5], [0.42, -0.02]]); // neck
+    ell(0.36, -0.6, 0.2, 0.15, 0.15); // head
+    poly([[0.42, -0.7], [0.86, -0.57], [0.86, -0.47], [0.46, -0.44]]); // muzzle
+    poly([[0.2, -0.68], [0.32, -0.62], [0.25, -0.3], [0.12, -0.36]]); // ear
+    ctx.fillRect(0.16, 0.1, 0.11, 0.86); // forelegs
+    ctx.fillRect(0.31, 0.05, 0.11, 0.91);
+    ell(0.28, 0.95, 0.14, 0.05);
+    ell(0.45, 0.95, 0.12, 0.05);
+    ell(-0.2, 0.92, 0.3, 0.07); // hind foot
+    curve(0.08, [-0.62, 0.6], [-0.95, 0.5], [-0.95, 0.0], [-0.72, -0.2]); // tail
+    dot(0.44, -0.64);
+  } else if (kind === "otter") {
+    ell(-0.02, 0.28, 0.3, 0.56, 0.12); // body
+    ell(0.1, -0.42, 0.22, 0.19, 0.1); // head
+    ell(0.3, -0.36, 0.12, 0.09); // muzzle
+    ell(-0.05, -0.58, 0.06, 0.05); // ears
+    ell(0.17, -0.6, 0.06, 0.05);
+    poly([[-0.2, 0.66], [-0.95, 0.9], [-0.9, 0.97], [-0.05, 0.88]]); // tail
+    ell(-0.05, 0.88, 0.22, 0.08); // feet
+    ell(0.2, 0.88, 0.14, 0.06);
+    ell(0.25, 0.02, 0.13, 0.08, -0.5); // forepaws, clasped
+    dot(0.38, 0.05, 0.09); // the pebble
+    dot(0.18, -0.47);
+    ctx.strokeStyle = eye;
+    for (const dy of [-0.05, 0.03]) curve(0.015, [0.36, -0.35], [0.45, -0.35 + dy], [0.52, -0.34 + dy], [0.6, -0.33 + dy * 1.5]);
+  } else if (kind === "heron") {
+    ell(0.12, -0.02, 0.34, 0.2, -0.45); // body
+    poly([[0.35, 0.08], [0.78, 0.3], [0.72, 0.38], [0.28, 0.2]]); // tail plumes
+    curve(0.11, [-0.08, -0.12], [-0.42, -0.25], [-0.03, -0.52], [-0.28, -0.72]); // the neck's S
+    ell(-0.3, -0.75, 0.1, 0.075, -0.2); // head
+    poly([[-0.36, -0.8], [-0.86, -0.66], [-0.36, -0.7]]); // bill
+    curve(0.03, [-0.26, -0.8], [-0.1, -0.92], [0.05, -0.88], [0.2, -0.96]); // crest plume
+    curve(0.045, [0.12, 0.15], [0.12, 0.4], [0.1, 0.7], [0.1, 0.95]); // the standing leg
+    curve(0.045, [0.22, 0.12], [0.36, 0.3], [0.38, 0.38], [0.22, 0.45]); // the tucked one
+    curve(0.035, [0.1, 0.95], [0.02, 0.96], [-0.06, 0.97], [-0.14, 0.97]);
+    curve(0.035, [0.1, 0.95], [0.18, 0.96], [0.26, 0.97], [0.32, 0.97]);
+    curve(0.03, [0.62, 0.98], [0.58, 0.62], [0.64, 0.4], [0.56, 0.16]); // a reed
+    ell(0.565, 0.2, 0.035, 0.1, 0.3);
+    curve(0.03, [0.74, 0.98], [0.74, 0.7], [0.8, 0.55], [0.86, 0.42]);
+    dot(-0.31, -0.77, 0.025);
+  } else if (kind === "fox") {
+    ell(0.12, 0.35, 0.32, 0.5, -0.1); // body
+    poly([[-0.2, -0.05], [-0.05, -0.38], [0.2, -0.38], [0.3, 0.05]]); // chest
+    poly([[-0.2, -0.62], [-0.72, -0.42], [-0.2, -0.3], [0.18, -0.36], [0.2, -0.6]]); // head and snout
+    poly([[-0.16, -0.6], [-0.06, -0.98], [0.04, -0.6]]); // ears
+    poly([[0.06, -0.6], [0.2, -0.95], [0.24, -0.56]]);
+    ctx.fillRect(-0.22, 0.2, 0.1, 0.72); // forelegs
+    ctx.fillRect(-0.06, 0.25, 0.1, 0.67);
+    // the brush: from behind the haunch round to lie across the front paws
+    ctx.beginPath();
+    ctx.moveTo(0.38, 0.5);
+    ctx.bezierCurveTo(0.95, 0.55, 0.8, 1.02, 0.1, 0.98);
+    ctx.bezierCurveTo(-0.3, 0.97, -0.5, 0.93, -0.64, 0.86);
+    ctx.bezierCurveTo(-0.45, 0.8, -0.1, 0.84, 0.2, 0.8);
+    ctx.bezierCurveTo(0.55, 0.75, 0.5, 0.6, 0.38, 0.5);
+    ctx.fill();
+    if (tip) {
+      ctx.fillStyle = tip;
+      ell(-0.56, 0.885, 0.1, 0.05, -0.1);
+      ctx.fillStyle = color;
+    }
+    dot(-0.22, -0.47);
+  }
+  ctx.restore();
+}
+
+// A house's crest: a shield, its field and border in the house colours, the emblem on it.
+export function crest(id) {
+  const O = colorsOf(id);
+  return (ctx, w, h) => {
+    ctx.clearRect(0, 0, w, h);
+    const shield = () => {
+      ctx.beginPath();
+      ctx.moveTo(w * 0.1, h * 0.06);
+      ctx.lineTo(w * 0.9, h * 0.06);
+      ctx.lineTo(w * 0.9, h * 0.5);
+      ctx.quadraticCurveTo(w * 0.88, h * 0.82, w * 0.5, h * 0.96);
+      ctx.quadraticCurveTo(w * 0.12, h * 0.82, w * 0.1, h * 0.5);
+      ctx.closePath();
+    };
+    shield();
+    ctx.fillStyle = O.primary;
+    ctx.fill();
+    ctx.lineWidth = w * 0.05;
+    ctx.strokeStyle = O.secondary;
+    shield();
+    ctx.stroke();
+    ctx.save();
+    ctx.translate(w / 2, h / 2);
+    ctx.scale(0.84, 0.84);
+    ctx.translate(-w / 2, -h / 2);
+    ctx.lineWidth = w * 0.018;
+    ctx.strokeStyle = O.accent;
+    shield();
+    ctx.stroke();
+    ctx.restore();
+    emblem(ctx, O.emblem, w / 2, h * 0.47, w * 0.3, O.secondary, "rgba(0,0,0,0.5)", O.accent);
+  };
+}
+
+// A star chart (Skyglass): rings and spokes, stars, a few constellations joined up.
+export function starChart(seed) {
+  return (ctx, w, h) => {
+    const R = rng(seed);
+    const TAU = Math.PI * 2;
+    ctx.fillStyle = "#1c1233";
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = "#c19a45";
+    ctx.lineWidth = w * 0.02;
+    ctx.strokeRect(w * 0.03, h * 0.03, w * 0.94, h * 0.94);
+    const cx = w / 2,
+      cy = h / 2,
+      rr = Math.min(w, h) * 0.42;
+    ctx.strokeStyle = "rgba(240,220,150,0.45)";
+    ctx.lineWidth = 1.2;
+    for (const f of [1, 0.66, 0.33]) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, rr * f, 0, TAU);
+      ctx.stroke();
+    }
+    for (let i = 0; i < 12; i++) {
+      const a = (i * TAU) / 12;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr);
+      ctx.stroke();
+    }
+    const stars = [];
+    for (let i = 0; i < 70; i++) {
+      const a = R() * TAU,
+        d = Math.sqrt(R()) * rr * 0.97;
+      const p = [cx + Math.cos(a) * d, cy + Math.sin(a) * d];
+      stars.push(p);
+      ctx.fillStyle = `rgba(255,240,200,${0.5 + R() * 0.5})`;
+      ctx.beginPath();
+      ctx.arc(p[0], p[1], 0.6 + R() * 2.2, 0, TAU);
+      ctx.fill();
+    }
+    ctx.strokeStyle = "rgba(185,160,255,0.8)";
+    ctx.lineWidth = 1.5;
+    for (let c = 0; c < 5; c++) {
+      let p = stars[Math.floor(R() * stars.length)];
+      const used = new Set([p]);
+      ctx.beginPath();
+      ctx.moveTo(p[0], p[1]);
+      for (let j = 0; j < 4; j++) {
+        let best = null,
+          bd = Infinity;
+        for (const q of stars) {
+          const d = Math.hypot(q[0] - p[0], q[1] - p[1]);
+          if (!used.has(q) && d < bd) (bd = d), (best = q);
+        }
+        if (!best || bd > rr * 0.5) break;
+        used.add(best);
+        ctx.lineTo(best[0], best[1]);
+        p = best;
+      }
+      ctx.stroke();
+    }
+  };
+}
+
+// A trade map (Duskledger's map table): islands on a parchment sea, ports,
+// dashed routes between them, a compass rose.
+export function guildMap(seed) {
+  return (ctx, w, h) => {
+    const R = rng(seed);
+    const TAU = Math.PI * 2;
+    ctx.fillStyle = "#cfc3a2";
+    ctx.fillRect(0, 0, w, h);
+    speckle(ctx, w, h, R, 1500, 0.12);
+    const ports = [];
+    for (let i = 0; i < 6; i++) {
+      const cx = w * (0.14 + R() * 0.72),
+        cy = h * (0.14 + R() * 0.72),
+        r = Math.min(w, h) * (0.07 + R() * 0.13);
+      const ph = [R() * 6, R() * 6, R() * 6];
+      ctx.beginPath();
+      for (let j = 0; j <= 48; j++) {
+        const a = (j / 48) * TAU;
+        const k = 1 + 0.25 * Math.sin(3 * a + ph[0]) + 0.15 * Math.sin(5 * a + ph[1]) + 0.08 * Math.sin(9 * a + ph[2]);
+        const x = cx + Math.cos(a) * r * k,
+          y = cy + Math.sin(a) * r * k * 0.8;
+        if (j) ctx.lineTo(x, y);
+        else ctx.moveTo(x, y);
+      }
+      ctx.closePath();
+      ctx.fillStyle = "#a99a72";
+      ctx.fill();
+      ctx.strokeStyle = "#5a4a32";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ports.push([cx + r * 0.8 * (R() - 0.5), cy + r * 0.5 * (R() - 0.5)]);
+    }
+    ctx.setLineDash([7, 5]);
+    ctx.strokeStyle = "#232a5c";
+    ctx.lineWidth = 2;
+    for (let i = 0; i < ports.length; i++) {
+      const a = ports[i],
+        b = ports[(i + 1 + Math.floor(R() * 2)) % ports.length];
+      ctx.beginPath();
+      ctx.moveTo(a[0], a[1]);
+      ctx.quadraticCurveTo((a[0] + b[0]) / 2 + (R() - 0.5) * w * 0.2, (a[1] + b[1]) / 2 + (R() - 0.5) * h * 0.2, b[0], b[1]);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    for (const p of ports) {
+      ctx.fillStyle = "#8a1f1f";
+      ctx.beginPath();
+      ctx.arc(p[0], p[1], 4, 0, TAU);
+      ctx.fill();
+    }
+    const cx = w * 0.88,
+      cy = h * 0.8,
+      r = Math.min(w, h) * 0.09;
+    ctx.fillStyle = "#232a5c";
+    for (let i = 0; i < 8; i++) {
+      const a = (i * TAU) / 8,
+        l = i % 2 ? 0.55 : 1;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * r * l, cy + Math.sin(a) * r * l);
+      ctx.lineTo(cx + Math.cos(a + 0.4) * r * 0.18, cy + Math.sin(a + 0.4) * r * 0.18);
+      ctx.lineTo(cx, cy);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.strokeStyle = "#5a4a32";
+    ctx.lineWidth = w * 0.012;
+    ctx.strokeRect(w * 0.02, h * 0.02, w * 0.96, h * 0.96);
   };
 }
 // A portrait: an imagined founder or master, painted in a few strokes.

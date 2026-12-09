@@ -1,7 +1,7 @@
-// Hollowmere Common Room — a conservatory hall under a glass barrel vault on
+// Hufflemere Common Room — a conservatory hall under a glass barrel vault on
 // rounded oak ribs: long shared workbenches down the middle (seedlings, jars,
 // a mortar or two), raised herb beds along the walls, and a low hearth at the
-// far end with armchairs pulled up to it. Hollowmere: loyalty and care.
+// far end with armchairs pulled up to it. Hufflemere: loyalty and care.
 import { WALL_YAW, beam, fireplace } from "../builders.js";
 import { skyDome } from "../sky.js";
 import { HOUSES } from "../state.js";
@@ -22,7 +22,7 @@ const ARC = Array.from({ length: 13 }, (_, j) => {
 
 export default {
   id: "hollowmereCommon",
-  name: "Hollowmere Common Room",
+  name: "Hufflemere Common Room",
   floor: 0,
   dimensions: { w: W, d: D, h: WALL + RISE },
   theme: {

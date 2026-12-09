@@ -304,9 +304,9 @@ export function banner(id) {
 
 // ---------------------------------------------------------------- the houses' emblems
 // Plain silhouettes from a few ellipses, polygons and curves, in a ±1 box
-// scaled to r round (cx, cy): the Cindermarch hound (sitting, alert), the
-// Hollowmere otter (upright, a pebble in its paws), the Skyglass heron (on
-// one leg among the reeds), the Duskledger fox (sitting, its brush round its
+// scaled to r round (cx, cy): the Gryffinmarch hound (sitting, alert), the
+// Hufflemere otter (upright, a pebble in its paws), the Ravenglass heron (on
+// one leg among the reeds), the Slytheger fox (sitting, its brush round its
 // feet). `eye` marks the eye; `tip` (if given) the fox's tail tip.
 export function emblem(ctx, kind, cx, cy, r, color, eye = "rgba(0,0,0,0.5)", tip = null) {
   const TAU = Math.PI * 2;
@@ -445,7 +445,7 @@ export function crest(id) {
   };
 }
 
-// A star chart (Skyglass): rings and spokes, stars, a few constellations joined up.
+// A star chart (Ravenglass): rings and spokes, stars, a few constellations joined up.
 export function starChart(seed) {
   return (ctx, w, h) => {
     const R = rng(seed);
@@ -507,7 +507,7 @@ export function starChart(seed) {
   };
 }
 
-// A trade map (Duskledger's map table): islands on a parchment sea, ports,
+// A trade map (Slytheger's map table): islands on a parchment sea, ports,
 // dashed routes between them, a compass rose.
 export function guildMap(seed) {
   return (ctx, w, h) => {

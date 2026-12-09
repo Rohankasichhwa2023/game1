@@ -41,6 +41,7 @@ import { spawnRowboats } from "./vehicles.js";
 import { buildFolk, updateFolk, folkScare, loadFolkModels } from "./isleFolk.js";
 import { buildDragons, updateDragons } from "./dragon.js";
 import { buildHorses, updateHorses, scareHorses, noticeHorses } from "./horse.js";
+import { buildBrooms, updateBrooms } from "./broom.js";
 import { CASTLE, PITCH, castleClear, castleForest, castlePaths } from "./castleLayout.js";
 import { buildCastle, castleNight } from "./castle.js";
 
@@ -2865,6 +2866,11 @@ export async function buildIsles(progress) {
   } catch (e) {
     console.warn("isles: no horses", e);
   }
+  try {
+    buildBrooms(root);
+  } catch (e) {
+    console.warn("isles: no brooms", e);
+  }
   setupSights();
   progress(0.94, "Drawing the map");
   await tick();
@@ -2990,6 +2996,7 @@ export function updateIsles(dt, cam) {
   updateBirds(dt, t0);
   updateDragons(dt, cam);
   updateHorses(dt, cam);
+  updateBrooms(dt, cam);
   // flames flicker; the hemisphere light jumps with the lightning
   for (let i = 0; i < flames.length; i++) {
     const f = flames[i],

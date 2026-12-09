@@ -1,8 +1,8 @@
-// Duskledger Common Room — a merchant-guild hall: a great map table in the
+// Slytheger Common Room — a merchant-guild hall: a great map table in the
 // middle, painted with islands, ports and the routes between them; ledger
 // shelves floor to ceiling; lanterns hanging on long chains; and round three
 // sides a mezzanine where you can lean on the rail and watch everyone below.
-// Duskledger: ambition and cunning.
+// Slytheger: ambition and cunning.
 import { WALL_YAW, beam, balustrade, pillar, stairs, fireplace } from "../builders.js";
 import { HOUSES } from "../state.js";
 import { guildMap } from "../art.js";
@@ -20,7 +20,7 @@ const WOOD = "#2a2438",
 
 export default {
   id: "duskledgerCommon",
-  name: "Duskledger Common Room",
+  name: "Slytheger Common Room",
   floor: 0,
   dimensions: { w: W, d: D, h: H },
   theme: {

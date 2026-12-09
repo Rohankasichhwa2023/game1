@@ -1,9 +1,9 @@
-// Skyglass Common Room — the old lighthouse on the cliff, made a library: a
+// Ravenglass Common Room — the old lighthouse on the cliff, made a library: a
 // reading ramp spirals up round the inside of the tower past shelf after
 // shelf to a landing high over the door; a brass orrery turns slowly in the
 // middle; star charts hang where the ramp runs high; the great lamp still
 // burns above the oculus; and through the seaward arch a glass-floored deck
-// hangs out over the drop to the sea. Skyglass: curiosity and knowledge.
+// hangs out over the drop to the sea. Ravenglass: curiosity and knowledge.
 import { roundShell, roundPoint, balustrade, beam } from "../builders.js";
 import { placeProp } from "../props.js";
 import { skyDome } from "../sky.js";
@@ -34,7 +34,7 @@ const DOOR_AT = roundPoint(N, DOOR, AP - 1.1),
 
 export default {
   id: "skyglassCommon",
-  name: "Skyglass Common Room",
+  name: "Ravenglass Common Room",
   floor: 0,
   dimensions: { w: 2 * R, d: 2 * R, h: H },
   theme: {
@@ -49,7 +49,7 @@ export default {
     clear: "#1a1430",
   },
   exits: [
-    { id: "wing", to: "dormitoryWing", pos: [DOOR_AT.x, 0, DOOR_AT.z], r: 1.8, label: "Down the spiral stair", spawn: [13.2, 0, 0.6], facing: -PI / 2 },
+    { id: "wing", to: "dormitoryWing", pos: [DOOR_AT.x, 0, DOOR_AT.z], r: 1.8, label: "Down the spiral stair", spawn: [17, 0, 0.6], facing: -PI / 2 },
   ],
   props: [
     { type: "rug", at: [0, 0], w: 6.4, d: 6.4, field: O.primary, border: O.secondary },

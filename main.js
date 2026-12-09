@@ -267,6 +267,7 @@ import {
 import { loadHero } from "./hero.js";
 import { tameDragon, mountDragon, rideDragon, dismountDragon, dragonRoar, breatheFire, DRAGON_SEAT } from "./dragon.js";
 import { horseNear, mountHorse, rideHorse, dismountHorse, horseNeigh, HORSE_SEAT } from "./horse.js";
+import { broomNear, mountBroom, rideBroom, dismountBroom, setBroomGround, BROOM, BROOM_SEAT } from "./broom.js";
 import { academy } from "./academy/roomManager.js";
 import { CASTLE, GHF } from "./castleLayout.js";
 import {
@@ -3783,6 +3784,10 @@ function enterVehicle(v) {
     onHorse(v);
     return;
   }
+  if (v.kind === "broom") {
+    onBroom(v);
+    return;
+  }
   const li = loose.indexOf(v);
   if (li >= 0) loose.splice(li, 1);
   swing = null;
@@ -3852,6 +3857,10 @@ function exitVehicle(carry = false) {
   }
   if (vehicle.kind === "horse") {
     offHorse();
+    return;
+  }
+  if (vehicle.kind === "broom") {
+    offBroom(vehicle.info.onGround ? "ground" : "drop");
     return;
   }
   const v = vehicle,
@@ -4160,6 +4169,16 @@ function nearestUsable() {
       horseV.heading = h.h;
       horseV.horse = h;
       best = horseV;
+    }
+  }
+  // a broom waiting on the castle grounds: walk up beside it
+  if (realm === "isle" && !best && onGround) {
+    const b = broomNear(pos.x, pos.y, pos.z);
+    if (b) {
+      broomV.mesh = b.holder;
+      broomV.heading = b.h;
+      broomV.broom = b;
+      best = broomV;
     }
   }
   return best;
@@ -4499,6 +4518,182 @@ function horseCamera(dt) {
   keepCameraLevel();
   camera.fov += (1.0 + 0.12 * clamp((Math.abs(r.speed) - 6) / 9, 0, 1) - camera.fov) * Math.min(1, dt * 2);
 }
+// ---------------------------------------------------------------- riding a broom (broom.js)
+// While you ride one it's `vehicle` (kind "broom"): the dragon's controls,
+// up to 200 km/h, its own chase camera, you astride the handle.
+const broomV = {
+  kind: "broom",
+  spec: { name: "Broom", label: "Ride the broom", hw: 0.3, hd: 1.2, camDist: 6, camH: 1.6, max: BROOM.max },
+  mesh: null,
+  heading: 0,
+  speed: 0,
+  info: null,
+  broom: null,
+};
+setBroomGround(supportHeight);
+let broomMistAt = 0;
+function onBroom(v) {
+  swing = null;
+  zip = null;
+  ropeFx = null;
+  hideRope();
+  airVel.x = airVel.z = 0;
+  firing = false;
+  aiming = false;
+  aimTimer = 0;
+  resetStunts();
+  vehicle = v;
+  v.info = mountBroom(v.broom);
+  v.heading = v.info.h;
+  v.speed = 0;
+  blob.setEnabled(false);
+  gun.setEnabled(false);
+  yaw = v.heading;
+  pitch = 0.2;
+  lastMouseAt = 0;
+  pcInit = false;
+  camera.minZ = 0.2;
+  sfx.swish(false, 0);
+  // astride the handle, leaning over it, both hands on it ahead, knees bent
+  player.parent = v.mesh;
+  player.position.set(BROOM_SEAT[0], BROOM_SEAT[1], BROOM_SEAT[2]);
+  player.rotation.y = 0;
+  body.position.y = 0;
+  body.position.z = 0;
+  body.rotation.x = 0.42;
+  for (const [L, s] of [[legL, -1], [legR, 1]]) {
+    L.hip.rotation.x = -1.25;
+    L.hip.rotation.z = s * 0.22;
+    L.knee.rotation.x = 1.75;
+  }
+  armL.sh.rotation.x = armR.sh.rotation.x = -1.2;
+  armL.el.rotation.x = armR.el.rotation.x = -0.2;
+  armL.sh.rotation.z = -0.08;
+  armR.sh.rotation.z = 0.08;
+  toast(
+    `ON A BROOM<small><kbd>W</kbd> faster (to 200 km/h) · <kbd>S</kbd> slower · <kbd>A</kbd><kbd>D</kbd> turn · <kbd>Space</kbd> rise · <kbd>Shift</kbd> sink · <kbd>↑</kbd><kbd>↓</kbd> nose · <kbd>E</kbd> get off</small>`,
+    5500,
+  );
+}
+// how: "ground" (stepping off beside it, hovering) · "drop" (low: a short
+// fall) · "chute" (high up: a jump, and the parachute)
+function offBroom(how) {
+  const r = vehicle.info;
+  const seat = player.getAbsolutePosition().clone();
+  dismountBroom();
+  vehicle = null;
+  player.parent = null;
+  player.setEnabled(true);
+  body.rotation.x = 0;
+  legL.hip.rotation.z = legR.hip.rotation.z = 0;
+  armL.sh.rotation.z = -0.16;
+  armR.sh.rotation.z = 0.16;
+  blob.setEnabled(true);
+  gun.setEnabled(weapon === "gun");
+  camera.minZ = realm ? 0.2 : 0.12;
+  beam.setEnabled(false);
+  const h = r.h;
+  facing = h;
+  yaw = h;
+  pushX = pushZ = 0;
+  airVel.x = airVel.z = 0;
+  if (how === "ground") {
+    // off to its left (or its right, or behind / ahead of it)
+    const floor = r.y - BROOM.hover;
+    let spot = null;
+    for (const [side, fwd] of [[-0.9, 0], [0.9, 0], [0, -2], [0, 1.9]]) {
+      const x = r.x + Math.cos(h) * side + Math.sin(h) * fwd,
+        z = r.z - Math.sin(h) * side + Math.cos(h) * fwd,
+        y = supportHeight(x, z, floor + 0.5);
+      if (Math.abs(y - floor) < 1.2 && playerFits(x, y, z)) {
+        spot = [x, y, z];
+        break;
+      }
+    }
+    if (!spot) spot = [r.x, supportHeight(r.x, r.z, floor + 0.5), r.z];
+    pos.set(spot[0], spot[1], spot[2]);
+    vy = 0;
+    onGround = true;
+    return;
+  }
+  // off in the air: you fall (on with its speed, a little)
+  pos.set(seat.x, seat.y + 0.3, seat.z);
+  vy = 1;
+  onGround = false;
+  airVel.x = Math.sin(h) * r.speed * 0.4 || 0.01;
+  airVel.z = Math.cos(h) * r.speed * 0.4;
+  if (how === "chute") {
+    chute = { t: 0, open: false };
+    toast(
+      "OFF THE BROOM<small>The parachute opens in a moment — <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> to steer it down. The broom sinks gently to the ground and waits there.</small>",
+      3600,
+    );
+  }
+}
+// E on a broom: hovering over land, step off; low, drop off; high, jump (and chute)
+function leaveBroom() {
+  const r = vehicle.info;
+  offBroom(r.onGround && !isleSea(r.x, r.z) ? "ground" : r.agl < 9 ? "drop" : "chute");
+}
+function updateBroomRide(dt) {
+  const v = vehicle;
+  beam.setEnabled(false);
+  const r = rideBroom(dt, keys);
+  v.info = r;
+  v.speed = r.speed;
+  v.heading = r.h;
+  pos.set(r.x, r.y, r.z);
+  if (r.bump > 8) shake = Math.max(shake, Math.min(0.6, r.bump * 0.02));
+  if (r.mist && performance.now() > broomMistAt) {
+    broomMistAt = performance.now() + 9000;
+    toast(
+      "THE BROOM TURNS BACK<small>It won't fly into the sea mist (or out past the last islets) — sail a boat home instead</small>",
+      3400,
+    );
+  }
+}
+// The chase camera on a broom: close behind and a little above, looking past
+// its tip; the mouse swings it round, and left alone it settles back. It
+// pulls back and widens as you pick up speed.
+function broomCamera(dt) {
+  const r = vehicle.info;
+  if (performance.now() - Math.max(lastMouseAt, lastMouseYAt) > 1500) {
+    const k = Math.min(1, dt * 3);
+    yaw += angDiff(r.h, yaw) * k;
+    pitch += (clamp(0.22 - r.pitch * 0.6, -0.5, 1.0) - pitch) * k;
+  }
+  pitch = clamp(pitch, -0.9, 1.25);
+  const d = (r.onGround ? 4.6 : 5.4 + 3.6 * clamp(r.speed / BROOM.max, 0, 1)) * (camDist / 6),
+    cp = Math.cos(pitch);
+  const wx = -Math.sin(yaw) * cp * d,
+    wy = Math.sin(pitch) * d,
+    wz = -Math.cos(yaw) * cp * d;
+  if (!pcInit) {
+    pcOff.set(wx, wy, wz);
+    pcInit = true;
+  }
+  const k = 1 - Math.exp(-dt * 8);
+  pcOff.x += (wx - pcOff.x) * k;
+  pcOff.y += (wy - pcOff.y) * k;
+  pcOff.z += (wz - pcOff.z) * k;
+  const tx = r.x,
+    ty = r.y + 0.9,
+    tz = r.z;
+  let cy = ty + pcOff.y;
+  const gy = planeGround(tx + pcOff.x, tz + pcOff.z, realm).y + 0.8;
+  if (cy < gy) cy = gy;
+  camera.position.set(tx + pcOff.x, cy, tz + pcOff.z);
+  camBase.copyFrom(camera.position);
+  if (shake > 0.001) {
+    const s2 = shake * shake * 0.8;
+    camera.position.addInPlaceFromFloats((Math.random() - 0.5) * s2, (Math.random() - 0.5) * s2, (Math.random() - 0.5) * s2);
+    shake = Math.max(0, shake - dt * 1.6);
+  }
+  camTarget.set(tx + Math.sin(r.h) * 3, ty + Math.sin(r.pitch) * 3, tz + Math.cos(r.h) * 3);
+  camera.setTarget(camTarget);
+  keepCameraLevel();
+  camera.fov += (1.0 + 0.25 * clamp((r.speed - 15) / 40, 0, 1) - camera.fov) * Math.min(1, dt * 2);
+}
 let steepToastAt = 0;
 function updateVehicle(dt) {
   const v = vehicle;
@@ -4512,6 +4707,10 @@ function updateVehicle(dt) {
   }
   if (v.kind === "horse") {
     updateHorseRide(dt);
+    return;
+  }
+  if (v.kind === "broom") {
+    updateBroomRide(dt);
     return;
   }
   const boat = v.kind === "boat";
@@ -6208,6 +6407,11 @@ function updateCamera(dt) {
     horseCamera(dt);
     return;
   }
+  if (vehicle && vehicle.kind === "broom") {
+    swingCam = rideT = 0;
+    broomCamera(dt);
+    return;
+  }
   if (fpActive()) {
     updateFirstPersonCamera(dt);
     return;
@@ -6725,6 +6929,49 @@ function toast(html, ms = 1600) {
   clearTimeout(districtTimer);
   districtTimer = setTimeout(() => distEl.classList.remove("show"), ms);
 }
+function academyAsk({ title = "THE ACADEMY", prompt = "", placeholder = "Answer", submit = "Submit" } = {}) {
+  return new Promise((resolve) => {
+    const overlay = document.createElement("div");
+    Object.assign(overlay.style, { position: "fixed", inset: "0", zIndex: "10000", display: "grid", placeItems: "center", padding: "20px", background: "rgba(4, 5, 9, .78)" });
+    overlay.setAttribute("role", "dialog");
+    overlay.setAttribute("aria-modal", "true");
+    const card = document.createElement("section");
+    Object.assign(card.style, { width: "min(440px, 100%)", boxSizing: "border-box", padding: "26px", color: "#eee6d5", background: "linear-gradient(145deg, #26231f, #101116)", border: "1px solid #a9853f", borderRadius: "8px", boxShadow: "0 18px 70px #000b", font: "16px/1.5 Georgia, serif" });
+    const heading = document.createElement("h2");
+    heading.textContent = title;
+    Object.assign(heading.style, { margin: "0 0 10px", color: "#d7b56d", font: "600 14px/1.3 system-ui, sans-serif", letterSpacing: ".12em" });
+    const question = document.createElement("p");
+    question.textContent = prompt;
+    Object.assign(question.style, { margin: "0 0 20px", whiteSpace: "pre-wrap" });
+    const form = document.createElement("form");
+    const input = document.createElement("input");
+    input.type = "text";
+    input.placeholder = placeholder;
+    input.autocomplete = "off";
+    Object.assign(input.style, { width: "100%", boxSizing: "border-box", padding: "12px 13px", color: "#f5eddf", background: "#0c0d10", border: "1px solid #756744", borderRadius: "4px", outlineColor: "#d7b56d", font: "16px Georgia, serif" });
+    const actions = document.createElement("div");
+    Object.assign(actions.style, { display: "flex", justifyContent: "flex-end", gap: "10px", marginTop: "16px" });
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.textContent = "Cancel";
+    const accept = document.createElement("button");
+    accept.type = "submit";
+    accept.textContent = submit;
+    for (const button of [cancel, accept]) Object.assign(button.style, { padding: "9px 15px", color: "#eee6d5", background: button === accept ? "#66512b" : "#292a2e", border: "1px solid #8d7542", borderRadius: "4px", cursor: "pointer", font: "600 13px system-ui, sans-serif" });
+    actions.append(cancel, accept);
+    form.append(input, actions);
+    card.append(heading, question, form);
+    overlay.append(card);
+    document.body.append(overlay);
+    for (const key in keys) keys[key] = false;
+    homeBusy = true;
+    const close = (value) => { homeBusy = false; overlay.remove(); resolve(value); };
+    form.addEventListener("submit", (e) => { e.preventDefault(); e.stopPropagation(); close(input.value); });
+    cancel.addEventListener("click", () => close(null));
+    overlay.addEventListener("keydown", (e) => { e.stopPropagation(); if (e.code === "Escape") close(null); });
+    input.focus();
+  });
+}
 
 // One-time tip: after walking non-stop for 3 s, tell the player Shift sprints.
 // Shown once ever (saved), and skipped if they've already found it themselves.
@@ -6783,6 +7030,9 @@ function updateSound(dt) {
   } else if (vehicle && vehicle.kind === "horse") {
     // no engine: the hoof-beats are horse.js's; the air rushing by at a gallop
     windSpeed = Math.abs(vehicle.speed) * 0.8;
+  } else if (vehicle && vehicle.kind === "broom") {
+    // no engine: the air rushing past (a roar flat out)
+    windSpeed = Math.hypot(vehicle.speed, vehicle.info ? vehicle.info.vy : 0);
   } else if (vehicle && specOf(vehicle).rowed) {
     const sp = Math.abs(vehicle.speed);
     if (sp > 0.5 || keys.KeyW || keys.ArrowUp || keys.KeyS || keys.ArrowDown)
@@ -6897,6 +7147,10 @@ function updateHud(dt) {
     loc = `On the dragon · Altitude ${Math.round(r.y).toLocaleString()} m · ${r.onGround ? "on the ground" : Math.round(r.agl).toLocaleString() + " m above the ground"}`;
   }
   if (vehicle && vehicle.kind === "horse" && vehicle.info) loc = `On horseback · ${vehicle.info.gait}`;
+  if (vehicle && vehicle.kind === "broom" && vehicle.info) {
+    const r = vehicle.info;
+    loc = `On a broom · ${Math.round(r.speed * 3.6)} km/h · ${r.onGround ? "hovering" : Math.round(r.agl).toLocaleString() + " m above the ground"}`;
+  }
   if (!loc && !vehicle && aboveGround() > 8 && onGround) loc = "Rooftop";
   if (!loc && !vehicle && swimming)
     loc = "Swimming · <kbd>Space</kbd> climb out";
@@ -6962,6 +7216,12 @@ function updateHud(dt) {
     const r = vehicle.info;
     // (just what matters now: the rest is in the toast when you climb on, and in the controls list)
     pr = r && r.onGround ? "<kbd>Space</kbd> take off · <kbd>E</kbd> get down" : "<kbd>Click</kbd> fire · <kbd>E</kbd> jump off";
+  } else if (vehicle && vehicle.kind === "broom") {
+    const r = vehicle.info;
+    pr =
+      r && r.onGround
+        ? "<kbd>Space</kbd> rise · <kbd>W</kbd> fly · <kbd>E</kbd> step off"
+        : "<kbd>W</kbd> faster · <kbd>Space</kbd>/<kbd>Shift</kbd> up / down · <kbd>E</kbd> jump off";
   } else if (vehicle && vehicle.kind === "horse") {
     pr =
       Math.abs(vehicle.speed) < 1
@@ -7329,7 +7589,7 @@ const navState = {
     return (
       realm ||
       !!chute ||
-      (!!vehicle && (vehicle.kind === "plane" || vehicle.kind === "boat" || vehicle.kind === "dragon"))
+      (!!vehicle && (vehicle.kind === "plane" || vehicle.kind === "boat" || vehicle.kind === "dragon" || vehicle.kind === "broom"))
     );
   },
 };
@@ -7688,8 +7948,33 @@ academy.init({
     camera.layerMask = on ? INSIDE_MASK : WORLD_MASK;
   },
   toast,
+  ask: academyAsk,
   sfx: { ...sfx },
   player: () => ({ x: pos.x, y: pos.y, z: pos.z, yaw: facing }),
+  // out through the great doors: in front of the castle's entrance, facing
+  // out toward the viaduct courtyard, whichever way you came in (from the
+  // city, by ?academy, the isles are loaded first)
+  async outside() {
+    const a = 40.5, // (along the hall: the doors are at 38, the courtyard's range at 42)
+      x = ACADEMY_DOOR.x + a * ACADEMY_DOOR.c,
+      z = ACADEMY_DOOR.z + a * ACADEMY_DOOR.s,
+      yawOut = Math.atan2(ACADEMY_DOOR.c, ACADEMY_DOOR.s);
+    const put = () => {
+      pos.set(x, supportHeight(x, z, CASTLE.H + 1), z);
+      lastPos.copyFrom(pos);
+      vy = 0;
+      onGround = true;
+      airVel.x = airVel.z = 0;
+      pushX = pushZ = 0;
+      yaw = facing = yawOut;
+      pitch = 0.1;
+      camera.minZ = 0.2;
+      camera.position.set(pos.x - Math.sin(yaw) * 5, pos.y + 2.5, pos.z - Math.cos(yaw) * 5);
+      updateCamera(1);
+    };
+    if (realm === "isle") return put();
+    await realmJump("isle", "out through the great doors", put);
+  },
 });
 window.academy = academy;
 {
@@ -8315,6 +8600,7 @@ engine.runRenderLoop(() => {
     } else if (vehicle) {
       if (vehicle.kind === "plane") leavePlane();
       else if (vehicle.kind === "dragon") leaveDragon();
+      else if (vehicle.kind === "broom") leaveBroom();
       else exitVehicle(true);
     } else if (downTimer <= 0) {
       const u = nearestUsable();
@@ -8422,7 +8708,7 @@ engine.runRenderLoop(() => {
     updateWildlife(dt, {
       pos:
         (vehicle && vehicle.kind === "plane" && !vehicle.onGround) ||
-        (vehicle && vehicle.kind === "dragon" && vehicle.info && !vehicle.info.onGround)
+        (vehicle && (vehicle.kind === "dragon" || vehicle.kind === "broom") && vehicle.info && !vehicle.info.onGround)
           ? SKY_POS
           : pos,
       vehicle,

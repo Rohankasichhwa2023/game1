@@ -1,8 +1,8 @@
-// Cindermarch Common Room — a round war-hall of charcoal stone: a sunken
+// Gryffinmarch Common Room — a round war-hall of charcoal stone: a sunken
 // hearth pit in the middle with a copper hood over the fire, banners of the
 // hound hanging from the roof beams, weapon racks of blunted practice steel,
 // and through the far arch a balcony over the house's training yard below.
-// Cindermarch: courage and action.
+// Gryffinmarch: courage and action.
 import { roundShell, roundPoint, beam, balustrade, wallBanner } from "../builders.js";
 import { HOUSES } from "../state.js";
 
@@ -24,7 +24,7 @@ const IRON = "#2b2b2e",
 
 export default {
   id: "cindermarchCommon",
-  name: "Cindermarch Common Room",
+  name: "Gryffinmarch Common Room",
   floor: 0,
   dimensions: { w: 2 * R, d: 2 * R, h: H },
   theme: {
@@ -69,7 +69,7 @@ export default {
     {
       kind: "inspect", id: "pit", at: [0, 0.4, -3.9], r: 2.2, label: "Look into the hearth pit",
       title: "THE PIT FIRE",
-      text: "It has not gone out since the house was founded — or so Cindermarch says. Every first-year carries one log down the steps on their first night.",
+      text: "It has not gone out since the house was founded — or so Gryffinmarch says. Every first-year carries one log down the steps on their first night.",
     },
     {
       kind: "inspect", id: "rack", at: [RACK.x, 1, RACK.z], r: 2.0, label: "Look over the practice blades",

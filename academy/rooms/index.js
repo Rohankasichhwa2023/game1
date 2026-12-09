@@ -17,10 +17,10 @@
 // Phase 2 — the Dormitory Wing, off the atrium (under the gallery), and the
 // four houses' common rooms, each through its own way in:
 //
-//   Gatehouse Atrium ── Dormitory Wing ─┬─ iron gate (wheel) ── Cindermarch
-//                                       ├─ vault door (sigil) ── Duskledger
-//                                       ├─ round door (knock) ── Hollowmere
-//                                       └─ spiral stair ──────── Skyglass
+//   Gatehouse Atrium ── Dormitory Wing ─┬─ password portrait ── Gryffinmarch
+//                                       ├─ hidden stone wall ── Slytheger
+//                                       ├─ barrel rhythm ── Hufflemere
+//                                       └─ riddle door ──────── Ravenglass
 import gatehouseAtrium from "./gatehouseAtrium.js";
 import convocationHall from "./convocationHall.js";
 import waitingVestibule from "./waitingVestibule.js";

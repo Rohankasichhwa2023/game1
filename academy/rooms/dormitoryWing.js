@@ -1,38 +1,15 @@
-// The Dormitory Wing ‚Äî the corridor off the Gatehouse Atrium where the four
-// houses live, each behind its own way in:
-//   Cindermarch  a heavy iron gate in the north wall; turn the wheel beside it
-//                and the gate grinds up into the stone
-//   Duskledger   a sealed round vault door marked with the fox; press the
-//                sigil and the bolts draw back and the door swings open
-//   Hollowmere   at the west end, on the cloister side, a round green door set
-//                into a clipped hedge; knock and it opens for you
-//   Skyglass     at the east end, the library nook, where a spiral stair rises
-//                up through the ceiling
-// Whichever way you came out is open behind you; the others are shut.
-import { scene } from "../../engine.js";
+// The Dormitory Wing: four house entrances, each with its own trial.
 import { WALL_YAW, beam } from "../builders.js";
 import { HOUSES } from "../state.js";
-import { emblem } from "../art.js";
 
 const PI = Math.PI;
-const W = 38,
-  D = 8,
-  H = 6.5;
-const GATE_X = 4, // Cindermarch's gate (north wall)
-  GATE_UP = 3.25;
-const VAULT_X = -8, // Duskledger's vault (north wall)
-  VAULT_OPEN = 1.75;
-const ROUND_OPEN = 1.6; // Hollowmere's round door (west end)
-const SX = 16.3, // Skyglass's spiral stair (east end)
-  SZ = 0.6,
-  SR = 1.45;
-const IRON = "#2b2b2e",
-  COPPER = "#b8693a",
-  STEEL = "#4f5562",
-  SILVER = "#b9c1cc",
-  BRASS = "#a9853f",
-  MOSS = "#4f6b33",
-  OAK = "#8a6238";
+const W = 38, D = 8, H = 6.5;
+const GATE_X = 4, WALL_X = -8;
+const ROUND_X = -13.2;
+const PASSWORDS = ["EMBERFALL", "THE RED HOUND", "FIRST LIGHT", "ASH AND OAK", "THE LONG WATCH"];
+let passwordTurn = 0;
+const passwordNow = () => PASSWORDS[(Math.floor(performance.now() / 90000) + passwordTurn) % PASSWORDS.length];
+const norm = (s) => String(s || "").toLocaleLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim().replace(/^(a|an|the) /, "");
 
 export default {
   id: "dormitoryWing",
@@ -40,21 +17,17 @@ export default {
   floor: 0,
   dimensions: { w: W, d: D, h: H },
   theme: {
-    mood: "A long warm corridor: four doors, four colours of light pooled on the flags",
+    mood: "A lantern-lit corridor: a portrait murmurs, barrels wait to be tapped, and old stone hides its secrets",
     fill: { color: "#6a5a4a", ground: "#1a1512", intensity: 0.42 },
     lights: [
       { at: [-12, 4.8, 0], color: "#ffb26a", intensity: 0.95, range: 16, flicker: 0.12 },
       { at: [0, 4.8, 0], color: "#ffb26a", intensity: 0.95, range: 16, flicker: 0.12 },
       { at: [12, 4.8, 0], color: "#ffb26a", intensity: 0.95, range: 16, flicker: 0.12 },
     ],
-    fog: { color: "#0d0a08", start: 16, end: 60 },
-    clear: "#050403",
+    fog: { color: "#0d0a08", start: 16, end: 60 }, clear: "#050403",
   },
   shell: {
-    wall: "stone",
-    floor: "flagstone",
-    ceiling: "timber",
-    t: 1,
+    wall: "stone", floor: "flagstone", ceiling: "timber", t: 1,
     openings: [
       { side: "n", at: -13.5, y0: 2.2, w: 1.3, h: 3.2, arch: "round", kind: "window" },
       { side: "s", at: -13.5, y0: 2.2, w: 1.3, h: 3.2, arch: "round", kind: "window" },
@@ -64,10 +37,10 @@ export default {
   },
   exits: [
     { id: "atrium", to: "gatehouseAtrium", side: "s", at: 12, w: 2.6, h: 4, arch: "pointed", spawn: [-6.75, 0, 13.6], facing: PI },
-    { id: "cindermarch", to: "cindermarchCommon", side: "n", press: true, at: GATE_X, w: 2.8, h: 3.6, arch: "round", door: "none", label: "Enter Cindermarch Common Room", spawn: [0, 0, -7.4], facing: 0 },
-    { id: "duskledger", to: "duskledgerCommon", side: "n", press: true, at: VAULT_X, w: 2.8, h: 2.8, arch: "round", door: "none", label: "Enter Duskledger Common Room", spawn: [0, 0, -9.8], facing: 0 },
-    { id: "hollowmere", to: "hollowmereCommon", pos: [-W / 2 + 1.7, 0, 0], r: 1.9, label: "Enter Hollowmere Common Room", spawn: [0, 0, -10.8], facing: 0 },
-    { id: "skyglass", to: "skyglassCommon", pos: [SX - SR - 0.5, 0, SZ], r: 1.7, label: "Enter Skyglass Common Room", spawn: [-5.2, 0, 0], facing: PI / 2 },
+    { id: "gryffinmarch", to: "cindermarchCommon", side: "n", at: GATE_X, w: 2.8, h: 3.6, arch: "round", door: "none", label: "Enter Gryffinmarch Common Room", spawn: [0, 0, -5.2], facing: 0 },
+    { id: "slytheger", to: "duskledgerCommon", side: "n", at: WALL_X, w: 2.8, h: 2.8, arch: "round", door: "none", label: "Enter Slytheger Common Room", spawn: [0, 0, -9.8], facing: 0 },
+    { id: "hufflemere", to: "hollowmereCommon", side: "w", at: 0, w: 2.6, h: 3.2, arch: "round", door: "none", label: "Enter Hufflemere Common Room", spawn: [0, 0, -10.8], facing: 0 },
+    { id: "ravenglass", to: "skyglassCommon", side: "e", at: 0, w: 2.6, h: 3.2, arch: "pointed", door: "none", label: "Enter Ravenglass Common Room", spawn: [-3.9, 0, 0], facing: PI / 2 },
   ],
   props: [
     { type: "rug", at: [0, 0], yaw: PI / 2, w: 2.4, d: 30, field: "#3a2620", border: "#9a7a3a" },
@@ -79,372 +52,285 @@ export default {
     { type: "torch", at: [10, 3, D / 2], yaw: 0 },
     { type: "settle", at: [-3, -D / 2 + 0.35], yaw: PI, len: 2.4 },
     { type: "settle", at: [4.5, -D / 2 + 0.35], yaw: PI, len: 2.4 },
-    { type: "plaque", at: [8.6, 1.9, -D / 2], yaw: PI, lines: ["The Dormitory Wing", "Cindermarch ¬∑ Duskledger ¬∑ Hollowmere ¬∑ Skyglass", "Lights out at the second bell"], w: 1.4, h: 0.7 },
-    // each house's crest over its way in, its banners beside it
+    { type: "plaque", at: [8.6, 1.9, -D / 2], yaw: PI, lines: ["THE DORMITORY WING", "Gryffinmarch ∑ Slytheger ∑ Hufflemere ∑ Ravenglass", "Lights out at the second bell"], w: 1.8, h: 0.8 },
     { type: "crest", house: "cindermarch", at: [GATE_X, 4.9, D / 2], w: 1.0, h: 1.2 },
     { type: "banner", house: "cindermarch", at: [GATE_X - 2.4, 6.0, D / 2], w: 1.1, h: 3.0 },
-    { type: "crest", house: "duskledger", at: [VAULT_X, 4.2, D / 2], w: 1.0, h: 1.2 },
-    { type: "banner", house: "duskledger", at: [VAULT_X - 2.3, 6.0, D / 2], w: 1.1, h: 3.0 },
-    { type: "banner", house: "duskledger", at: [VAULT_X + 2.3, 6.0, D / 2], w: 1.1, h: 3.0 },
+    { type: "crest", house: "duskledger", at: [WALL_X, 4.2, D / 2], w: 1.0, h: 1.2 },
+    { type: "banner", house: "duskledger", at: [WALL_X - 2.3, 6.0, D / 2], w: 1.1, h: 3.0 },
+    { type: "banner", house: "duskledger", at: [WALL_X + 2.3, 6.0, D / 2], w: 1.1, h: 3.0 },
     { type: "crest", house: "hollowmere", at: [-W / 2, 5.6, 0], yaw: WALL_YAW.w, w: 0.85, h: 1.0 },
     { type: "banner", house: "hollowmere", at: [-16.3, 6.0, D / 2], w: 1.1, h: 3.0 },
     { type: "banner", house: "hollowmere", at: [-16.3, 6.0, -D / 2], yaw: PI, w: 1.1, h: 3.0 },
-    { type: "pottedPlant", at: [-17.6, -3.2], scale: 1.2 },
-    { type: "pottedPlant", at: [-17.6, 3.2], scale: 1.2 },
     { type: "crest", house: "skyglass", at: [16.8, 5.6, D / 2], w: 0.85, h: 1.0 },
-    { type: "banner", house: "skyglass", at: [W / 2, 6.2, SZ], yaw: WALL_YAW.e, w: 1.1, h: 3.2 },
-    // the library nook round the Skyglass stair
-    { type: "bookshelf", at: [W / 2 - 0.25, -2.5], yaw: WALL_YAW.e, w: 2.4, h: 4.6, seed: 1 },
-    { type: "bookshelf", at: [16.8, D / 2 - 0.25], w: 3.4, h: 4.4, seed: 2 },
-    { type: "bookshelf", at: [16.8, -D / 2 + 0.25], yaw: PI, w: 3.4, h: 4.4, seed: 3 },
-    { type: "lectern", at: [13.6, -2.6], yaw: -PI / 2 },
-    { type: "hangingLantern", at: [14.4, 3.6, -2.4], chain: 2.9 },
+    { type: "banner", house: "skyglass", at: [W / 2, 6.2, 0], yaw: WALL_YAW.e, w: 1.1, h: 3.2 },
+    { type: "plaque", at: [-12.4, 2.6, 3.7], lines: ["THE HUFFLEMERE BEAT", "2 ∑ 4 ∑ 1 ∑ 3", "Keep an even rhythm"], w: 1.6, h: 0.8 },
   ],
   npcSpawns: [
-    {
-      id: "tamsin", name: "Tamsin Reed", role: "student", order: "hollowmere", at: [-14.8, -2.2], facing: -2.2,
-      lines: [
-        "Knock and wait. The door always opens for a knock ‚Äî it's rude to just shove at it.",
-        "Our hall's all glass up top. In winter we grow the infirmary's herbs in there for them.",
-      ],
-    },
-    {
-      id: "orrin", name: "Orrin Vale", role: "student", order: "skyglass", at: [12.6, 2.6], facing: 2.4,
-      lines: [
-        "The stair goes up past the bell line and out to the old lighthouse on the cliff. Two hundred and eleven steps. I counted.",
-        "Cindermarch turn their wheel like they're angry at it. You only have to lean.",
-      ],
-    },
+    { id: "tamsin", name: "Tamsin Reed", role: "student", order: "hollowmere", at: [-14.8, -2.2], facing: -2.2, lines: ["The barrels answer to a steady hand. Hufflemere has never liked a hurried knock.", "The glass roof keeps the rain out. Mostly."] },
+    { id: "orrin", name: "Orrin Vale", role: "student", order: "skyglass", at: [12.6, 2.6], facing: 2.4, lines: ["A riddle is only a door that wants you to look at it properly.", "The password changes. Dame Brindle forgets nothing, which makes her very cross about it."] },
   ],
   interactables: [
-    {
-      kind: "inspect", id: "wingPlaque", at: [8.6, 1.4, -D / 2 + 1], r: 1.8, label: "Read the plaque",
-      title: "THE DORMITORY WING",
-      text: "Four houses, four doors. Every student is sorted into one by the end of their first week ‚Äî by the house's elders, over a long supper, and never by chance.",
-    },
+    { kind: "inspect", id: "wingPlaque", at: [8.6, 1.4, -D / 2 + 1], r: 1.8, label: "Read the plaque", title: "THE DORMITORY WING", text: "Four houses, four doors. Each entrance asks something different of the person who would enter." },
   ],
-
   build(k, room) {
     for (let x = -16.5; x <= 16.5; x += 3) beam(k, [x, H - 0.3, -D / 2], [x, H - 0.3, D / 2], 0.3, 0.4, "darkWood");
-    // each house's light pooled on the floor before its door
     k.pool(GATE_X, 0, D / 2 - 1.7, 1.9, HOUSES.cindermarch.glow);
-    k.pool(VAULT_X, 0, D / 2 - 1.7, 1.9, HOUSES.duskledger.glow);
+    k.pool(WALL_X, 0, D / 2 - 1.7, 1.9, HOUSES.duskledger.glow);
     k.pool(-W / 2 + 2.2, 0, 0, 1.9, HOUSES.hollowmere.glow);
-    k.pool(SX - SR - 0.6, 0, SZ, 1.7, HOUSES.skyglass.glow);
-    room.gate = cindermarchGate(k);
-    room.vault = duskledgerVault(k);
-    room.round = hollowmereDoor(k);
-    skyglassStair(k);
+    k.pool(W / 2 - 2.2, 0, 0, 1.7, HOUSES.skyglass.glow);
+    room.gate = gryffinmarchGate(k);
+    room.hidden = slythegerWall(k);
+    room.huffDoor = hufflemereDoor(k);
+    room.riddleDoor = ravenglassDoor(k);
+    room.rhythm = hufflemereBarrels(k);
   },
-
   setup(room) {
     const { k, inter, ctx } = room;
     const from = ctx.from;
 
-    // Cindermarch: the wheel raises (or lowers) the gate
+    // Gryffinmarch: Dame Brindle's current password opens the portcullis.
     const G = room.gate;
-    let up = from === "cindermarchCommon";
-    G.gate.position.y = up ? GATE_UP : 0;
+    let gryffinOpen = from === "cindermarchCommon";
+    G.gate.position.y = gryffinOpen ? 3.8 : 0;
+    G.solid.off = gryffinOpen;
+    let passwordBusy = false;
+    inter.get("exit:gryffinmarch").enabled = () => gryffinOpen && !passwordBusy;
     inter.add({
-      id: "cinderWheel",
-      kind: "use",
-      at: [GATE_X + 2.6, 1.3, D / 2 - 0.9],
-      r: 1.7,
-      label: () => (up ? "Turn the wheel back to lower the gate" : "Turn the wheel to raise the gate"),
-      async use(ctx) {
-        if (G.busy) return;
-        G.busy = true;
-        const y0 = G.gate.position.y,
-          y1 = up ? 0 : GATE_UP,
-          r0 = G.wheel.rotation.z,
-          dir = up ? -1 : 1;
-        ctx.sfx.door();
-        await k.tween(1.8, (t) => {
-          G.gate.position.y = y0 + (y1 - y0) * t;
-          G.wheel.rotation.z = r0 + dir * t * PI * 2.5;
-        });
-        up = !up;
-        G.busy = false;
-        if (up && !G.told) {
-          G.told = true;
-          ctx.toast("THE IRON GATE<small>It takes a shoulder to the wheel, every time. Cindermarch likes it that way.</small>", 3600);
-        }
+      id: "brindlePortrait", kind: "use", at: [GATE_X + 2.3, 1.4, D / 2 - 1.1], r: 2.0,
+      label: "Ask Dame Brindle for the password",
+      async use(c) {
+        const word = passwordNow();
+        G.mouth.position.y = 1.39;
+        await k.tween(0.36, (t) => (G.mouth.position.y = 1.39 + Math.sin(t * PI * 6) * 0.06));
+        G.mouth.position.y = 1.39;
+        c.toast(`DAME BRINDLE QUILL<small>ìA password? Of course. It is <b>${word}</b>. And do try to remember it for longer than a minute.î</small>`, 5200);
       },
     });
-    inter.get("exit:cindermarch").enabled = () => up && !G.busy;
-
-    // Duskledger: the fox sigil unseals the vault
-    const V = room.vault;
-    let unsealed = from === "duskledgerCommon";
-    const glowOn = (f) => V.mat.emissiveColor.copyFromFloats(0.22 * f, 0.3 * f, 0.75 * f);
-    if (unsealed) {
-      glowOn(1);
-      V.bolts.scaling.setAll(0.78);
-      V.door.rotation.y = VAULT_OPEN;
-    }
     inter.add({
-      id: "vaultSigil",
-      kind: "use",
-      at: [VAULT_X, 1.4, D / 2 - 0.9],
-      r: 1.6,
-      enabled: () => !unsealed && !V.busy,
-      label: "Press the fox sigil",
-      async use(ctx) {
-        V.busy = true;
-        ctx.sfx.tick();
-        await k.tween(0.6, glowOn);
-        ctx.sfx.door();
-        await k.tween(0.7, (t) => V.bolts.scaling.setAll(1 - 0.22 * t));
-        await k.tween(1.6, (t) => (V.door.rotation.y = VAULT_OPEN * t));
-        unsealed = true;
-        V.busy = false;
-        if (!V.told) {
-          V.told = true;
-          ctx.toast("THE SEALED VAULT<small>The fox knows its own. The bolts slide back; the door swings wide on silent hinges.</small>", 3600);
+      id: "gryffinPassword", kind: "use", at: [GATE_X, 1.2, D / 2 - 1.0], r: 1.65,
+      enabled: () => !gryffinOpen && !passwordBusy,
+      label: "Speak the current password",
+      async use(c) {
+        passwordBusy = true;
+        const answer = await c.ask({ title: "DAME BRINDLE'S PORTRAIT", prompt: "Speak the password she just gave you.", placeholder: "Password", submit: "Speak" });
+        if (norm(answer) !== norm(passwordNow())) {
+          if (answer !== null) c.toast("THE PORTRAIT SNORTS<small>ìThat is not the password I gave you. Listen properly.î</small>", 3000);
+          passwordBusy = false;
+          return;
         }
+        const start = G.gate.position.y;
+        c.sfx.door();
+        await k.tween(1.2, (t) => (G.gate.position.y = start + (3.8 - start) * t));
+        G.solid.off = true;
+        gryffinOpen = true;
+        passwordTurn++;
+        c.toast("THE PORTCULLIS RISES<small>Dame Brindle changes the password as the gate lifts. It will be different next time.</small>", 3600);
+        passwordBusy = false;
       },
     });
-    inter.get("exit:duskledger").enabled = () => unsealed && !V.busy;
 
-    // Hollowmere: knock, and the round door opens
-    const R = room.round;
-    let open = from === "hollowmereCommon";
-    if (open) R.door.rotation.y = WALL_YAW.w + ROUND_OPEN;
-    inter.add({
-      id: "roundDoor",
-      kind: "use",
-      at: [-W / 2 + 1.25, 1.2, 0],
-      r: 1.9,
-      enabled: () => !open && !R.busy,
-      label: "Knock on the round door",
-      async use(ctx) {
+    // Slytheger: one of the five matching stones releases the concealed wall.
+    const S = room.hidden;
+    let slythegerOpen = from === "duskledgerCommon";
+    S.door.rotation.y = slythegerOpen ? S.openYaw : S.closedYaw;
+    S.solid.off = slythegerOpen;
+    inter.get("exit:slytheger").enabled = () => slythegerOpen && !S.busy;
+    S.stones.forEach((stone, i) => inter.add({
+      id: `slythegerStone${i}`, kind: "use", at: [stone.x, 1.45, D / 2 - 0.25], r: 0.95, dy: 1.7,
+      label: "Press the dungeon stone",
+      async use(c) {
+        if (S.busy || slythegerOpen) return;
+        S.busy = true;
+        c.sfx.tick();
+        const y = stone.node.position.y;
+        await k.tween(0.12, (t) => (stone.node.position.y = y - 0.08 * Math.sin(t * PI)));
+        if (i !== S.correct) {
+          c.toast("A STONE CLICKS<small>The wall stays seamless. This is not the right stone.</small>", 2200);
+          S.busy = false;
+          return;
+        }
+        c.sfx.door();
+        await k.tween(1.2, (t) => (S.door.rotation.y = S.closedYaw + (S.openYaw - S.closedYaw) * t));
+        S.solid.off = true;
+        slythegerOpen = true;
+        c.toast("THE HIDDEN WALL TURNS<small>The stonework swings inward, revealing the Slytheger stair.</small>", 3600);
+        S.busy = false;
+      },
+    }));
+
+    // Hufflemere: tap the four barrels in order, keeping the beat.
+    const R = room.huffDoor;
+    let hufflemereOpen = from === "hollowmereCommon";
+    R.door.rotation.y = hufflemereOpen ? R.openYaw : R.closedYaw;
+    R.solid.off = hufflemereOpen;
+    inter.get("exit:hufflemere").enabled = () => hufflemereOpen && !R.busy;
+    const rhythm = [1, 3, 0, 2];
+    let progress = 0, lastTap = 0;
+    room.rhythm.forEach((drum, i) => inter.add({
+      id: `hufflemereDrum${i}`, kind: "use", at: [drum.x, 0.9, drum.z], r: 1.05, dy: 1.6,
+      label: `Knock barrel ${i + 1}`,
+      async use(c) {
+        if (R.busy || hufflemereOpen) return;
+        const now = performance.now();
+        if (now - lastTap < 150) return; // ignore an accidental double-press
+        // Allow time to walk between barrels; only a long pause loses the beat.
+        const late = progress > 0 && now - lastTap > 6000;
+        if (late) progress = 0;
+        lastTap = now;
+        c.sfx.door();
+        drum.node.position.y = 0.08;
+        await k.tween(0.1, (t) => (drum.node.position.y = 0.08 * (1 - t)));
+        if (i !== rhythm[progress]) {
+          progress = i === rhythm[0] ? 1 : 0;
+          if (late) c.toast("THE BEAT FADES<small>Too long a pause. Start again: 2 - 4 - 1 - 3.</small>", 2100);
+          else c.toast("THE BEAT BREAKS<small>Start again: 2 ∑ 4 ∑ 1 ∑ 3, steady and clear.</small>", 2100);
+          return;
+        }
+        progress++;
+        if (progress < rhythm.length) return;
         R.busy = true;
-        for (let i = 0; i < 3; i++) {
-          ctx.sfx.door();
-          await k.tween(0.14, (t) => (R.knocker.rotation.x = -0.5 * Math.sin(t * PI)));
-          await k.tween(0.16, () => {});
-        }
-        await k.tween(0.5, () => {});
-        await k.tween(1.3, (t) => (R.door.rotation.y = WALL_YAW.w + ROUND_OPEN * t));
-        open = true;
+        c.sfx.door();
+        await k.tween(1.1, (t) => (R.door.rotation.y = R.closedYaw + (R.openYaw - R.closedYaw) * t));
+        R.solid.off = true;
+        hufflemereOpen = true;
+        c.toast("THE HUFFLEMERE DOOR OPENS<small>The final beat rolls through the corridor, and the round door swings aside.</small>", 3600);
         R.busy = false;
-        if (!R.told) {
-          R.told = true;
-          ctx.toast("THE ROUND DOOR<small>Someone on the other side calls ‚ÄúCome in, come in!‚Äù and the door swings open.</small>", 3600);
+      },
+    }));
+
+    // Ravenglass: accept the riddle's answer in ordinary wording or a synonym.
+    const V = room.riddleDoor;
+    let ravenglassOpen = from === "skyglassCommon";
+    V.door.rotation.y = ravenglassOpen ? V.openYaw : V.closedYaw;
+    V.solid.off = ravenglassOpen;
+    inter.get("exit:ravenglass").enabled = () => ravenglassOpen && !V.busy;
+    const answers = new Set(["clock", "watch", "timepiece", "time keeper", "timekeeper", "wall clock", "grandfather clock", "hour clock"]);
+    inter.add({
+      id: "ravenglassRiddle", kind: "use", at: [W / 2 - 1.0, 1.4, 0], r: 1.7,
+      enabled: () => !ravenglassOpen && !V.busy,
+      label: "Answer the Ravenglass riddle",
+      async use(c) {
+        V.busy = true;
+        const answer = await c.ask({ title: "THE RAVENGLASS DOOR", prompt: "I have a face but no eyes, hands but no fingers, and I mark every passing hour. What am I?", placeholder: "Your answer", submit: "Answer" });
+        const spoken = norm(answer);
+        const correctAnswer = answers.has(spoken) || /\b(clock|watch|timepiece|timekeeper|horologe|chronometer)\b/.test(spoken);
+        if (!correctAnswer) {
+          if (answer !== null) c.toast("THE RIDDLE REMAINS<small>ìThat answer does not mark the hours.î</small>", 2600);
+          V.busy = false;
+          return;
         }
+        c.sfx.door();
+        await k.tween(1.0, (t) => (V.door.rotation.y = V.closedYaw + (V.openYaw - V.closedYaw) * t));
+        V.solid.off = true;
+        ravenglassOpen = true;
+        c.toast("THE RIDDLE DOOR OPENS<small>The answer is accepted. A narrow stair winds up into Ravenglass.</small>", 3400);
+        V.busy = false;
       },
     });
-    inter.get("exit:hollowmere").enabled = () => open && !R.busy;
     return null;
   },
 };
 
-// ---------------------------------------------------------------- Cindermarch: the iron gate and its wheel
-function cindermarchGate(k) {
-  let gate, wheel;
+function gryffinmarchGate(k) {
+  let gate, mouth;
   k.at(GATE_X, D / 2, WALL_YAW.n, () => {
-    // the gate hangs in the wall's thickness and rises up into the stone
-    gate = k.part(
-      "cinderGate",
-      (T) => {
-        for (let x = -1.3; x <= 1.31; x += 0.26) {
-          T.box(x - 0.045, 0.12, -0.045, x + 0.045, 3.7, 0.045, IRON);
-          T.cyl(x, 0, 0, 0.14, 0.09, IRON, { dTop: 0.09, dBot: 0, n: 4 });
-        }
-        for (const y of [0.5, 1.5, 2.5, 3.4]) T.box(-1.42, y - 0.07, -0.07, 1.42, y + 0.07, 0.07, IRON);
-        for (const y of [0.5, 1.5, 2.5]) for (let x = -1.17; x < 1.2; x += 0.52) T.sphere(x, y, -0.08, 0.08, COPPER, { seg: 4 });
-      },
-      0, 0, 0.35,
-    );
-    k.solid(-1.4, 0, 0.1, 1.4, 3.6, 0.6);
-    // the wheel on its post to the right, the chain up over a pulley to the gate
-    const wx = 2.6,
-      wy = 1.5;
-    k.box(wx - 0.2, 0, -0.45, wx + 0.2, wy - 0.12, -0.05, "darkStone", { solid: true });
-    k.box(wx - 0.1, wy - 0.1, -0.42, wx + 0.1, wy + 0.1, 0, "iron");
-    wheel = k.part(
-      "cinderWheel",
-      (T) => {
-        T.torus(0, 0, 0, 1.5, 0.09, IRON, { rot: [PI / 2, 0, 0], n: 24 });
-        for (let i = 0; i < 3; i++) T.box(-0.72, -0.035, -0.035, 0.72, 0.035, 0.035, IRON, { rot: [0, 0, (i * PI) / 3] });
-        T.cyl(0, 0, 0, 0.2, 0.32, COPPER, { rot: [PI / 2, 0, 0], center: true, n: 10 });
-        for (let i = 0; i < 6; i++) {
-          const a = (i * PI) / 3;
-          T.cyl(Math.cos(a) * 0.86, Math.sin(a) * 0.86, -0.1, 0.24, 0.07, "#5a3a24", { rot: [PI / 2, 0, 0], center: true, n: 6 });
-        }
-      },
-      wx, wy, -0.5,
-    );
-    k.solid(wx - 0.85, wy - 0.85, -0.7, wx + 0.85, wy + 0.85, 0);
-    beam(k, [wx, wy + 0.15, -0.4], [1.6, 4.35, -0.3], 0.05, 0.05, "iron");
-    beam(k, [1.6, 4.4, -0.3], [0, 4.4, -0.3], 0.05, 0.05, "iron");
-    beam(k, [0, 4.4, -0.3], [0, 3.9, 0.3], 0.05, 0.05, "iron");
-    k.box(1.45, 4.25, -0.4, 1.75, 4.55, 0, "iron");
-    // a brazier on the other side
-    const brazier = k.template("brazier", (T) => {
-      for (const a of [0, (2 * PI) / 3, (4 * PI) / 3]) T.box(-0.03, 0, -0.03, 0.03, 0.95, 0.03, IRON, { at: undefined, rot: [0.25, a, 0] });
-      T.cyl(0, 0.8, 0, 0.3, 0.75, IRON, { dBot: 0.4, n: 10 });
-      T.cyl(0, 1.05, 0, 0.06, 0.6, "#ff5a1f", { n: 10, glow: true });
-      for (const [x, z, s] of [[0, 0, 1], [-0.15, 0.08, 0.7], [0.14, -0.06, 0.75]]) T.cyl(x, 1.08, z, 0.55 * s, 0.26 * s, "#ff8a2a", { dTop: 0, n: 6, glow: true });
-    });
-    k.inst(brazier, -2.4, 0, -0.6);
-    k.solid(-2.8, 0, -1.0, -2.0, 1.1, -0.2);
-    k.pool(-2.4, 1.4, -0.02, 1.6, "#ff8a3a", "wall");
-  });
-  return { gate, wheel };
-}
-
-// ---------------------------------------------------------------- Duskledger: the sealed vault door
-function duskledgerVault(k) {
-  let door, bolts, mat;
-  k.at(VAULT_X, D / 2, WALL_YAW.n, () => {
-    // fill the opening's square foot round the round door; a silver ring round it
-    k.box(-1.4, 0, 0.05, 1.4, 0.1, 1, "darkStone");
-    k.box(-1.4, 0, 0.05, -0.75, 0.5, 1, "darkStone");
-    k.box(0.75, 0, 0.05, 1.4, 0.5, 1, "darkStone");
-    const ring = k.template("vaultRing", (T) => {
-      T.torus(0, 0, 0, 2.74, 0.16, SILVER, { rot: [PI / 2, 0, 0], n: 36 });
-      for (let i = 0; i < 16; i++) {
-        const a = (i * PI) / 8;
-        T.sphere(Math.cos(a) * 1.37, Math.sin(a) * 1.37, -0.08, 0.09, "#d8dde4", { seg: 4 });
+    gate = k.part("gryffinmarchPortcullis", (T) => {
+      for (let x = -1.25; x <= 1.26; x += 0.25) {
+        T.box(x - 0.045, 0.08, -0.045, x + 0.045, 3.55, 0.045, "iron");
+        T.cyl(x, 0, 0, 0.12, 0.09, "iron", { n: 5 });
       }
-    });
-    k.inst(ring, 0, 1.4, -0.02);
-    k.solid(-1.4, 0, 0.05, 1.4, 2.8, 0.6);
-    // the door, hinged on its left edge; the bolts round its rim draw back into it
-    door = k.part(
-      "vaultDoor",
-      (T) => {
-        T.cyl(1.3, 0, 0, 0.32, 2.56, STEEL, { rot: [PI / 2, 0, 0], center: true, n: 32 });
-        T.torus(1.3, 0, -0.17, 2.1, 0.07, SILVER, { rot: [PI / 2, 0, 0], n: 32 });
-        T.torus(1.3, 0, -0.17, 1.2, 0.05, SILVER, { rot: [PI / 2, 0, 0], n: 28 });
-        for (let i = 0; i < 12; i++) {
-          const a = (i * PI) / 6;
-          T.sphere(1.3 + Math.cos(a) * 0.82, Math.sin(a) * 0.82, -0.17, 0.08, SILVER, { seg: 4 });
-        }
-        for (const y of [-0.75, 0.75]) T.box(-0.12, y - 0.18, -0.14, 0.12, y + 0.18, 0.14, "#2a2c33");
-      },
-      -1.3, 1.4, 0.15,
-    );
-    bolts = k.part(
-      "vaultBolts",
-      (T) => {
-        for (let i = 0; i < 8; i++) {
-          const a = (i * PI) / 4 + PI / 8;
-          T.cyl(Math.cos(a) * 1.25, Math.sin(a) * 1.25, 0, 0.36, 0.12, SILVER, { rot: [0, 0, a - PI / 2], center: true, n: 6 });
-        }
-      },
-      0, 1.4, 0.15,
-    );
-    bolts.parent = door;
-    bolts.position.set(1.3, 0, 0);
-    bolts.rotation.set(0, 0, 0);
-    // the fox sigil in the middle (lights up when pressed)
-    const O = HOUSES.duskledger;
-    mat = k.paintMat("duskSigil", (ctx, w, h) => {
-      ctx.fillStyle = O.primary;
-      ctx.beginPath();
-      ctx.arc(w / 2, h / 2, w / 2, 0, PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = O.accent;
-      ctx.lineWidth = w * 0.04;
-      ctx.beginPath();
-      ctx.arc(w / 2, h / 2, w * 0.45, 0, PI * 2);
-      ctx.stroke();
-      emblem(ctx, "fox", w / 2, h / 2, w * 0.33, O.accent, "rgba(0,0,0,0.5)", O.secondary);
-    }, { size: 256, spec: 0.5 });
-    k.live.add(mat);
-    const disc = BABYLON.MeshBuilder.CreateDisc(`${k.tag}_vaultSigil`, { radius: 0.5, tessellation: 28 }, scene);
-    disc.material = mat;
-    disc.parent = door;
-    disc.position.set(1.3, 0, -0.18);
+      for (const y of [0.45, 1.45, 2.45, 3.4]) T.box(-1.4, y - 0.06, -0.07, 1.4, y + 0.06, 0.07, "brass");
+    }, 0, 0, 0.34);
   });
-  return { door, bolts, mat };
+  const solid = k.solid(GATE_X - 1.4, 0, D / 2 + 0.08, GATE_X + 1.4, 3.65, D / 2 + 0.62);
+  k.box(GATE_X + 1.7, 0, D / 2 - 0.75, GATE_X + 3.1, 2.2, D / 2 - 0.25, "darkWood");
+  k.box(GATE_X + 1.82, 0.14, D / 2 - 0.2, GATE_X + 2.98, 2.06, D / 2 - 0.12, "gold");
+  k.part("dameBrindlePortrait", (T) => {
+    T.box(-0.48, -0.1, 0, 0.48, 1.85, 0.08, "paleStone");
+    T.sphere(0, 1.25, -0.08, 0.39, "#d8b99a", { seg: 10 });
+    T.sphere(-0.14, 1.3, -0.39, 0.045, "#211b18", { seg: 6 });
+    T.sphere(0.14, 1.3, -0.39, 0.045, "#211b18", { seg: 6 });
+    T.box(-0.13, 0.94, -0.4, 0.13, 1.0, -0.38, "#6f2f28");
+    T.box(-0.38, 0.35, -0.05, 0.38, 0.84, 0.12, "#7a2633");
+    T.sphere(0, 1.73, -0.02, 0.12, "#eee4cb", { seg: 7 });
+  }, GATE_X + 2.4, 0.25, D / 2 - 0.62);
+  mouth = k.part("dameBrindleMouth", (T) => T.box(-0.13, -0.025, -0.01, 0.13, 0.025, 0.01, "#6f2f28"), GATE_X + 2.4, 1.39, D / 2 - 0.99);
+  return { gate, solid, mouth };
 }
 
-// ---------------------------------------------------------------- Hollowmere: the round door in the hedge
-function hollowmereDoor(k) {
-  let door, knocker;
-  const r = 1.15,
-    cy = 1.25;
-  // (the west wall's frame: x runs along the room's z, +z out through the wall)
+function slythegerWall(k) {
+  let door;
+  const stones = [];
+  k.at(WALL_X, D / 2, WALL_YAW.n, () => {
+    door = k.part("slythegerHiddenWall", (T) => {
+      T.box(0, 0, -0.08, 2.8, 2.8, 0.12, "darkStone");
+      for (let y = 0.28; y < 2.7; y += 0.62) for (let x = 0.22; x < 2.7; x += 0.67) {
+        const shift = Math.floor(y / 0.62) % 2 ? 0.26 : 0;
+        T.box(x + shift - 0.06, y, 0.13, x + shift + 0.5, y + 0.48, 0.2, "stone");
+      }
+    }, -1.4, 0, 0.18);
+    const xs = [-1.05, -0.52, 0, 0.52, 1.05];
+    for (const [i, x] of xs.entries()) {
+      const node = k.part(`slythegerPressStone${i}`, (T) => {
+        T.box(-0.16, -0.16, -0.03, 0.16, 0.16, 0.05, "mossStone");
+        T.sphere(0, 0, -0.04, 0.09, i === 2 ? "#83936a" : "#666459", { seg: 6 });
+      }, x, 1.55, -0.16);
+      stones.push({ x: WALL_X + x, node });
+    }
+  });
+  const solid = k.solid(WALL_X - 1.4, 0, D / 2 + 0.06, WALL_X + 1.4, 2.8, D / 2 + 0.5);
+  k.box(WALL_X - 1.8, 0, D / 2 - 0.55, WALL_X + 1.8, 0.12, D / 2 + 0.3, "mossStone");
+  return { door, solid, stones, correct: 2, busy: false, closedYaw: door.rotation.y, openYaw: door.rotation.y + PI / 2 };
+}
+
+function hufflemereDoor(k) {
+  let door;
   k.at(-W / 2, 0, WALL_YAW.w, () => {
-    k.box(-D / 2, 0, -0.9, -1.2, 4.4, 0, "hedge", { solid: true });
-    k.box(1.2, 0, -0.9, D / 2, 4.4, 0, "hedge", { solid: true });
-    k.box(-1.2, 2.4, -0.9, 1.2, 4.4, 0, "hedge");
-    // round the hole: the hedge filled in above and below the circle, a strip at a time
-    for (let i = 0; i < 12; i++) {
-      const x0 = -1.2 + i * 0.2,
-        x1 = x0 + 0.2;
-      const xe = x0 < 0 && x1 > 0 ? 0 : Math.min(Math.abs(x0), Math.abs(x1));
-      const s = xe < r ? Math.sqrt(r * r - xe * xe) : 0;
-      if (cy + s < 2.4) k.box(x0, cy + s, -0.9, x1, 2.4, 0, "hedge");
-      if (cy - s > 0.01) k.box(x0, 0, -0.9, x1, cy - s, 0, "hedge");
-    }
-    // a clipped, uneven top
-    for (let x = -D / 2, i = 0; x < D / 2; x += 0.8, i++) k.box(x, 4.4, -0.85, x + 0.8, 4.52 + ((i * 37) % 5) * 0.06, -0.05, "hedge");
-    k.solid(-1.2, 0, -0.9, 1.2, 2.4, 0);
-    // the dark beyond the door, an oak ring round it
-    const pts = [];
-    for (let i = 0; i < 24; i++) {
-      const a = (i / 24) * PI * 2;
-      pts.push([Math.cos(a) * r, cy + Math.sin(a) * r, -0.1]);
-    }
-    k.poly(pts, [0, cy, 1], "void");
-    const ring = k.template("roundDoorRing", (T) => T.torus(0, 0, 0, 2.42, 0.16, OAK, { rot: [PI / 2, 0, 0], n: 28 }));
-    k.inst(ring, 0, cy, -0.9);
-    door = k.part(
-      "roundDoor",
-      (T) => {
-        T.cyl(1.12, 0, 0, 0.12, 2.24, MOSS, { rot: [PI / 2, 0, 0], center: true, n: 28 });
-        for (const x of [-0.75, -0.37, 0, 0.37, 0.75]) {
-          const hh = Math.sqrt(1.12 * 1.12 - x * x) * 0.95;
-          T.box(1.12 + x - 0.015, -hh, -0.075, 1.12 + x + 0.015, hh, -0.06, "#3c5228");
-        }
-        T.sphere(1.12, 0, -0.1, 0.16, BRASS, { seg: 6 });
-        for (const y of [-0.55, 0.55]) T.box(0, y - 0.05, -0.08, 0.7, y + 0.05, -0.06, "#3a3026");
-      },
-      -1.12, cy, -0.55,
-    );
-    knocker = k.part("roundKnocker", (T) => T.torus(0, -0.22, -0.05, 0.3, 0.035, BRASS, { rot: [PI / 2, 0, 0], n: 12 }), 0, cy + 0.02, -0.68);
-    knocker.parent = door;
-    knocker.position.set(1.12, 0.02, -0.13);
-    knocker.rotation.set(0, 0, 0);
+    const ring = k.template("hufflemereOakRing", (T) => T.torus(0, 0, 0, 1.46, 0.12, "paleWood", { rot: [PI / 2, 0, 0], n: 28 }));
+    k.inst(ring, 0, 1.45, -0.3);
+    door = k.part("hufflemereRoundDoor", (T) => {
+      T.cyl(1.12, 0, 0, 0.1, 2.22, HOUSES.hollowmere.primary, { rot: [PI / 2, 0, 0], center: true, n: 28 });
+      for (const y of [-0.65, 0, 0.65]) T.box(0.05, y - 0.045, -0.07, 2.18, y + 0.045, -0.04, "paleWood");
+      T.torus(1.12, 0, -0.12, 0.12, 0.035, "brass", { rot: [PI / 2, 0, 0], n: 12 });
+    }, -1.12, 1.12, -0.52);
   });
-  // a strip of lawn before it: the cloister side
-  k.flat(-W / 2 + 0.9, -D / 2, -W / 2 + 2.6, D / 2, 0.012, "grass");
-  return { door, knocker };
+  const solid = k.solid(-W / 2 - 0.52, 0, -1.2, -W / 2 + 0.62, 2.5, 1.2);
+  return { door, solid, closedYaw: door.rotation.y, openYaw: door.rotation.y + PI / 2, busy: false };
 }
 
-// ---------------------------------------------------------------- Skyglass: the spiral stair
-function skyglassStair(k) {
-  const N = 20,
-    RISE = 0.33,
-    STEP = (2 * PI) / 14,
-    START = -PI / 2; // the first tread faces down the corridor
-  const newel = k.template("newel", (T) => {
-    T.cyl(0, 0, 0, H, 0.44, "#3a2a1e", { n: 10 });
-    T.cyl(0, 0, 0, 0.3, 0.6, BRASS, { n: 10 });
+function hufflemereBarrels(k) {
+  const out = [];
+  const zs = [-2.4, -0.8, 0.8, 2.4];
+  zs.forEach((z, i) => {
+    const x = ROUND_X;
+    const node = k.part(`hufflemereRhythmBarrel${i}`, (T) => {
+      T.cyl(0, 0.52, 0, 0.43, 0.52, i % 2 ? "paleWood" : "darkWood", { n: 12 });
+      T.torus(0, 0.29, 0, 0.44, 0.045, "iron", { n: 12 });
+      T.torus(0, 0.76, 0, 0.44, 0.045, "iron", { n: 12 });
+      T.cyl(0, 0.8, 0, 0.12, 0.04, "brass", { n: 8 });
+    }, x, 0, z);
+    k.solid(x - 0.48, 0, z - 0.48, x + 0.48, 1.05, z + 0.48);
+    out.push({ x, z, node });
   });
-  k.inst(newel, SX, 0, SZ);
-  const bal = k.template("spiralBaluster", (T) => T.cyl(0, 0, 0, 0.92, 0.05, BRASS, { n: 5 }));
-  let prev = null;
-  for (let i = 0; i < N; i++) {
-    const a = START + i * STEP,
-      y = (i + 1) * RISE;
-    k.at(SX, SZ, a, () => {
-      k.box(-0.36, y - 0.08, 0.15, 0.36, y, SR, "darkWood");
-      k.box(-0.36, y - 0.01, SR - 0.06, 0.36, y + 0.02, SR, "brass");
-    });
-    const bx = SX + Math.sin(a) * (SR - 0.05),
-      bz = SZ + Math.cos(a) * (SR - 0.05);
-    if (i >= 2) {
-      k.inst(bal, bx, y, bz);
-      if (prev) beam(k, [prev[0], prev[1] + 0.92, prev[2]], [bx, y + 0.92, bz], 0.06, 0.06, "brass");
-      prev = [bx, y, bz];
-    }
-  }
-  k.solid(SX - SR, 0, SZ - SR, SX + SR, H, SZ + SR);
-  const collar = k.template("stairCollar", (T) => T.torus(0, 0, 0, 3.3, 0.12, BRASS, { n: 28 }));
-  k.inst(collar, SX, H - 0.08, SZ);
+  return out;
+}
+
+function ravenglassDoor(k) {
+  let door;
+  k.at(W / 2, 0, WALL_YAW.e, () => {
+    door = k.part("ravenglassRiddleDoor", (T) => {
+      T.box(0, 0, -0.08, 2.6, 3.2, 0.12, "darkWood");
+      T.box(0.18, 0.18, 0.14, 2.42, 3.02, 0.2, "#272840");
+      for (const x of [0.42, 2.18]) T.box(x - 0.05, 0.25, 0.22, x + 0.05, 2.92, 0.27, "brass");
+      T.sphere(1.3, 1.95, 0.3, 0.42, "#b9a0ff", { seg: 10, glow: true });
+      T.torus(1.3, 1.95, 0.29, 0.65, 0.035, "gold", { n: 24 });
+      for (let i = 0; i < 8; i++) {
+        const a = (i * PI) / 4;
+        T.sphere(1.3 + Math.cos(a) * 0.82, 1.95 + Math.sin(a) * 0.82, 0.3, 0.06, "wax", { seg: 5, glow: true });
+      }
+    }, -1.3, 0, -0.52);
+  });
+  const solid = k.solid(W / 2 - 0.52, 0, -1.3, W / 2 + 0.62, 3.2, 1.3);
+  k.box(W / 2 - 0.4, 1.2, -3.6, W / 2 - 0.28, 2.6, -1.4, "darkWood");
+  return { door, solid, closedYaw: door.rotation.y, openYaw: door.rotation.y - PI / 2, busy: false };
 }

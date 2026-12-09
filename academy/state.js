@@ -33,22 +33,22 @@ export const ORDER_IDS = Object.keys(ORDERS);
 //   accent: trim · glow: the house's light
 export const HOUSES = {
   cindermarch: {
-    id: "cindermarch", name: "Cindermarch", emblem: "hound", virtues: "courage and action",
+    id: "cindermarch", name: "Gryffinmarch", emblem: "hound", virtues: "courage and action",
     primary: "#2b2724", secondary: "#c0703a", accent: "#ff7a1f", glow: "#ff7a2a",
     motto: "Forward, and first",
   },
   hollowmere: {
-    id: "hollowmere", name: "Hollowmere", emblem: "otter", virtues: "loyalty and care",
+    id: "hollowmere", name: "Hufflemere", emblem: "otter", virtues: "loyalty and care",
     primary: "#4f6b33", secondary: "#efe3c2", accent: "#8a6238", glow: "#d8eaa0",
     motto: "No one walks alone",
   },
   skyglass: {
-    id: "skyglass", name: "Skyglass", emblem: "heron", virtues: "curiosity and knowledge",
+    id: "skyglass", name: "Ravenglass", emblem: "heron", virtues: "curiosity and knowledge",
     primary: "#3a2160", secondary: "#c19a45", accent: "#f0dc96", glow: "#b9a0ff",
     motto: "Look further",
   },
   duskledger: {
-    id: "duskledger", name: "Duskledger", emblem: "fox", virtues: "ambition and cunning",
+    id: "duskledger", name: "Slytheger", emblem: "fox", virtues: "ambition and cunning",
     primary: "#232a5c", secondary: "#e8e0cc", accent: "#b9c1cc", glow: "#8fa6ff",
     motto: "Count twice, move once",
   },

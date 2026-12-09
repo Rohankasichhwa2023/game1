@@ -267,6 +267,7 @@ import {
 import { loadHero } from "./hero.js";
 import { tameDragon, mountDragon, rideDragon, dismountDragon, dragonRoar, breatheFire, DRAGON_SEAT } from "./dragon.js";
 import { horseNear, mountHorse, rideHorse, dismountHorse, horseNeigh, HORSE_SEAT } from "./horse.js";
+import { academy } from "./academy/roomManager.js";
 import {
   loadVillain,
   updateVillain,
@@ -326,12 +327,12 @@ async function loadStep(pct, label, raw = false) {
 // page in long stretches, and behind the cards that made them stutter. The
 // worlds are all joined, so this is only the starting point.
 // (?world=city|him|isle picks in the address; a test spot asked for there —
-// ?at, ?b, ?jump, ?m, ?ride — means the city.)
+// ?at, ?b, ?jump, ?m, ?ride, ?academy — means the city.)
 let startToast = null; // (shown once the loading screen has gone)
 function pickWorld() {
   const q = new URLSearchParams(location.search);
   const box = document.getElementById("worldPick");
-  const pick = q.get("world") || (["at", "b", "jump", "m", "ride"].some((k) => q.get(k) !== null) ? "city" : null);
+  const pick = q.get("world") || (["at", "b", "jump", "m", "ride", "academy"].some((k) => q.get(k) !== null) ? "city" : null);
   if (pick) {
     if (window.__pickWorld) window.__pickWorld(pick); // (puts up "Loading <world>…")
     else window.__world = pick;
@@ -6838,7 +6839,7 @@ function webPrompt(what) {
   return parts.join(" · ");
 }
 function updateHud(dt) {
-  let loc = home ? `${home.typeLabel || home.label} · No. ${home.no}` : "";
+  let loc = home ? (home.academy ? `Valdrath Academy · ${home.label}` : `${home.typeLabel || home.label} · No. ${home.no}`) : "";
   for (const e of enterables) {
     if (inEnterable(e, pos.x, pos.z)) {
       const fl = Math.floor((pos.y + 0.4) / e.fh);
@@ -6928,7 +6929,7 @@ function updateHud(dt) {
   }
   let pr = "";
   if (homeBusy) pr = "";
-  else if (home) pr = atExit(pos.x, pos.z) ? "<kbd>E</kbd> Leave" : "";
+  else if (home) pr = home.academy ? academy.prompt() : atExit(pos.x, pos.z) ? "<kbd>E</kbd> Leave" : "";
   else if (vehicle && vehicle.kind === "plane") {
     const v = vehicle;
     pr =
@@ -7619,6 +7620,52 @@ function homeTransition(entering, h) {
   }, 380);
 }
 
+// ---------------------------------------------------------------- Valdrath Academy
+// The academy's rooms (academy/) run on the homes' indoor path: while you're
+// in one, `home` is ACADEMY (so the city sleeps, the camera stays close, the
+// minimap hides), and E and the HUD prompt go to academy.interact / prompt.
+// In from the address bar (?academy, or ?academy=<room id>; ?academyReset
+// clears its saved state) or the console (academy.enter("archive")).
+const ACADEMY = { academy: true, label: "Valdrath Academy", tx: 0, tz: 0 };
+academy.init({
+  fade: (on) => fadeEl.classList.toggle("on", on),
+  setBusy(on) {
+    homeBusy = on;
+    if (!on) return;
+    sfx.door();
+    for (const k in keys) keys[k] = false;
+    firing = false;
+    aiming = false;
+  },
+  place(x, y, z, a) {
+    pos.set(x, y, z);
+    vy = 0;
+    onGround = true;
+    airVel.x = airVel.z = 0;
+    yaw = facing = a;
+    camera.position.set(pos.x, pos.y + 1.8, pos.z);
+    updateCamera(1);
+  },
+  setInside(on, room) {
+    if (on && home !== ACADEMY) {
+      ACADEMY.tx = pos.x; // (the map shows where you went in)
+      ACADEMY.tz = pos.z;
+    }
+    ACADEMY.label = room ? room.name : "Valdrath Academy";
+    home = on ? ACADEMY : null;
+    camera.layerMask = on ? INSIDE_MASK : WORLD_MASK;
+  },
+  toast,
+  sfx: { ...sfx },
+  player: () => ({ x: pos.x, y: pos.y, z: pos.z, yaw: facing }),
+});
+window.academy = academy;
+{
+  const q = new URLSearchParams(location.search);
+  if (q.get("academyReset") !== null) academy.reset();
+  if (q.get("academy") !== null && !vehicle) academy.enter(q.get("academy") || undefined);
+}
+
 // ---------------------------------------------------------------- the Himalayas
 // Up the pass (or down the trail home): fade out, a loading screen (the range is built the first
 // time — a few seconds), switch it on, move you to base camp, give the
@@ -8231,7 +8278,8 @@ engine.runRenderLoop(() => {
     if (homeBusy) {
       /* mid-fade */
     } else if (home) {
-      if (atExit(pos.x, pos.z)) homeTransition(false);
+      if (home.academy) academy.interact();
+      else if (atExit(pos.x, pos.z)) homeTransition(false);
     } else if (vehicle) {
       if (vehicle.kind === "plane") leavePlane();
       else if (vehicle.kind === "dragon") leaveDragon();
@@ -8312,6 +8360,7 @@ engine.runRenderLoop(() => {
     if (!fpActive()) tryFire();
   }
   if (vehicle && !homeBusy) syncHero(dt); // (riding a bike / boat)
+  if (home && home.academy) academy.update(dt); // (its flames, people, puzzles)
   if (!home && !realm)
     updatePeds(dt, {
       pos,
@@ -8398,7 +8447,7 @@ engine.runRenderLoop(() => {
   // the map covers everything: no need to draw the world behind it (so it's smooth to use)
   if (bigMapOpen) {
     /* nothing to see */
-  } else if (home) renderIndoors();
+  } else if (home) home.academy ? academy.render(renderIndoors) : renderIndoors();
   else scene.render();
   perfEnd(homeBusy);
 });

@@ -41,6 +41,8 @@ import { spawnRowboats } from "./vehicles.js";
 import { buildFolk, updateFolk, folkScare, loadFolkModels } from "./isleFolk.js";
 import { buildDragons, updateDragons } from "./dragon.js";
 import { buildHorses, updateHorses, scareHorses, noticeHorses } from "./horse.js";
+import { CASTLE, PITCH, castleClear, castleForest, castlePaths } from "./castleLayout.js";
+import { buildCastle, castleNight } from "./castle.js";
 
 const { GS, GE, gAt, isleGround, isleSmooth, isleNy, riverNear, riverPaths, PEAKS, ISLANDS, FJORDS, CANYON, ARCHES, SITES, perlin, fbm, sstep } = IG;
 const MB = BABYLON.MeshBuilder;
@@ -351,7 +353,9 @@ let aAO = null,
   aWet = null;
 function forestK(u, v, h, ny) {
   if (h < 2.5 || h > 430 || ny < 0.8) return 0;
+  if (castleClear(u, v)) return 0; // (Hogwarts, its grounds and bridges)
   let k = sstep(-0.1, 0.16, fbm(u / 650 + 7.7, v / 650 - 3.1, 3) + 0.06);
+  k = Math.max(k, castleForest(u, v)); // (the Forbidden Forest)
   k *= (1 - sstep(260, 430, h)) * sstep(0.8, 0.9, ny) * sstep(2.5, 9, h);
   if (k <= 0) return 0;
   for (const S of SETS) k *= sstep(S.r + 15, S.r + 100, Math.hypot(u - S.u, v - S.v));
@@ -1759,6 +1763,7 @@ async function placeVegetation(progress) {
         if (R() > Math.max(f * 0.9, lone)) continue;
         const h = isleGround(pu, pv);
         if (h < 3 || h > 440) continue;
+        if (castleClear(pu, pv)) continue;
         if (lone && (isleNy(pu, pv) < 0.85 || dirtK(pu, pv) > 0.05 || nearTown(pu, pv).d < 30)) continue;
         if (dirtK(pu, pv) > 0.2) continue;
         const [x, z] = toW(pu, pv);
@@ -1780,7 +1785,7 @@ async function placeVegetation(progress) {
         if (h < -1 || h > 700) continue;
         const ny = isleNy(pu, pv);
         const p = h < 3 ? 0.25 : ny < 0.88 && ny > 0.55 ? 0.35 : 0.025;
-        if (R() > p || dirtK(pu, pv) > 0.1 || nearTown(pu, pv).d < 0) continue;
+        if (R() > p || dirtK(pu, pv) > 0.1 || nearTown(pu, pv).d < 0 || castleClear(pu, pv)) continue;
         const big = R() < 0.06;
         const s = big ? rr(3.5, 7) : 0.4 + 2.4 * Math.pow(R(), 2.5);
         const [x, z] = toW(pu, pv);
@@ -2442,13 +2447,15 @@ export function isleAtmosphere(f, warmth, elev) {
     const k = 0.08 + 0.92 * sstep(0.75, 0.25, f);
     winMat.emissiveColor.set(1.0 * k, 0.6 * k, 0.25 * k);
   }
+  castleNight(f); // (and in Hogwarts' windows)
 }
 let sunDiscM = null;
 // (no post-processing out here: the plain picture, as the user prefers it —
 // the old bloom / colour grade / vignette, P, is gone)
 
 // ---------------------------------------------------------------- the map
-let mapCanvas = null;
+let mapCanvas = null,
+  castleFoot = [];
 const MAP_S = 16;
 function bakeMap() {
   const N = Math.round((2 * GE) / MAP_S);
@@ -2538,6 +2545,14 @@ function bakeMap() {
       const [x, y] = px(h.u, h.v);
       ctx.fillRect(x - 1.5, y - 1.5, 3, 3);
     }
+  // Hogwarts' buildings
+  ctx.fillStyle = "#5a5148";
+  for (const f of castleFoot) {
+    ctx.beginPath();
+    f.forEach(([X, Y], i) => (i ? ctx.lineTo(...px(CASTLE.u + X, CASTLE.v + Y)) : ctx.moveTo(...px(CASTLE.u + X, CASTLE.v + Y))));
+    ctx.closePath();
+    ctx.fill();
+  }
   mapCanvas = c;
 }
 const isleToMap = (x, z) => [(x - ISLE.x + GE) / MAP_S, (GE - (z - ISLE.z)) / MAP_S];
@@ -2571,6 +2586,8 @@ function setupSights() {
     SIGHTS.at(-1).market = !!S.market;
   };
   town("Ravensvik");
+  add("Hogwarts", CASTLE.u - 20, CASTLE.v - 40, "The castle on the crag above the Black Lake", 260);
+  add("The Quidditch pitch", CASTLE.u + PITCH.x, CASTLE.v + PITCH.y, "Below the castle, on the way to Fjordheim", 140);
   add("The Giant's Gate", ARCHES[0].u, ARCHES[0].v, "A sea arch — sail or fly under it", 200);
   add("The Ring of Ash", SITES.arena.u, SITES.arena.v, "The old arena on the headland", 120);
   town("Silverby");
@@ -2623,6 +2640,13 @@ export function isleMapData() {
         [x, z] = toW(l.u, l.v - l.b * 0.6);
       labels.push({ x, z, t: isl.name.toUpperCase(), s: "Island", island: true });
     }
+  for (const [t, s, X, Y] of [
+    ["The Black Lake", "Below Hogwarts", 230, -160],
+    ["The Forbidden Forest", "Keep out", -360, 40],
+  ]) {
+    const [x, z] = toW(CASTLE.u + X, CASTLE.v + Y);
+    labels.push({ x, z, t: t.toUpperCase(), s, island: true });
+  }
   const [cx, cz] = toW(VIL.u, VIL.v);
   return {
     canvas: mapCanvas,
@@ -2771,6 +2795,7 @@ export async function buildIsles(progress) {
   await tick();
   await IG.buildIsleGrid((p) => progress(0.02 + 0.4 * p, "Raising the islands"));
   planVillage();
+  for (const pts of castlePaths()) plan.paths.push(pts); // (Hogwarts' tracks: worn ground, on the map)
   progress(0.43, "Growing the forests");
   await tick();
   await buildAttrs((p) => progress(0.43 + 0.07 * p, "Growing the forests"));
@@ -2799,6 +2824,21 @@ export async function buildIsles(progress) {
   await tick();
   const T = textures();
   buildVillage(T);
+  progress(0.82, "Raising Hogwarts");
+  await tick();
+  {
+    const c = buildCastle(root, T, isleGround);
+    castleFoot = c.foot;
+    // (the hut's chimney smokes when you're near the nearest village)
+    let bt = 0,
+      bd = 1e9;
+    plan.towns.forEach((t, i) => {
+      const d = Math.hypot(c.chimney.x - (ISLE.x + t.u), c.chimney.z - (ISLE.z + t.v));
+      if (d < bd) (bd = d), (bt = i);
+    });
+    chimneys.push({ ...c.chimney, t: bt });
+    spawnRowboats(c.moorings);
+  }
   buildFolk(plan.towns, root);
   progress(0.84, "Waking the villagers");
   try {

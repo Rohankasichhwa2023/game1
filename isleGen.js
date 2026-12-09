@@ -21,6 +21,7 @@
 // buildIsleGrid() samples it all once onto an 8 m grid (what you walk and
 // land on, and what the terrain meshes are made from).
 import { setIsleHeight } from "./realm.js";
+import { castleTerrain } from "./castleLayout.js";
 
 export const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
 export const sstep = (a, b, x) => {
@@ -512,6 +513,8 @@ function terraced(u, v) {
       h = lerp(h, target, k);
     }
   }
+  // Hogwarts' crag, its ravine, the pitch's and the hut's shelves
+  h = castleTerrain(u, v, h, natural);
   return h;
 }
 

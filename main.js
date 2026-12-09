@@ -269,7 +269,8 @@ import { loadHero } from "./hero.js";
 import { tameDragon, mountDragon, rideDragon, dismountDragon, dragonRoar, breatheFire, DRAGON_SEAT } from "./dragon.js";
 import { horseNear, mountHorse, rideHorse, dismountHorse, horseNeigh, HORSE_SEAT } from "./horse.js";
 import { broomNear, mountBroom, rideBroom, dismountBroom, setBroomGround, BROOM, BROOM_SEAT } from "./broom.js";
-import { buildCityLine, stationNear, beginRide, rideStep, rideJumped, rideCamera, endRide, updateTrains, trainMapData, onSeaLinePier, seaLinePier } from "./train.js";
+import { TRAIN, buildCityLine, stationNear, beginRide, rideStep, rideJumped, rideCamera, endRide, updateTrains, trainMapData, onSeaLinePier, seaLinePier } from "./train.js";
+import { seaPassage } from "./seaPassage.js";
 import { academy } from "./academy/roomManager.js";
 import { CASTLE, GHF } from "./castleLayout.js";
 import {
@@ -4813,13 +4814,21 @@ function updateTrainRide(dt) {
     // into the mist: across to the other world, behind the fade
     trainJumping = true;
     let across = false;
-    realmJump(r.to, r.to === "isle" ? "across the sea to the castle" : "across the sea to London", () => {
+    const sub = r.to === "isle" ? "across the sea to the castle" : "across the sea to London";
+    // (no loading screen: the passage over open sea plays while the far world is switched in)
+    const cover = seaPassage({
+      toward: r.to === "isle" ? "isle" : "city",
+      night: !!state.night,
+      sub: sub[0].toUpperCase() + sub.slice(1),
+      minMs: TRAIN.passage * 1000,
+    });
+    realmJump(r.to, sub, () => {
       const p = rideJumped();
       if (!p) return;
       across = true;
       pos.set(p.x, p.y, p.z);
       lastPos.copyFrom(pos);
-    }).then((ok) => {
+    }, cover).then((ok) => {
       trainJumping = false;
       // (that world couldn't be built, or has no station: off onto the nearest platform)
       if (!ok || !across) offTrain(endRide());
@@ -8278,14 +8287,19 @@ function setRealm(to) {
 // screen stays up through all the heavy work, so none of it shows as lag.
 // → false if the world couldn't be built (you stay where you were).
 const REALM_NAMES = { him: "THE HIMALAYAS", isle: "THE STORMHOLM ISLES", city: "THE CITY" };
-async function realmJump(to, sub, place) {
+// cover: something to show instead of the fade and the loading screen
+// ({ show(), hide() } — the train's passage over the sea, seaPassage.js)
+async function realmJump(to, sub, place, cover = null) {
   homeBusy = true;
   for (const k in keys) keys[k] = false;
   firing = false;
   aiming = false;
-  fadeEl.classList.add("on");
-  await wait(380);
-  showRealmLoading(REALM_NAMES[to || "city"], "LOADING · " + sub);
+  if (cover) await cover.show();
+  else {
+    fadeEl.classList.add("on");
+    await wait(380);
+    showRealmLoading(REALM_NAMES[to || "city"], "LOADING · " + sub);
+  }
   await wait(60);
   const build = to === "him" ? !himalayaBuilt() : to === "isle" ? !islesBuilt() : false;
   if (build) {
@@ -8297,8 +8311,11 @@ async function realmJump(to, sub, place) {
     } catch (e) {
       releaseMaterials();
       console.error(`${to}: build failed`, e);
-      hideRealmLoading();
-      fadeEl.classList.remove("on");
+      if (cover) await cover.hide();
+      else {
+        hideRealmLoading();
+        fadeEl.classList.remove("on");
+      }
       homeBusy = false;
       toast("THE WAY IS CLOSED<small>That world couldn't be built — see the console</small>", 4000);
       return false;
@@ -8320,9 +8337,12 @@ async function realmJump(to, sub, place) {
   setRealmProgress(1, "");
   // a few real frames behind the screen (the first ones after a switch are the slow ones)
   for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r));
-  hideRealmLoading();
-  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-  fadeEl.classList.remove("on");
+  if (cover) await cover.hide();
+  else {
+    hideRealmLoading();
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    fadeEl.classList.remove("on");
+  }
   homeBusy = false;
   return true;
 }

@@ -25,6 +25,7 @@ BABYLON.Effect.ShadersStore.seaFragmentShader = `
 precision highp float;
 varying vec3 vPos;
 uniform float time;
+uniform vec2 shift; // (where the waves are read from, moved: see shiftWater)
 uniform vec3 camPos;
 uniform vec3 toSun;
 uniform float sunPower;
@@ -41,7 +42,7 @@ vec2 wave(vec2 p, vec2 dir, float freq, float amp, float speed) {
   return dir * (cos(ph) * freq * amp);
 }
 void main() {
-  vec2 p = vPos.xz;
+  vec2 p = vPos.xz + shift;
   vec3 toCam = camPos - vPos;
   float dist = length(toCam);
   float near = clamp(1.0 - dist / 260.0, 0.0, 1.0);       // fine ripples only up close
@@ -73,7 +74,7 @@ const mats = [];
 export function makeWaterMat(name, zOffset = 0) {
   const m = new BABYLON.ShaderMaterial(name, scene, { vertex: "sea", fragment: "sea" }, {
     attributes: ["position"],
-    uniforms: ["world", "viewProjection", "time", "camPos", "toSun", "sunPower", "dayLight", "skyColor", "fogColor", "fogRange", "deepColor", "shallowColor"],
+    uniforms: ["world", "viewProjection", "time", "shift", "camPos", "toSun", "sunPower", "dayLight", "skyColor", "fogColor", "fogRange", "deepColor", "shallowColor"],
   });
   m.zOffset = zOffset;
   m.backFaceCulling = false;
@@ -89,9 +90,21 @@ export function makeWaterMat(name, zOffset = 0) {
   return m;
 }
 let t = 0;
+// The waves read from somewhere else: the Sea Line's train, cruising on a
+// loop of straight track while the far world is built, is carried back
+// along it now and then; the sea's pattern goes with it, so nothing jumps.
+const SHIFT = new BABYLON.Vector2(0, 0);
+export function shiftWater(dx, dz) {
+  SHIFT.x += dx;
+  SHIFT.y += dz;
+}
+export function resetWaterShift() {
+  SHIFT.set(0, 0);
+}
 function update(m) {
   const d = sun.direction;
   m.setFloat("time", t);
+  m.setVector2("shift", SHIFT);
   m.setVector3("toSun", new BABYLON.Vector3(-d.x, -d.y, -d.z).normalize());
   m.setFloat("sunPower", Math.max(0, (sun.intensity - 0.08) / 0.5) * 3.0);
   m.setFloat("dayLight", Math.min(1.1, 0.25 + hemi.intensity));

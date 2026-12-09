@@ -34,7 +34,11 @@ export const TRAIN = {
   platY: 1.25, // m: the platforms (the boathouse jetty's height)
   platLen: 92, // m of platform beside the track, from s = 0
   plat: [1.7, 9.6], // m: the platform's near and far edges, right of the track (facing out to sea)
-  legT: { city: 13, isle: 15 }, // s per leg
+  // On the train ~30 s: a leg out to the mist, the passage across open sea
+  // (seaPassage.js — while the far world is switched in behind it: longer if
+  // that takes longer), a leg in to the far platform, and the hold there.
+  legT: { city: 11, isle: 11 }, // s per leg
+  passage: 6, // s at least, out on the open sea
   accel: 0.35, // the part of a leg spent getting up to speed (or slowing to a stop)
   hold: 1.6, // s at the platform before you get off
 };

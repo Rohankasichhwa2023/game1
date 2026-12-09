@@ -29,12 +29,64 @@ import { placeProp } from "./props.js";
 import { spawnNpcs } from "./npcs.js";
 import { Interactions, makeInteractable } from "./interact.js";
 
+// ---------------------------------------------------------------- daylight
+// Indoor rooms are authored for candlelight. By day the castle's windows let
+// the sun in: the fill light is lifted toward a warm daylight, the room's
+// lights burn a little brighter and its air is clearer (further, paler fog).
+// A room tunes or turns this off with theme.day: { fill, fog, lightK } or
+// theme.day: false. (Outdoor rooms — those with a night: { … } — are lit
+// for the day already.)
+const DAY = {
+  fillColor: "#e6dccb", // the daylight the fill leans toward
+  fillMix: 0.5,
+  groundColor: "#5a4e42",
+  groundMix: 0.45,
+  minIntensity: 0.9, // never dimmer than this by day …
+  boost: 1.9, // … else this many times the authored fill
+  maxIntensity: 1.1,
+  lightK: 1.3, // point lights
+  fogFar: 1.6, // fog starts / ends this much further away
+  fogColor: "#5e544a",
+  fogMix: 0.45,
+};
+const mix = (a, b, t) => {
+  const p = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const x = p(a),
+    y = p(b);
+  return "#" + x.map((v, i) => Math.round(v + (y[i] - v) * t).toString(16).padStart(2, "0")).join("");
+};
+const isHex = (c) => typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c);
+function daylight(th) {
+  if (th.day === false) return th;
+  const o = th.day || {};
+  const out = { ...th };
+  const f = th.fill || {};
+  out.fill = o.fill || {
+    ...f,
+    color: isHex(f.color) ? mix(f.color, DAY.fillColor, DAY.fillMix) : DAY.fillColor,
+    ground: isHex(f.ground) ? mix(f.ground, DAY.groundColor, DAY.groundMix) : DAY.groundColor,
+    intensity: Math.min(DAY.maxIntensity, Math.max(DAY.minIntensity, (f.intensity ?? 0.5) * DAY.boost)),
+  };
+  const lk = o.lightK ?? DAY.lightK;
+  out.lights = (th.lights || []).map((l) => ({ ...l, intensity: (l.intensity ?? 1.2) * lk }));
+  if (o.fog) out.fog = o.fog;
+  // (far fog: a room open to the sky, whose haze is the sky's — left as it is)
+  else if (th.fog && th.fog.end < 200)
+    out.fog = {
+      ...th.fog,
+      start: th.fog.start * DAY.fogFar,
+      end: th.fog.end * DAY.fogFar,
+      color: isHex(th.fog.color) ? mix(th.fog.color, DAY.fogColor, DAY.fogMix) : th.fog.color,
+    };
+  return out;
+}
+
 export function assemble(def, makeCtx, nameOf) {
   const k = new RoomKit(def);
   const inter = new Interactions();
   // (an outdoor room's theme can have a night: { … } of its own)
   const th0 = def.theme || {};
-  const th = k.night && th0.night ? { ...th0, ...th0.night } : th0;
+  const th = th0.night ? (k.night ? { ...th0, ...th0.night } : th0) : k.night ? th0 : daylight(th0);
   const room = { def, k, inter, theme: th, update: null };
   room.ctx = makeCtx(room);
   try {

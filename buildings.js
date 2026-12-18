@@ -11,9 +11,10 @@ import {
   setLift, getLift, terrainH, staticInstance, landSdf,
 } from "./engine.js";
 import { FAC, tileRoofTex, slateRoofTex, zincRoofTex, dormerTex, railingTex } from "./textures.js";
-import { edges, pathAt, roadDist, districtAt, PARIS, reserved, landmarks, WORLD } from "./roads.js";
+import { edges, pathAt, roadDist, districtAt, PARIS, reserved, landmarks, WORLD, bulbMats } from "./roads.js";
 import { LON_CORE, lrand, lrr, lpick } from "./london.js";
 import { planKathmandu, buildKtm, KTM_MAPC } from "./ktmBuild.js";
+import { buildTimesSquare } from "./timesSquare.js";
 
 export const mapBuildings = [];  // minimap: {pts, color}
 export const roofs = [];         // double-jump targets
@@ -110,11 +111,29 @@ function initMats() {
   A.lonPlain = {};
   for (const [k, F] of Object.entries(FAC.lon)) A.lonPlain[k] = makeAcc("lonPlain_" + k, litMat("lonPlainM_" + k, hex(F.style.wall)));
   A.mansionPlain = makeAcc("lonPlainMansion", litMat("lonPlainMansionM", hex(FAC.lonMansion.style.wall)));
-  postFlush.push(() => { for (const m of A.light.meshes) glow.addIncludedOnlyMesh(m); });
+  A.screenFrame = makeAcc("screenFrame", litMat("screenFrameM", hex("#15171a"), 0.3));
+  // LED crowns on the tall towers: plain dark metal by day, lit at night
+  A.crowns = CROWN_COLORS.map((c, i) => {
+    const m = litMat("crownM" + i, hex("#2a2d31"), 0.3);
+    bulbMats.push({ m, day: "#000000", night: c });
+    return makeAcc("crown" + i, m);
+  });
+  postFlush.push(() => {
+    for (const m of A.light.meshes) glow.addIncludedOnlyMesh(m);
+    for (const a of A.crowns) for (const m of a.meshes) glow.addIncludedOnlyMesh(m);
+  });
+}
+const CROWN_COLORS = ["#3f8cff", "#ff3b4e", "#ff4fd0", "#38e8ff", "#f2f6ff", "#4dff9a", "#ffb02e"];
+// A steady 0..1 value per building (from where it stands — not rand(), so the
+// seeded build stream, and with it the city layout, stays as it was).
+function spotHash(k) {
+  const xf = currentXF();
+  const s = Math.sin(xf.cx * 12.9898 + xf.cz * 78.233 + k * 37.719) * 43758.5453;
+  return s - Math.floor(s);
 }
 
 // ---------------------------------------------------------------- templates
-let leafT, waterTowerT, spireT;
+let leafT, waterTowerT, spireT, spireLitT;
 function initTemplates() {
   leafT = BABYLON.MeshBuilder.CreateSphere("leaf", { diameter: 1, segments: 5 }, scene);
   leafT.material = indoor(litMat("leafM", hex("#3f7a3a")));
@@ -145,6 +164,16 @@ function initTemplates() {
   const sp2 = MB.CreateBox("spireBase", { width: 5, height: 3, depth: 5 }, scene);
   sp2.position.y = 1.5;
   spireT = mergedTemplate("spire", [{ mesh: sp1, mat: steel }, { mesh: sp2, mat: steel }]);
+  // lit spires: the same shape, the needle glowing red, blue or white at night
+  spireLitT = ["#ff3040", "#3f7dff", "#eaf2ff"].map((c, i) => {
+    const m = litMat("spireLitM" + i, hex("#c9ccd0"), 0.6);
+    bulbMats.push({ m, day: "#000000", night: c });
+    const a = MB.CreateCylinder("spireLit" + i, { diameterTop: 0.12, diameterBottom: 2.2, height: 24, tessellation: 8 }, scene);
+    a.position.y = 12;
+    const b = MB.CreateBox("spireLitBase" + i, { width: 5, height: 3, depth: 5 }, scene);
+    b.position.y = 1.5;
+    return mergedTemplate("spireLit" + i, [{ mesh: a, mat: m }, { mesh: b, mat: steel }], true);
+  });
 }
 function instanceAt(tpl, lx, ly, lz, rotY = 0, scale = 1) {
   const xf = currentXF();
@@ -457,8 +486,27 @@ function chooseEnterables(START) {
 
 // ---------------------------------------------------------------- builders
 // Facade box: facade on the 4 sides, `top` on the roof, UVs anchored at (x0,y0,z0).
-function fbox(F, x0, y0, z0, x1, y1, z1, top = A.roof) {
-  addBox(x0, y0, z0, x1, y1, z1, (dir) => (dir === "+y" ? top : dir === "-y" ? null : F.out), { x: x0, y: y0, z: z0 });
+// shift: move the window grid by whole cells (a steady amount per building), so
+// each tower shows a different stretch of the big night texture.
+function fbox(F, x0, y0, z0, x1, y1, z1, top = A.roof, shift = false) {
+  let o = { x: x0, y: y0, z: z0 };
+  if (shift) {
+    const { cols, rows, cellW, cellH, night } = F.style, n = night ? night.rep : 1;
+    const k = y0 * 0.731;
+    o = {
+      x: x0 - Math.floor(spotHash(1 + k) * cols * n) * cellW,
+      y: y0 - Math.floor(spotHash(2 + k) * rows * n) * cellH,
+      z: z0 - Math.floor(spotHash(3 + k) * cols * n) * cellW,
+    };
+  }
+  addBox(x0, y0, z0, x1, y1, z1, (dir) => (dir === "+y" ? top : dir === "-y" ? null : F.out), o);
+}
+// A lit band round the top of a tower (sides only), sometimes a second below it.
+function crown(hw, hd, y, tall) {
+  const acc = A.crowns[Math.floor(spotHash(7) * A.crowns.length)];
+  const side = (d) => (d === "+y" || d === "-y" ? null : acc);
+  addBox(-hw - 0.22, y - 0.7, -hd - 0.22, hw + 0.22, y, hd + 0.22, side);
+  if (tall) addBox(-hw - 0.22, y - 4.4, -hd - 0.22, hw + 0.22, y - 3.9, hd + 0.22, side);
 }
 
 function buildTower(sp) {
@@ -467,9 +515,10 @@ function buildTower(sp) {
   const base = sp.shop ? 4.5 : 0;
   const h = base + Math.max(2, Math.round((sp.h - base) / ch)) * ch;
   if (sp.shop) fbox(FAC.shopCity, -hw, 0, -hd, hw, base, hd, null);
-  fbox(F, -hw, base, -hd, hw, h, hd);
+  fbox(F, -hw, base, -hd, hw, h, hd, A.roof, true);
   addSolid(-hw, 0, -hd, hw, h + 0.55, hd);
   const brickish = sp.type === "brick" || sp.type === "beige";
+  if (!brickish && h > 60 && spotHash(5) < 0.5) crown(hw, hd, h, h > 110);
   if (brickish) addBox(-hw - 0.35, h - 0.2, -hd - 0.35, hw + 0.35, h + 0.55, hd + 0.35, A.cornice);
   else addBox(-hw - 0.15, h, -hd - 0.15, hw + 0.15, h + 0.55, hd + 0.15, A.roof);
   const top = h + 0.55, mechs = [];
@@ -506,14 +555,17 @@ function buildDeco(sp) {
     td = Math.max(cw, Math.floor((hd * 2 * ins) / cw / 2) * cw);
     if (i === 0 && sp.shop) {
       fbox(FAC.shopCity, -tw, 0, -td, tw, 4.5, td, null);
-      fbox(F, -tw, 4.5, -td, tw, th, td);
-    } else fbox(F, -tw, y, -td, tw, y + th, td);
+      fbox(F, -tw, 4.5, -td, tw, th, td, A.roof, true);
+    } else fbox(F, -tw, y, -td, tw, y + th, td, A.roof, true);
     addSolid(-tw, y, -td, tw, y + th + 0.45, td);
     addBox(-tw - 0.3, y + th, -td - 0.3, tw + 0.3, y + th + 0.45, td + 0.3, A.cornice);
     y += th;
-    if (i === 0) firstTop = y + 0.45;
+    if (i === 0) { firstTop = y + 0.45; sp.front = { hw: tw, hd: td, h: y }; }
   });
-  if (H > 110) instanceAt(spireT, 0, y + 0.45, 0, 0, clamp(H / 170, 0.8, 1.5));
+  if (H > 110) {
+    const lit = spotHash(6) < 0.7;
+    instanceAt(lit ? spireLitT[Math.floor(spotHash(8) * spireLitT.length)] : spireT, 0, y + 0.45, 0, 0, clamp(H / 170, 0.8, 1.5));
+  }
   sp.h = y;
   roofs.push({ xf: sp.xf, hw, hd, lhw: hw - 1.2, lhd: hd - 1.2, top: firstTop, mechs: [], landing: { x: -hw + 2.2, z: -hd + 1.6 } });
 }
@@ -987,61 +1039,29 @@ function buildEnterable(sp) {
 }
 
 // ---------------------------------------------------------------- billboards
-const ADS = [
-  { t: "NOVA COLA", s: "Taste the spark", c: ["#d4142a", "#ffffff", "#ffcf3a"] },
-  { t: "ZENITH X", s: "The phone that thinks ahead", c: ["#101820", "#7cf0ff", "#ffffff"] },
-  { t: "BROADWAY NIGHTS", s: "Now playing · 8 PM", c: ["#3a0b52", "#ffd447", "#ff5fa2"] },
-  { t: "SKYLINE AIR", s: "Fly further for less", c: ["#0b4ea2", "#ffffff", "#9fd3ff"] },
-  { t: "ORBIT BURGER", s: "Out of this world", c: ["#ff8c1a", "#2b1300", "#fff2c2"] },
-  { t: "LUMEN", s: "Watches for the bold", c: ["#121212", "#e8c46a", "#ffffff"] },
-  { t: "METRO BANK", s: "Your city. Your money.", c: ["#0f6b3f", "#ffffff", "#bff5d6"] },
-  { t: "AURORA", s: "Eau de parfum", c: ["#f3c6d7", "#4a1630", "#ffffff"] },
-];
-export function drawAd(b, frame) {
-  const ctx = b.tex.getContext(), W = 512, H = 288, [c0, c1, c2] = b.ad.c;
-  const g = ctx.createLinearGradient(0, 0, W, H);
-  g.addColorStop(0, c0); g.addColorStop(1, frame % 2 ? c2 : c0);
-  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-  ctx.strokeStyle = c2; ctx.lineWidth = 10; ctx.strokeRect(8, 8, W - 16, H - 16);
-  ctx.fillStyle = frame % 3 === 2 ? c2 : c1;
-  ctx.textAlign = "center"; ctx.textBaseline = "middle";
-  ctx.font = "900 70px Impact, Arial Black, sans-serif";
-  ctx.fillText(b.ad.t, W / 2, H * 0.42);
-  ctx.font = "600 30px Segoe UI, Arial, sans-serif";
-  ctx.fillStyle = frame % 2 ? c1 : c2;
-  ctx.fillText(b.ad.s, W / 2, H * 0.72);
-  for (let i = 0; i < 6; i++) {
-    ctx.fillStyle = (i + frame) % 2 ? c2 : c1;
-    ctx.beginPath(); ctx.arc(40 + i * 86, H - 26, 6, 0, Math.PI * 2); ctx.fill();
-  }
-  b.tex.update();
-}
+// Broadway plaza's screens, signs and tickers (timesSquare.js). The old
+// one-texture-per-billboard signs are gone, but the seeded rand() calls they
+// made are still made, so the rest of the city is laid out exactly as before.
 function buildBillboards() {
   const ts = landmarks.times;
-  let ai = 0;
+  let n = 0;
   for (const sp of specs) {
-    if (billboards.length >= 18) break;
+    if (n >= 18) break;
     if (sp.district !== "city" || sp.enter || sp.cat === "brown" || sp.h < 24) continue;
     if (Math.hypot(sp.xf.cx - ts.x, sp.xf.cz - ts.z) > 95) continue;
     const bw = Math.min(sp.hw * 1.6, 16), bh = bw * 0.56;
-    const y = rr(9, Math.max(9.5, Math.min(sp.h - bh - 2, 24)));
-    const lx = rr(-sp.hw + bw / 2 + 0.3, sp.hw - bw / 2 - 0.3);
-    const [wx, wz] = xfp(sp.xf, lx, -sp.hd - 0.3);
-    const tex = new BABYLON.DynamicTexture("ad", { width: 512, height: 288 }, scene, true);
-    const m = new BABYLON.StandardMaterial("adM", scene);
-    m.disableLighting = true; m.emissiveTexture = tex; m.diffuseTexture = tex;
-    const p = BABYLON.MeshBuilder.CreatePlane("billboard", { width: bw, height: bh }, scene);
-    p.material = m; p.position.set(wx, y + bh / 2, wz); p.rotation.y = sp.xf.yaw;
-    p.freezeWorldMatrix();
-    glow.addIncludedOnlyMesh(p);
-    const b = { tex, ad: ADS[ai++ % ADS.length], frame: 0, x: wx, z: wz };
-    drawAd(b, 0);
-    billboards.push(b);
-    // frame + backing box
-    setXF(sp.xf);
-    addBox(lx - bw / 2 - 0.25, y - 0.25, -sp.hd - 0.28, lx + bw / 2 + 0.25, y + bh + 0.25, -sp.hd, A.ridge);
-    clearXF();
+    rr(9, Math.max(9.5, Math.min(sp.h - bh - 2, 24)));
+    rr(-sp.hw + bw / 2 + 0.3, sp.hw - bw / 2 - 0.3);
+    n++;
   }
+  const list = [];
+  for (const sp of specs) {
+    if (sp.district !== "city" || !(sp.enter || sp.cat === "tower" || sp.cat === "deco")) continue;
+    if (Math.hypot(sp.xf.cx - ts.x, sp.xf.cz - ts.z) > 105) continue;
+    const f = sp.front || sp;
+    list.push({ xf: sp.xf, hw: f.hw, hd: f.hd, h: f.h ?? sp.h, lift: sp.lift || 0 });
+  }
+  buildTimesSquare(ts, list, A.screenFrame);
 }
 
 // ---------------------------------------------------------------- build everything
@@ -1051,6 +1071,7 @@ export function buildBuildings() {
     // on a hillside a building stands at the height of the street in front of it
     const [fx, fz] = xfp(sp.xf, 0, -sp.hd);
     const lift = terrainH(fx, fz);
+    sp.lift = lift;
     setLift(lift);
     setXF(sp.xf);
     if (sp.enter) buildEnterable(sp);

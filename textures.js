@@ -8,8 +8,78 @@ const LIT = ["#ffd27a", "#ffe3a3", "#f6c66a", "#fff0c8", "#ffcf8a"];
 const SKYC = ["#cfe6f6", "#c6e0f3", "#d6ebf8"];
 const NAVY = ["#0e1724", "#111b2a", "#0b1420"];
 
+// ---------------------------------------------------------------- Midtown at night
+// Facades with a `night` style get a much bigger night texture (rep × rep
+// tiles' worth of windows), painted in zones: a block of floors on one stretch
+// of wall shares a lighting theme, so a skyline reads as many differently lit
+// buildings (warm flats, cool-white office floors, blue / pink / green LED
+// glass) instead of one warm pattern repeated on every tower.
+const THEMES = {
+  warm: { lit: LIT, p: 0.45 },
+  white: { lit: ["#f4f7ff", "#e4edff", "#d8e6ff", "#fffaf0"], p: 0.55, floors: true },
+  glassy: { lit: ["#cfeaff", "#ffffff", "#e6f4ff", "#bfe0ff"], p: 0.75, floors: true, tint: "#0d1a2c" },
+  blue: { lit: ["#4fb4ff", "#6fd0ff", "#3a8cff", "#a6e4ff"], p: 0.55, tint: "#061a44" },
+  pink: { lit: ["#ff5fc8", "#e86bff", "#ff8ad8", "#c48bff"], p: 0.5, tint: "#33083a" },
+  green: { lit: ["#5dffbf", "#7dffd8", "#3ff0a0"], p: 0.5, tint: "#042e22" },
+  amber: { lit: ["#ffb347", "#ff9a3d", "#ffc766"], p: 0.55, floors: true },
+  red: { lit: ["#ff4a4a", "#ff6a5a", "#ff8a6a"], p: 0.45, tint: "#2e0606" },
+};
+const TOWER_MIX = [["warm", 34], ["white", 18], ["glassy", 10], ["blue", 12], ["pink", 9], ["green", 5], ["amber", 8], ["red", 4]];
+const DECO_MIX = [["warm", 40], ["amber", 20], ["white", 22], ["glassy", 8], ["blue", 5], ["pink", 5]];
+const HOME_MIX = [["warm", 62], ["white", 14], ["amber", 10], ["blue", 8], ["pink", 6]];
+
+// Own RNG for the themed night paint: the shared seeded rand() stream must stay
+// exactly as it was (the whole city layout is drawn from it after this).
+function nightRng(name) {
+  let a = 0;
+  for (const ch of name) a = (Math.imul(a, 31) + ch.charCodeAt(0)) | 0;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const withAlpha = (h, a) =>
+  `rgba(${parseInt(h.slice(1, 3), 16)},${parseInt(h.slice(3, 5), 16)},${parseInt(h.slice(5, 7), 16)},${a.toFixed(2)})`;
+
+let nightCell = null; // while a themed night texture is painted: the next window's colour
+function paintThemedNight(name, style) {
+  const { rep, mix } = style.night;
+  return (ctx, S) => {
+    const R = nightRng(name);
+    const rpick = (a) => a[Math.floor(R() * a.length)];
+    const total = mix.reduce((s, m) => s + m[1], 0);
+    const theme = () => {
+      let x = R() * total;
+      for (const [k, w] of mix) if ((x -= w) < 0) return THEMES[k];
+      return THEMES.warm;
+    };
+    const cols = style.cols * rep, rows = style.rows * rep, cw = S / cols, ch = S / rows;
+    style.bg(ctx, S, "night", cw, ch);
+    for (let c0 = 0; c0 < cols; c0 += style.cols) {
+      for (let r0 = 0; r0 < rows; ) {
+        const zh = Math.min(rows - r0, 4 + Math.floor(R() * 10));
+        const th = theme();
+        if (th.tint) fill(ctx, th.tint, c0 * cw, r0 * ch, style.cols * cw, zh * ch);
+        for (let r = r0; r < r0 + zh; r++) {
+          // office themes light whole floors at a time; the rest window by window
+          const p = th.floors ? (R() < 0.6 ? 0.9 : 0.08) : th.p;
+          nightCell = () => (R() < p ? withAlpha(rpick(th.lit), 0.55 + 0.45 * R()) : "#05070c");
+          for (let c = c0; c < c0 + style.cols; c++)
+            style.cell(ctx, c * cw, r * ch, cw, ch, "night", c % style.cols, r % style.rows);
+        }
+        r0 += zh;
+      }
+    }
+    nightCell = null;
+    if (style.post) style.post(ctx, S, "night", cw, ch);
+  };
+}
+
 // Window glass colour for a draw mode.
 function glass(mode, dayList, litP = 0.34) {
+  if (mode === "night" && nightCell) return nightCell();
   if (mode === "day") return pick(dayList);
   if (mode === "night") return rand() < litP ? pick(LIT) : "#060a10";
   if (mode === "inner") return pick(SKYC);
@@ -35,9 +105,21 @@ function makeFacade(name, style, withInner = false) {
   };
   const SZ = style.size || 512;
   const tex = canvasTex(name, SZ, paint("day"));
-  const nightTex = canvasTex(name + "N", SZ, paint("night"));
+  let nightTex;
+  if (style.night) {
+    // the old night paint still runs (into a throwaway canvas) so the shared
+    // rand() stream advances exactly as before
+    const scratch = document.createElement("canvas");
+    scratch.width = scratch.height = SZ;
+    paint("night")(scratch.getContext("2d"), SZ);
+    nightTex = canvasTex(name + "N", Math.min(1024, SZ * style.night.rep), paintThemedNight(name, style));
+    nightTex.uScale = nightTex.vScale = 1 / style.night.rep; // one night image spans rep × rep tiles
+  } else nightTex = canvasTex(name + "N", SZ, paint("night"));
   const mat = new BABYLON.StandardMaterial(name + "M", scene);
   mat.diffuseTexture = tex;
+  // lit windows keep their own colour (otherwise the emissive is multiplied by
+  // the dark day glass and every window comes out the same dull yellow)
+  if (style.night) mat.useEmissiveAsIllumination = true;
   const sp = style.spec ?? 0.04;
   mat.specularColor = new C3(sp, sp, sp);
   mat.specularPower = 48;
@@ -61,6 +143,7 @@ export const FAC = {};
 export function createFacades() {
   // ---------------- New York ----------------
   FAC.glass = makeFacade("glass", {
+    night: { rep: 3, mix: TOWER_MIX },
     cols: 8, rows: 8, cellW: 2.4, cellH: 3.4, spec: 0.18,
     bg: (ctx, S, m) => fill(ctx, bg(m, "#6a7075"), 0, 0, S, S),
     cell(ctx, x, y, cw, ch, m) {
@@ -74,6 +157,7 @@ export function createFacades() {
   }, true);
 
   FAC.office = makeFacade("office", {
+    night: { rep: 3, mix: TOWER_MIX },
     cols: 6, rows: 8, cellW: 3.2, cellH: 3.6, spec: 0.08,
     bg: (ctx, S, m) => fill(ctx, bg(m, "#8f8e88"), 0, 0, S, S),
     cell(ctx, x, y, cw, ch, m) {
@@ -84,6 +168,7 @@ export function createFacades() {
 
   // Pre-war brick with black fire escapes zig-zagging down the middle bay.
   FAC.brick = makeFacade("brick", {
+    night: { rep: 3, mix: HOME_MIX },
     cols: 8, rows: 6, cellW: 2.2, cellH: 3.2, spec: 0.03,
     bg(ctx, S, m, cw) {
       fill(ctx, bg(m, "#6e4636"), 0, 0, S, S);
@@ -120,6 +205,7 @@ export function createFacades() {
   }, true);
 
   FAC.beige = makeFacade("beige", {
+    night: { rep: 3, mix: HOME_MIX },
     cols: 6, rows: 6, cellW: 3, cellH: 3.4, spec: 0.03,
     bg: (ctx, S, m) => fill(ctx, bg(m, "#b9ad97"), 0, 0, S, S),
     cell(ctx, x, y, cw, ch, m) {
@@ -129,6 +215,7 @@ export function createFacades() {
 
   // Art Deco limestone: strong vertical piers, recessed spandrels.
   FAC.deco = makeFacade("deco", {
+    night: { rep: 3, mix: DECO_MIX },
     cols: 6, rows: 8, cellW: 2.6, cellH: 3.5, spec: 0.05,
     bg(ctx, S, m, cw, ch) {
       fill(ctx, bg(m, "#cdbfa3"), 0, 0, S, S);

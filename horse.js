@@ -23,6 +23,7 @@
 // at you, wandering a few steps; gunfire sends them galloping off. Walk up
 // beside one and press E to ride (main.js: vehicle kind "horse").
 import { scene, angDiff, addSolidR, removeSolid, query, circleHit, pushOut } from "./engine.js";
+import { pushCircle } from "./isleObstacles.js";
 import { isleRawH } from "./realm.js";
 import { importGlb } from "./hero.js";
 import * as sfx from "./sound.js";
@@ -347,6 +348,14 @@ function collide(d, p) {
           p.z += _c.z - oz;
           hit += Math.hypot(_c.x - ox, _c.z - oz);
         }
+      }
+      // trees and boulders (trunks: it walks under the branches)
+      const ox = _c.x,
+        oz = _c.z;
+      if (pushCircle(_c, r, clear, d.y + 1.9)) {
+        p.x += _c.x - ox;
+        p.z += _c.z - oz;
+        hit += Math.hypot(_c.x - ox, _c.z - oz);
       }
     }
   return hit;

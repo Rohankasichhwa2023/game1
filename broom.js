@@ -15,6 +15,7 @@
 // Unlike the dragon it is small enough to fly round the castle, so it runs
 // into walls (pushed out of solids, losing speed) and skims rooftops.
 import { scene, angDiff, query, circleHit, pushOut } from "./engine.js";
+import { pushCircle } from "./isleObstacles.js";
 import { ISLE, isleRawH } from "./realm.js";
 import { gatePast } from "./isleGen.js";
 import { CASTLE, GHF, ghToLocal, PITCH, HUT } from "./castleLayout.js";
@@ -213,6 +214,7 @@ function moveThrough(b, dx, dz) {
         oz = _c.z;
       if (pushOut(s, _c, r)) hit += Math.hypot(_c.x - ox, _c.z - oz);
     }
+    hit += pushCircle(_c, r, b.y - 0.1, b.y + 1.0); // (tree trunks and boulders, out on the isles)
     b.x = _c.x;
     b.z = _c.z;
   }

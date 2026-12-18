@@ -46,6 +46,7 @@ import { buildIsleLine, trainMapData } from "./train.js";
 import { buildAcademyGate, updateAcademyGate, gateWorld, GATE } from "./academyGate.js";
 import { CASTLE, PITCH, castleClear, castleForest, castlePaths } from "./castleLayout.js";
 import { buildCastle, castleNight } from "./castle.js";
+import { setObstacles } from "./isleObstacles.js";
 
 const { GS, GE, gAt, isleGround, isleSmooth, isleNy, riverNear, riverPaths, PEAKS, ISLANDS, FJORDS, CANYON, ARCHES, SITES, perlin, fbm, sstep } = IG;
 const MB = BABYLON.MeshBuilder;
@@ -430,6 +431,56 @@ function attrBil(A, u, v) {
 
 // ---------------------------------------------------------------- the islands' height texture (for the sea's foam and the mist)
 let hTex = null;
+// ---------------------------------------------------------------- the deep woods
+// A few stretches of forest (and the Forbidden Forest by the castle) grow far
+// thicker than the rest: tall pines a few metres apart, and a mist that closes
+// in once you're among them — easy to lose your way in. Picked from the forest
+// map (the most thickly wooded spots well away from the towns), so no paths
+// or villages are swallowed. (Their own RNG: the rest of the isles come out
+// exactly as before.)
+const deepWoods = [];
+function pickDeepWoods() {
+  // (the thickest forest first; if that gives too few, settle for thinner)
+  for (const need of [0.35, 0.25, 0.15]) {
+    pickDeepWoodsAt(need);
+    if (deepWoods.length >= 4) return;
+  }
+}
+function pickDeepWoodsAt(need) {
+  const cands = [];
+  for (let v = -GE + 700; v < GE - 700; v += 160)
+    for (let u = -GE + 700; u < GE - 700; u += 160) {
+      let sum = 0, lo = 1;
+      for (const [du, dv] of [[0, 0], [250, 0], [-250, 0], [0, 250], [0, -250], [180, 180], [-180, 180], [180, -180], [-180, -180]]) {
+        const f = attrBil(aFor, u + du, v + dv) / 255;
+        sum += f;
+        lo = Math.min(lo, f);
+      }
+      if (lo < need) continue;
+      if (SETS.some((S) => Math.hypot(u - S.u, v - S.v) < S.r + 450)) continue;
+      if (Math.hypot(u - CASTLE.u, v - CASTLE.v) < 1300) continue; // (the Forbidden Forest is its own)
+      cands.push({ u, v, sc: sum / 9 });
+    }
+  cands.sort((a, b) => b.sc - a.sc);
+  for (const c of cands) {
+    if (deepWoods.length >= 4) break;
+    if (deepWoods.some((w) => Math.hypot(w.u - c.u, w.v - c.v) < 1600)) continue;
+    deepWoods.push({ u: c.u, v: c.v, r: 400 });
+  }
+}
+// how deep in the deep woods (u, v) is: 0 … 1
+function deepK(u, v) {
+  let k = 0;
+  for (const w of deepWoods) {
+    const d = Math.hypot(u - w.u, v - w.v);
+    if (d < w.r) k = Math.max(k, sstep(w.r, w.r * 0.65, d));
+  }
+  if (Math.abs(u - CASTLE.u) < 800 && Math.abs(v - CASTLE.v) < 800) k = Math.max(k, sstep(0.45, 0.8, castleForest(u, v)));
+  return k;
+}
+let dseed = 90127;
+const DR = () => (dseed = (dseed * 16807) % 2147483647) / 2147483647;
+
 const HT = AN; // one texel every 16 m
 function buildHeightTex() {
   const d = new Uint8Array(HT * HT * 4);
@@ -1744,16 +1795,29 @@ async function placeVegetation(progress) {
   // (a chunk's lists; u, v always fall in the chunk being filled)
   let cur = null;
   const cellOf = () => cur;
-  const push = (arr, x, y, z, w, h, yaw) => {
+  const push = (arr, x, y, z, w, h, yaw, rnd = R) => {
     sc.set(w, h, w);
-    BABYLON.Quaternion.RotationYawPitchRollToRef(yaw, (R() - 0.5) * 0.06, (R() - 0.5) * 0.06, q);
+    BABYLON.Quaternion.RotationYawPitchRollToRef(yaw, (rnd() - 0.5) * 0.06, (rnd() - 0.5) * 0.06, q);
     tr.set(x, y, z);
     BABYLON.Matrix.ComposeToRef(sc, q, tr, M4);
     for (let i = 0; i < 16; i++) arr.push(M4.m[i]);
   };
+  // every tree and big boulder, for isleObstacles.js (trunk radius, crown
+  // radius, base and top)
+  const ob = { x: [], z: [], rt: [], rc: [], y0: [], y1: [] };
+  const obstacle = (x, z, rt, rc, y0, y1) => {
+    ob.x.push(x); ob.z.push(z); ob.rt.push(rt); ob.rc.push(rc); ob.y0.push(y0); ob.y1.push(y1);
+  };
+  const pine = (c, x, y, z, H, rnd = R) => {
+    const w = H * (rnd === R ? rr(0.85, 1.1) : 0.85 + rnd() * 0.25);
+    push(c.pine, x, y, z, w, H, rnd() * 6.28, rnd);
+    obstacle(x, z, Math.max(0.3, 0.028 * w), 0.2 * w, y - 1, y + H);
+  };
   let n = 0,
+    deep = 0,
     last = performance.now();
-  const SP = 9.5;
+  const SP = 9.5,
+    DSP = 5.2;
   for (const ch of chunks) {
     if (ch.hi < 3) continue;
     cur = ch.trees = { pine: [], birch: [], rock: [] };
@@ -1772,13 +1836,41 @@ async function placeVegetation(progress) {
         const [x, z] = toW(pu, pv);
         const birch = R() < sstep(170, 40, h) * 0.6 + 0.06;
         const c = cellOf(pu, pv);
-        if (birch) push(c.birch, x, h - 0.2, z, rr(6.5, 9.5), rr(8, 13), R() * 6.28);
-        else {
+        if (birch) {
+          const w = rr(6.5, 9.5), H = rr(8, 13);
+          push(c.birch, x, h - 0.2, z, w, H, R() * 6.28);
+          obstacle(x, z, 0.25, 0.2 * w, h - 1, h - 0.2 + 0.85 * H);
+        } else {
           const H = rr(9, 19) * (1 - 0.35 * sstep(250, 430, h));
-          push(c.pine, x, h - 0.3, z, H * rr(0.85, 1.1), H, R() * 6.28);
+          // (same R() calls, same order, as before: the isles come out the same)
+          const w = H * rr(0.85, 1.1);
+          push(c.pine, x, h - 0.3, z, w, H, R() * 6.28);
+          obstacle(x, z, Math.max(0.3, 0.028 * w), 0.2 * w, h - 1.3, h - 0.3 + H);
         }
         n++;
       }
+    // the deep woods: many more trees, mostly tall pines, a few metres apart
+    const dHit = deepWoods.some((w) => Math.max(Math.abs(w.u - (ch.u0 + CH / 2)), Math.abs(w.v - (ch.v0 + CH / 2))) < CH / 2 + w.r) ||
+      (Math.abs(CASTLE.u - (ch.u0 + CH / 2)) < CH / 2 + 800 && Math.abs(CASTLE.v - (ch.v0 + CH / 2)) < CH / 2 + 800);
+    if (dHit)
+      for (let v = ch.v0; v < ch.v0 + CH; v += DSP)
+        for (let u = ch.u0; u < ch.u0 + CH; u += DSP) {
+          const pu = u + DR() * DSP,
+            pv = v + DR() * DSP;
+          const dk = deepK(pu, pv);
+          if (dk <= 0 || DR() > dk * 0.85) continue;
+          if (attrBil(aFor, pu, pv) / 255 < 0.25) continue;
+          const h = isleGround(pu, pv);
+          if (h < 3 || h > 400 || castleClear(pu, pv) || dirtK(pu, pv) > 0.15) continue;
+          if (isleNy(pu, pv) < 0.8 || nearTown(pu, pv).d < 40) continue;
+          const [x, z] = toW(pu, pv);
+          if (DR() < 0.12) {
+            const w = 6.5 + DR() * 3, H = 9 + DR() * 5;
+            push(cellOf().birch, x, h - 0.2, z, w, H, DR() * 6.28, DR);
+            obstacle(x, z, 0.25, 0.2 * w, h - 1, h - 0.2 + 0.85 * H);
+          } else pine(cellOf(), x, h - 0.3, z, (14 + DR() * 10) * (1 - 0.35 * sstep(250, 430, h)), DR);
+          deep++;
+        }
     // boulders: on the steeper ground, the beaches and scattered in the meadows
     for (let v = ch.v0; v < ch.v0 + CH; v += 24)
       for (let u = ch.u0; u < ch.u0 + CH; u += 24) {
@@ -1798,6 +1890,8 @@ async function placeVegetation(progress) {
         BABYLON.Matrix.ComposeToRef(sc, q, tr, M4);
         const c = cellOf(pu, pv);
         for (let i = 0; i < 16; i++) c.rock.push(M4.m[i]);
+        // (anything bigger than a step is in the way)
+        if (s > 1.1) obstacle(x, z, 0.8 * Math.max(sc.x, sc.z), 0.8 * Math.max(sc.x, sc.z), h - 2, h + sc.y * 0.6);
       }
     if (performance.now() - last > 50) {
       progress(chunks.indexOf(ch) / chunks.length);
@@ -1840,7 +1934,9 @@ async function placeVegetation(progress) {
     t.pine = t.birch = t.rock = null; // (each level has its own copy now)
     t.pines[1] = t.pines[2] = t.pines[3] = t.birches[1] = t.birches[2] = t.birches[3] = null; // (and those are on the GPU)
   }
-  return n;
+  const no = setObstacles(ob, [ISLE.x - GE, ISLE.z - GE, 2 * GE]);
+  console.log(`Isles: ${n} trees + ${deep} in the deep woods (${deepWoods.length} woods + the Forbidden Forest); ${no} obstacles`);
+  return n + deep;
 }
 // The terrain is drawn coarser further off (8 / 16 / 32 / 40 m cells), and a
 // coarse mesh sits metres above the true ground in the hollows and below it
@@ -2430,6 +2526,10 @@ export function isleAtmosphere(f, warmth, elev) {
   const vk = state.viewK ?? 1;
   scene.fogStart = (220 + 380 * f) * vk * (1 - 0.6 * s);
   scene.fogEnd = (3800 + 2600 * f) * vk * (1 - 0.55 * s);
+  // (the plain values: updateIsles closes them in while you're in the deep woods)
+  atmo.fogS = scene.fogStart;
+  atmo.fogE = scene.fogEnd;
+  atmo.fogC = hor;
   // softer, cooler light under the overcast; a warm low sun at either end of the day
   hemi.intensity *= 0.95 - 0.25 * s;
   hemi.diffuse = L3([hemi.diffuse.r, hemi.diffuse.g, hemi.diffuse.b], [0.75, 0.82, 0.92], 0.35 + 0.4 * s);
@@ -2809,6 +2909,7 @@ export async function buildIsles(progress) {
   progress(0.43, "Growing the forests");
   await tick();
   await buildAttrs((p) => progress(0.43 + 0.07 * p, "Growing the forests"));
+  pickDeepWoods();
   buildHeightTex();
   makeMaterials();
   progress(0.5, "Carving the fjords");
@@ -2937,7 +3038,8 @@ export function isleScare(x, z, r) {
 }
 
 // ---------------------------------------------------------------- per frame
-let t0 = 0;
+let t0 = 0,
+  woodsK = 0;
 // → how deep in cloud the camera is (0 … 1)
 export function updateIsles(dt, cam) {
   if (!built || !active) return 0;
@@ -2950,6 +3052,21 @@ export function updateIsles(dt, cam) {
   }
   storm += (stormTo - storm) * (1 - Math.exp(-dt / 12));
   updateChunks(p, dt);
+  // in the deep woods (and down among the trees) the mist closes in
+  {
+    const u = p.x - ISLE.x, v = p.z - ISLE.z;
+    const low = sstep(70, 25, p.y - Math.max(0, isleGround(u, v)));
+    const want = low > 0 ? deepK(u, v) * low : 0;
+    woodsK += (want - woodsK) * Math.min(1, dt * 0.35); // (it creeps in as you go deeper)
+    if (atmo.fogE) {
+      const k = woodsK;
+      // (deep in: clear for a few metres, gone by ~150-200 m)
+      scene.fogStart = atmo.fogS * (1 - 0.99 * k);
+      scene.fogEnd = atmo.fogE * (1 - 0.972 * k);
+      const c = atmo.fogC;
+      scene.fogColor = L3([c.r, c.g, c.b], [c.r * 0.55, c.g * 0.62, c.b * 0.56], k);
+    }
+  }
   // the sea follows you
   seaMesh.position.x = Math.round(p.x / 100) * 100;
   seaMesh.position.z = Math.round(p.z / 100) * 100;

@@ -69,8 +69,6 @@ import {
   mapBuildings,
   roofs,
   enterables,
-  billboards,
-  drawAd,
   postFlush,
   homes,
   pulseHomeMarkers,
@@ -157,6 +155,7 @@ import {
 // gunfire and explosions frighten people: the town's, and out in the isles the villagers
 function scare(x, z, r) {
   pedScare(x, z, r);
+  plazaScare(x, z, r);
   isleScare(x, z, r);
 }
 import { TERRAIN_BOX } from "./terrain.js";
@@ -202,6 +201,9 @@ import {
   showParts,
 } from "./people.js";
 import { loadCrowd, updateCrowd, cycleCrowd, crowdStatus } from "./crowd.js";
+import { spawnPlazaCrowd, updatePlazaCrowd, plazaScare, plazaCrowdStatus } from "./plazaCrowd.js";
+import { updateTimesSquare } from "./timesSquare.js";
+import { pushCircle as pushOffTrees } from "./isleObstacles.js";
 import * as sfx from "./sound.js";
 import {
   buildAirport,
@@ -509,6 +511,7 @@ spawnPlanes();
 spawnTraffic();
 await loadStep(91, "People");
 spawnPeds(3000);
+spawnPlazaCrowd(landmarks.times); // Broadway plaza's crowd (its own cheap, instanced system)
 spawnDistrictPeds("kathmandu", 200); // Kathmandu's busy lanes (dormant while you're elsewhere)
 await loadStep(95, "The story");
 spawnCharacters();
@@ -739,7 +742,7 @@ const villainLoading = loadVillain(scene, {
   spark: (x, y, z, size, life) => spark(new V3(x, y, z), size, life),
   shake: (a) => (shake = Math.max(shake, a)),
 }).catch((e) => console.error("Couldn't load the Gatekeeper:", e));
-setPerfNote(crowdStatus);
+setPerfNote(() => [crowdStatus(), plazaCrowdStatus()].filter(Boolean).join("\n"));
 const blobTex = radialTex("blob", [
   [0, "rgba(0,0,0,0.5)"],
   [0.6, "rgba(0,0,0,0.25)"],
@@ -1521,6 +1524,8 @@ function collideHoriz(p) {
     if (b.maxY <= p.y + STEP || b.minY >= p.y + HEIGHT - 0.05) continue;
     pushOut(b, p, RADIUS);
   }
+  // the isles' trees and boulders (isleObstacles.js: finds nothing elsewhere)
+  if (realm === "isle") pushOffTrees(p, RADIUS, p.y + STEP, p.y + HEIGHT - 0.05);
 }
 function inEnterable(e, x, z) {
   const [lx, lz] = xfl(e.xf, x, z);
@@ -7420,14 +7425,9 @@ function updateHud(dt) {
   }
   setHud("prompt", promptEl, pr);
 }
-let adTimer = 0;
+// Broadway plaza's screens and tickers (timesSquare.js)
 function animateBillboards(dt) {
-  adTimer -= dt;
-  if (adTimer > 0 || !billboards.length) return;
-  adTimer = 0.6;
-  const b = billboards[Math.floor(rand() * billboards.length)];
-  b.frame++;
-  drawAd(b, b.frame);
+  updateTimesSquare(dt, camera.position);
 }
 
 // ---------------------------------------------------------------- minimap
@@ -8008,6 +8008,7 @@ function toggleBigMap(force) {
 // ---------------------------------------------------------------- start + debug params
 // ?night=1  ?time=<hours>  ?ride=car|bike  ?b=<enterable>&f=<floor>  ?jump=1  ?at=x,z,yaw  ?pitch= ?dist=
 window.__city = {
+  plaza: landmarks.times,
   pos,
   enterables,
   roofs,
@@ -8938,6 +8939,7 @@ engine.runRenderLoop(() => {
   else hideCharacterUI();
   updateMission(dt, { pos, vehicle, inside: !!home || realm, away: !!realm });
   if (!home && !realm) updateCrowd(dt, pos, camera); // (once everyone has moved)
+  updatePlazaCrowd(dt, { pos, vehicle, camera, off: !!home || !!realm });
   // (animals only know the ground: a plane in the air is out of their world)
   if (!home)
     updateWildlife(dt, {

@@ -24,7 +24,8 @@
 // parent's rest frame, applied before the bone's rest rotation. The feet
 // hang off the armature (they were Blender IK targets), so each is swung
 // round the same hip / shoulder as its leg.
-import { scene, angDiff, addSolidR, removeSolid } from "./engine.js";
+import { scene, angDiff, addSolidR, removeSolid, query, circleHit, pushOut } from "./engine.js";
+import { pushCircle, canopyTop } from "./isleObstacles.js";
 import { ISLE } from "./realm.js";
 import {
   isleGround,
@@ -565,17 +566,27 @@ function steer(d, dt, K) {
     }
     d.turn += (tT - d.turn) * Math.min(1, dt * 3);
     d.h += d.turn * dt;
+    const ox = d.x,
+      oz = d.z;
     const ch = Math.cos(Math.atan2(d.vy, Math.max(d.speed, 1)));
     d.x += Math.sin(d.h) * d.speed * ch * dt;
     d.z += Math.cos(d.h) * d.speed * ch * dt;
     d.y += d.vy * dt;
     d.y = Math.min(d.y, R.ceiling);
+    // a hillside is a wall, not a ramp: it never carries the dragon up a slope
+    // by itself — you take it up (Space, or the nose up)
+    hillWall(d, ox, oz);
+    // houses and trees: its body won't go through them (from above it can
+    // settle on a roof or the treetops)
+    const perch = bodyHits(d);
     // the ground (or the sea): land on it, or skim it
     const raw = isleGround(d.x - ISLE.x, d.z - ISLE.z),
       g = Math.max(0, raw);
-    const floor = g + STAND + (raw < 0.8 ? 1.2 : 0); // (over the water: feet just clear of it)
+    let floor = g + STAND + (raw < 0.8 ? 1.2 : 0); // (over the water: feet just clear of it)
+    const onTop = perch > floor;
+    if (onTop) floor = perch;
     if (d.y <= floor) {
-      if (raw >= 0.8 && d.speed < R.land && !K.up) {
+      if (!onTop && raw >= 0.8 && d.speed < R.land && !K.up) {
         d.onGround = true;
         d.speed = 0;
         d.turn *= 0.3;
@@ -669,6 +680,96 @@ function steer(d, dt, K) {
     mist,
   };
 }
+// ---------------------------------------------------------------- bumping into things (ridden)
+const NOSE = 7, // m: how far ahead of the body's middle its head reaches
+  STEEP = 0.18, // a slope steeper than this (≈10°) is a wall to it
+  BODY_R = 2.4, // m: its body's half-width
+  BODY_AHEAD = 2.2; // m: the body's middle is this far ahead of its pivot
+// would the body (or the head) be in the hillside at (x, z), heading (ux, uz)?
+function hillBlocked(d, x, z, ux, uz) {
+  const gC = ground(x, z),
+    gN = ground(x + ux * NOSE, z + uz * NOSE);
+  if (gC + STAND <= d.y + 0.05 && gN + 1.2 <= d.y) return false; // clear of it
+  const up = (ground(x + ux * 4, z + uz * 4) - ground(x - ux * 4, z - uz * 4)) / 8;
+  return up > STEEP;
+}
+// moved from (ox, oz) into a steep slope: slide along it (across the slope)
+// if that way's clear, else stay put; either way it loses the speed it had
+// into the hill
+function hillWall(d, ox, oz) {
+  const mx = d.x - ox,
+    mz = d.z - oz,
+    run = Math.hypot(mx, mz);
+  if (run < 1e-4) return;
+  if (!hillBlocked(d, d.x, d.z, mx / run, mz / run)) return;
+  const gx = ground(d.x + 3, d.z) - ground(d.x - 3, d.z),
+    gz = ground(d.x, d.z + 3) - ground(d.x, d.z - 3),
+    gl = Math.hypot(gx, gz) || 1;
+  let tx = -gz / gl,
+    tz = gx / gl,
+    along = mx * tx + mz * tz;
+  if (along < 0) {
+    tx = -tx;
+    tz = -tz;
+    along = -along;
+  }
+  const sx = ox + tx * along,
+    sz = oz + tz * along;
+  if (along > 0.01 && !hillBlocked(d, sx, sz, tx, tz)) {
+    d.x = sx;
+    d.z = sz;
+  } else {
+    d.x = ox;
+    d.z = oz;
+    along = 0;
+  }
+  const keep = along / run; // 0 head on … 1 grazing
+  bump(d, d.speed * (1 - keep));
+  d.speed *= keep;
+}
+// The body against houses (any solid) and trees: pushed back out of them,
+// losing speed. Coming down on top of one it settles there instead.
+// → the height its middle can rest at on a roof / the treetops (0: none)
+const _b = { x: 0, z: 0 };
+function bodyHits(d) {
+  const fx = Math.sin(d.h),
+    fz = Math.cos(d.h);
+  const bx = (_b.x = d.x + fx * BODY_AHEAD),
+    bz = (_b.z = d.z + fz * BODY_AHEAD);
+  const yb = d.y - STAND + 0.6, // its belly (legs tucked)
+    yt = d.y + 2.4; // its back
+  let perch = 0,
+    pushed = 0;
+  for (const s of query(bx - BODY_R - 0.1, bx + BODY_R + 0.1, bz - BODY_R - 0.1, bz + BODY_R + 0.1)) {
+    if (s.walkOver || s.vehicle || s.maxY <= yb || s.minY >= yt) continue;
+    if (!circleHit(s, _b.x, _b.z, BODY_R)) continue;
+    if (yb > s.maxY - 1.5) {
+      perch = Math.max(perch, s.maxY + STAND - 0.6);
+      continue;
+    }
+    const px = _b.x,
+      pz = _b.z;
+    if (pushOut(s, _b, BODY_R)) pushed += Math.hypot(_b.x - px, _b.z - pz);
+  }
+  const top = canopyTop(_b.x, _b.z, BODY_R);
+  if (top > 0 && yb > top - 2.5) perch = Math.max(perch, top + STAND - 0.6);
+  else pushed += pushCircle(_b, BODY_R, yb, yt, true);
+  if (pushed > 0) {
+    d.x += _b.x - bx;
+    d.z += _b.z - bz;
+    bump(d, d.speed * 0.5);
+    d.speed *= 0.6;
+  }
+  return perch;
+}
+// a thump when it hits something hard enough (not every frame it's pressed on)
+function bump(d, sp) {
+  const now = performance.now();
+  if (sp < 6 || now - (d.bumpAt || 0) < 700) return;
+  d.bumpAt = now;
+  sfx.bump(Math.min(10, sp * 0.25), "wall");
+}
+
 // standing still: a solid body to walk round (not when it's flying)
 function setSolid(d, on) {
   if (d.solid) {

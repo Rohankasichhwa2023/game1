@@ -576,6 +576,50 @@ export {
   readSkeleton, toModel, place, readClip, prepareClip, eachFrame, importGlb, plainMaterial, hipsLocal,
 };
 // Plain materials like the rest of the game's, so it's lit the same day and night.
+// The colours of the sleeves and of the hands: each material's texture read
+// where the vertices mostly moved by a forearm (the sleeve) or by a hand or its
+// fingers map to, averaged. (Several meshes share one vertex buffer, split by
+// material: each only counts the vertices its own triangles use.)
+async function limbColors(meshes) {
+  const acc = { sleeve: [0, 0, 0, 0], hand: [0, 0, 0, 0] };
+  const pixels = new Map(); // texture → its pixels
+  for (const m of meshes) {
+    const sk = m.skeleton,
+      t = m.material && m.material.diffuseTexture;
+    if (!sk || !t) continue;
+    const I = m.getVerticesData(BABYLON.VertexBuffer.MatricesIndicesKind),
+      W = m.getVerticesData(BABYLON.VertexBuffer.MatricesWeightsKind),
+      uv = m.getVerticesData(BABYLON.VertexBuffer.UVKind),
+      tris = m.getIndices();
+    if (!I || !W || !uv || !tris) continue;
+    const kind = sk.bones.map((b) =>
+      /(Left|Right)ForeArm$/.test(b.name) ? acc.sleeve : /(Left|Right)Hand/.test(b.name) ? acc.hand : null,
+    );
+    if (!pixels.has(t)) pixels.set(t, await t.readPixels());
+    const px = pixels.get(t),
+      { width: w, height: h } = t.getSize();
+    if (!px) continue;
+    const seen = new Set(tris);
+    for (const v of seen) {
+      let best = 0;
+      for (let j = 1; j < 4; j++) if (W[v * 4 + j] > W[v * 4 + best]) best = j;
+      const a = W[v * 4 + best] >= 0.7 && kind[I[v * 4 + best]];
+      if (!a) continue;
+      const x = Math.min(w - 1, (((uv[v * 2] % 1) + 1) % 1) * w) | 0,
+        y = Math.min(h - 1, (((uv[v * 2 + 1] % 1) + 1) % 1) * h) | 0,
+        i = (y * w + x) * 4;
+      if (px[i + 3] < 128) continue; // (cut-out)
+      a[0] += px[i];
+      a[1] += px[i + 1];
+      a[2] += px[i + 2];
+      a[3]++;
+    }
+  }
+  const col = (a) => (a[3] ? BABYLON.Color3.FromInts(a[0] / a[3], a[1] / a[3], a[2] / a[3]) : null);
+  const sleeve = col(acc.sleeve),
+    hand = col(acc.hand);
+  return sleeve && hand ? { sleeve, hand } : null;
+}
 function plainMaterial(pbr, scene) {
   const m = new BABYLON.StandardMaterial("hero_" + pbr.name, scene);
   if (pbr.albedoColor) m.diffuseColor = pbr.albedoColor.toGammaSpace();
@@ -1269,7 +1313,30 @@ export function buildHero(scene, res, rig, parent) {
       (sword ? "" : ". No sword: add its clips to player.glb with tools/convert.html"),
   );
   const sh = sk.P[byName.RightArm];
+  const dist3 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+  const limbTint = limbColors(meshes).catch((e) => {
+    console.warn("Couldn't read the character's colours:", e);
+    return null;
+  });
+  const armI = ["Left", "Right"].map((s) => byName[s + "Arm"]);
   return {
+    // Where a shoulder is (in the rig body's space: the holder follows the body
+    // while the rig drives the limbs), and how long the arm is from there to
+    // the elbow and on to the middle of the palm: for putting hands on things.
+    shoulder(left, out) {
+      const p = P[armI[left ? 0 : 1]];
+      out.x = -p[0] * size;
+      out.y = p[1] * size + HERO.lift;
+      out.z = p[2] * size;
+      return out;
+    },
+    // what the sleeves and the hands look like ({ sleeve, hand }: Color3s, or
+    // null): for the first-person arms, so they're this character's own
+    limbColors: limbTint,
+    armLen: [
+      dist3(sk.P[byName.RightArm], sk.P[byName.RightForeArm]) * size,
+      dist3(sk.P[byName.RightForeArm], sk.P[byName.RightHand]) * size + 0.07,
+    ],
     holder,
     meshes,
     update,

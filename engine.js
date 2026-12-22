@@ -338,6 +338,29 @@ export function makeSolid(xf, x0, y0, z0, x1, y1, z1) {
 export function addSolid(x0, y0, z0, x1, y1, z1) {
   return makeSolid(XF, x0, y0, z0, x1, y1, z1);
 }
+// A pitched roof as solids: boxes stacked in steps under its slopes, over the
+// walls' footprint (cx ± hw, cz ± hd, in the current transform) from the
+// eaves' height y. Eaves ov out past the walls, rising `pitch` m per m. A
+// gable slopes one way (slopeX: down to ±x; slopeZ: down to ±z), a hip roof
+// both. Each step is low enough to walk up, so you stand on the tiles, not in
+// them, and can climb over the ridge.
+export function addRoofSolids(cx, cz, hw, hd, y, ov, pitch, slopeX, slopeZ) {
+  const s = Math.min(0.35, 0.36 / pitch); // (step: ≤ 0.36 m up, under STEP)
+  // (each step's top is the roof at its outer edge: stood on, the feet are
+  // never in the tiles, and at most a step's rise above them)
+  let x = hw,
+    z = hd,
+    bot = y,
+    d = ov;
+  while ((!slopeX || x > s / 2) && (!slopeZ || z > s / 2)) {
+    const top = y + d * pitch;
+    addSolid(cx - x, bot, cz - z, cx + x, top, cz + z);
+    bot = top;
+    d += s;
+    if (slopeX) x -= s;
+    if (slopeZ) z -= s;
+  }
+}
 export function addSolidR(cx, cz, yaw, hw, hd, y0, y1) {
   return makeSolid(makeXF(cx, cz, yaw), -hw, y0, -hd, hw, y1, hd);
 }

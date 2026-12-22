@@ -28,6 +28,7 @@ import {
   flushAccs,
   query,
   circleHit,
+  toLocal,
   pushOut,
   pointIn,
   rayBox,
@@ -189,6 +190,7 @@ import {
   swapToBurnt,
   driveVehicle,
   knockTraffic,
+  trafficHooks,
 } from "./vehicles.js";
 import {
   spawnPeds,
@@ -199,6 +201,7 @@ import {
   scare as pedScare,
   pedHooks,
   showParts,
+  spawnFallenRider,
 } from "./people.js";
 import { loadCrowd, updateCrowd, cycleCrowd, crowdStatus } from "./crowd.js";
 import { spawnPlazaCrowd, updatePlazaCrowd, plazaScare, plazaCrowdStatus } from "./plazaCrowd.js";
@@ -268,6 +271,7 @@ import {
   cycleStyle,
 } from "./melee.js";
 import { loadHero } from "./hero.js";
+import { makeCockpit } from "./cockpit.js";
 import { tameDragon, mountDragon, rideDragon, dismountDragon, dragonRoar, breatheFire, DRAGON_SEAT } from "./dragon.js";
 import { horseNear, mountHorse, rideHorse, dismountHorse, horseNeigh, HORSE_SEAT } from "./horse.js";
 import { broomNear, mountBroom, rideBroom, dismountBroom, setBroomGround, BROOM, BROOM_SEAT } from "./broom.js";
@@ -407,6 +411,9 @@ const PARIS_START = (() => {
     parked: [
       { key: "superbike", ...at(s0 - dir * 3.2, walk) },
       { key: "bike", ...at(s0 - dir * 5.0, walk) },
+      { key: "cruiser", ...at(s0 - dir * 6.9, walk) },
+      { key: "scooter", ...at(s0 - dir * 8.7, walk) },
+      { key: "dirtbike", ...at(s0 - dir * 10.4, walk) },
       { key: "supercar", ...at(s0 - dir * 9, kerb) },
       { key: "suv", ...at(s0 - dir * 15.5, kerb) },
     ],
@@ -428,7 +435,13 @@ const START = (() => {
     z: z + cs * ahead - sn * right,
     h: yaw + Math.PI / 2, // side by side, facing the road
   });
-  const parked = [bike("superbike", 1.2, 5), bike("bike", 3.2, 5.6)];
+  const parked = [
+    bike("superbike", 1.2, 5),
+    bike("bike", 3.4, 5.6),
+    bike("cruiser", 6.0, 6.2),
+    bike("scooter", 8.6, 6.8),
+    bike("dirtbike", 10.8, 7.3),
+  ];
   // the nearest bit of the outer boulevard, and its kerb on our side
   let road = null;
   for (const e of edges) {
@@ -574,6 +587,13 @@ const pocketMat = litMat("pPocket", hex("#24262b"), 0.04);
 const shoeMat = litMat("pShoe", hex("#e2672b"), 0.2);
 const soleMat = litMat("pSole", hex("#eeeae2"), 0.1);
 const gloveMat = litMat("pGlove", hex("#18191c"), 0.25);
+// The first-person arms (on foot, on a bike, at the wheel): the rig's own
+// sleeve / cuff / glove until the character model is on, then that model's
+// sleeves and hands, read off its textures (wearHero).
+const fpSleeveMat = litMat("fpSleeve", jacketMat.diffuseColor.clone(), 0.12);
+fpSleeveMat.specularPower = 18;
+const fpCuffMat = litMat("fpCuff", trimMat.diffuseColor.clone(), 0.15);
+const fpHandMat = litMat("fpHand", gloveMat.diffuseColor.clone(), 0.25);
 const hairMat = litMat("pHair", hex("#1b1512"), 0.22);
 hairMat.specularPower = 40;
 const shadesMat = litMat("pShades", hex("#2a1a0a"), 0.9);
@@ -2971,7 +2991,7 @@ function resetStunts() {
   stuntPivot.rotation.set(0, 0, 0);
 }
 function updateStunts(dt) {
-  if (vehicle || home || swimming || downTimer > 0) {
+  if (vehicle || home || swimming || downTimer > 0 || wallClimb) {
     resetStunts();
     return;
   }
@@ -3155,9 +3175,255 @@ let airT = 0,
 function easeRot(node, axis, v, k) {
   node.rotation[axis] += (v - node.rotation[axis]) * k;
 }
+
+// ---------------------------------------------------------------- wall climbing
+// With the web shooter out, walking (or flying) square into the wall of a
+// building or house sticks you to it: W / S climb up and down it, A / D go
+// sideways along it (and round its corners), Shift climbs faster, Space leaps
+// off. Climb past the top and you pull yourself up onto the roof; climb down
+// to the ground and you step off. The body uses the character's climbing clip
+// (the one for the mountains' steep faces), stood upright against the wall.
+const CLIMB_SPEED = 2.4,
+  CLIMB_FAST = 5.5, // (Shift)
+  WALL_GAP = RADIUS + 0.02; // the body's centre line from the wall while on it
+let wallClimb = null, // { nx, nz, jumpHeld }: on a wall (nx, nz: its outward normal)
+  wallCool = 0, // s after leaving a wall before one can catch you again
+  wallPush = 0, // s spent walking into a wall (on the ground it takes a moment to grab it)
+  climbPhase = 0, // the rig's hand over hand (when there's no climbing clip)
+  pullT = 0; // s left of pulling up over the top of a wall
+const PULL_TIME = 0.3,
+  pullFrom = new V3(0, 0, 0); // where the body was, hanging on the wall
+// The nearest wall face round (x, z), within r, of anything solid between
+// heights y0 and y1: its outward normal, distance, top and width in wallHit
+// (false if there's none).
+const wallHit = { nx: 0, nz: 0, d: 0, top: 0, wide: 0 };
+function wallNear(x, z, y0, y1, r) {
+  let bd = r,
+    found = false;
+  for (const b of query(x - r, x + r, z - r, z + r)) {
+    if (b.vehicle || b.walkOver || b.maxY <= y0 || b.minY >= y1) continue;
+    const at = toLocal(b, x, z),
+      dx = at.x - clamp(at.x, b.lx0, b.lx1),
+      dz = at.z - clamp(at.z, b.lz0, b.lz1),
+      d = Math.hypot(dx, dz);
+    if (d < 1e-4) continue; // (inside it: not a wall we're on)
+    // (boxes stacked in one face, like a pitched roof's steps over its gable
+    // end: the face's top is the highest of them)
+    if (found && d >= bd - 0.05 && d < bd + 0.05)
+      wallHit.top = Math.max(wallHit.top, b.maxY);
+    if (d >= bd) continue;
+    const near = found && d >= bd - 0.05;
+    bd = d;
+    found = true;
+    const q = b.rot; // (local → world, as pushOut does it)
+    wallHit.nx = q ? (dx * q.c + dz * q.s) / d : dx / d;
+    wallHit.nz = q ? (-dx * q.s + dz * q.c) / d : dz / d;
+    wallHit.d = d;
+    wallHit.top = near ? Math.max(wallHit.top, b.maxY) : b.maxY;
+    wallHit.wide = Math.max(wallHit.wide * (near ? 1 : 0), b.lx1 - b.lx0, b.lz1 - b.lz0);
+  }
+  return found;
+}
+// Pushing into a wall (ix, iz: the way we're going) with the web shooter out:
+// grab it, if it's a real wall (wide, and going on up past your head: not a
+// post, a kerb or a low wall you'd hop over).
+function tryWallCatch(dt, ix, iz, ground) {
+  const il = Math.hypot(ix, iz);
+  if (
+    weapon !== "web" ||
+    wallCool > 0 ||
+    home ||
+    swimming ||
+    downTimer > 0 ||
+    meleeLocked() ||
+    il < 1e-4 ||
+    !wallNear(pos.x, pos.z, pos.y + 0.4, pos.y + 1.6, RADIUS + 0.15) ||
+    -(ix * wallHit.nx + iz * wallHit.nz) / il < 0.6 ||
+    wallHit.wide < 1.2
+  ) {
+    wallPush = 0;
+    return false;
+  }
+  const nx = wallHit.nx,
+    nz = wallHit.nz,
+    d = wallHit.d;
+  if (!wallNear(pos.x, pos.z, pos.y + 2.0, pos.y + 2.8, RADIUS + 0.4)) {
+    wallPush = 0;
+    return false;
+  }
+  if (ground && (wallPush += dt) < 0.12) return false;
+  wallPush = 0;
+  pos.x += nx * (WALL_GAP - d);
+  pos.z += nz * (WALL_GAP - d);
+  if (ground) pos.y += 0.1;
+  wallClimb = { nx, nz, jumpHeld: !!keys.Space };
+  onGround = false;
+  vy = 0;
+  airVel.x = airVel.z = 0;
+  pushX = pushZ = 0;
+  webAir = false;
+  return true;
+}
+// Let go of the wall: falling (leap: pushed off it and up), or stood on the
+// ground / a roof.
+function leaveWall(how, up = 0, side = 0) {
+  const w = wallClimb;
+  wallClimb = null;
+  wallCool = how === "leap" ? 0.45 : 0.3;
+  visOff = null;
+  if (how === "stand") {
+    onGround = true;
+    vy = 0;
+    return;
+  }
+  onGround = false;
+  if (how === "leap") {
+    // away from the wall, carried on sideways; up if you were climbing
+    vy = up > 0 ? 9.5 : 6.5;
+    airVel.x = w.nx * 7 - w.nz * side * 4;
+    airVel.z = w.nz * 7 + w.nx * side * 4;
+    facing = Math.atan2(airVel.x, airVel.z);
+    webAir = true;
+    landIn = Infinity;
+    landInT = 0;
+  } else vy = 0;
+}
+// Is there room to stand at (x, y, z)? (for pulling up over the top)
+function roomAt(x, y, z) {
+  if (ceilingAt(x, z, y) < y + HEIGHT) return false;
+  for (const b of query(x - RADIUS, x + RADIUS, z - RADIUS, z + RADIUS)) {
+    if (b.vehicle || b.walkOver || b.maxY <= y + STEP || b.minY >= y + HEIGHT)
+      continue;
+    if (circleHit(b, x, z, 0.15)) return false; // (just clear of: the push-out sees to the rest)
+  }
+  return true;
+}
+function updateWallClimb(dt) {
+  const w = wallClimb;
+  // web shooter put away, in a car, knocked down...: let go
+  if (weapon !== "web" || vehicle || home || downTimer > 0)
+    return leaveWall("fall");
+  const tx = -w.nz,
+    tz = w.nx; // along the wall: your right as you face it
+  // A / D as the camera sees them (from behind you, as usual: your right)
+  const camSide = Math.cos(yaw) * tx - Math.sin(yaw) * tz;
+  const up =
+      (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0),
+    side =
+      ((keys.KeyD || keys.ArrowRight ? 1 : 0) -
+        (keys.KeyA || keys.ArrowLeft ? 1 : 0)) *
+      (camSide < -0.2 ? -1 : 1);
+  if (keys.Space && !w.jumpHeld) return leaveWall("leap", up, side);
+  w.jumpHeld = !!keys.Space;
+  const sp = keys.ShiftLeft || keys.ShiftRight ? CLIMB_FAST : CLIMB_SPEED,
+    l = Math.hypot(up, side),
+    px = pos.x,
+    py = pos.y,
+    pz = pos.z;
+  if (l > 0) {
+    pos.y += (up / l) * sp * dt;
+    const ds = (side / l) * sp * 0.8 * dt;
+    pos.x += tx * ds;
+    pos.z += tz * ds;
+    // (stop under anything overhead: a balcony, a ledge)
+    if (pos.y > py) {
+      const c = ceilingAt(pos.x, pos.z, py);
+      if (pos.y + HEIGHT > c) pos.y = Math.max(py, c - HEIGHT);
+    }
+    collideHoriz(pos);
+  }
+  // still on the wall? (sideways off the end of it: stay at the end)
+  const band = () =>
+    wallNear(pos.x, pos.z, pos.y + 0.3, pos.y + 1.5, WALL_GAP + 0.5);
+  let on = band();
+  if (!on && (pos.x !== px || pos.z !== pz)) {
+    pos.x = px;
+    pos.z = pz;
+    on = band();
+  }
+  if (!on) return leaveWall("fall");
+  // hold on at arm's length (round a corner the wall turns with you)
+  pos.x += wallHit.nx * (WALL_GAP - wallHit.d);
+  pos.z += wallHit.nz * (WALL_GAP - wallHit.d);
+  w.nx = wallHit.nx;
+  w.nz = wallHit.nz;
+  const top = wallHit.top;
+  // over the top: pull yourself up onto whatever's there (a flat roof, the
+  // first steps of a pitched one)
+  if (up > 0 && top < pos.y + 1.4) {
+    const x = pos.x - w.nx * (WALL_GAP + 0.55),
+      z = pos.z - w.nz * (WALL_GAP + 0.55),
+      gy = supportHeight(x, z, top + 0.6);
+    if (gy >= top - 0.05 && roomAt(x, gy, z)) {
+      pullFrom.copyFrom(player.position); // (the body rises from the wall onto it)
+      pullT = PULL_TIME;
+      pos.set(x, gy, z);
+      leaveWall("stand");
+      landT = 0.45; // (up on one knee for a moment)
+      sfx.land(8);
+      return;
+    }
+    // nowhere to stand, and no more wall above: hang on at the top
+    if (!wallNear(pos.x, pos.z, pos.y + 1.4, pos.y + 2.2, WALL_GAP + 0.5))
+      pos.y = Math.min(pos.y, Math.max(py, top - 1.4));
+  }
+  // down to the ground: step off
+  const g = supportHeight(pos.x, pos.z, pos.y);
+  if (pos.y <= g) {
+    pos.y = g;
+    return leaveWall("stand");
+  }
+  climbPhase += Math.hypot(pos.x - px, pos.y - py, pos.z - pz) * 2.6;
+  placeWallBody(dt, l > 0);
+}
+// The body on the wall: facing it, hands on it (the climbing clip lays itself
+// on the wall in front of the player's origin; the rig is posed hand over
+// hand, for when there's no clip).
+function placeWallBody(dt, moving) {
+  const w = wallClimb;
+  facing += angDiff(Math.atan2(-w.nx, -w.nz), facing) * Math.min(1, dt * 12);
+  airT = landT = vy = climbSl = climbS = 0;
+  climbMul = 1;
+  moveAmt += ((moving ? 0.6 : 0) - moveAmt) * Math.min(1, dt * 10);
+  const gap = hero && hero.canClimb ? WALL_GAP - 0.05 : WALL_GAP - 0.3;
+  player.position.set(pos.x - w.nx * gap, pos.y, pos.z - w.nz * gap);
+  player.rotation.y = facing;
+  visY = pos.y;
+  visOff = null;
+  const sh = supportHeight(pos.x, pos.z, pos.y + 0.01);
+  blob.setEnabled(true);
+  blob.position.set(pos.x, sh + 0.1, pos.z);
+  blob.rotation.y = facing;
+  const bs = Math.max(0.3, 1 - (pos.y - sh) * 0.25);
+  blob.scaling.set(bs, 1, bs);
+  const s = Math.sin(climbPhase),
+    a = Math.max(0, s),
+    b = Math.max(0, -s),
+    k = Math.min(1, dt * 14);
+  easeRot(body, "x", 0.12, k);
+  body.position.y = 0;
+  easeRot(armL.sh, "x", -2.5 + 0.45 * s, k);
+  easeRot(armR.sh, "x", -2.5 - 0.45 * s, k);
+  easeRot(armL.sh, "z", -0.35, k);
+  easeRot(armR.sh, "z", 0.35, k);
+  easeRot(armL.el, "x", -0.5 - 0.5 * b, k);
+  easeRot(armR.el, "x", -0.5 - 0.5 * a, k);
+  easeRot(legL.hip, "x", -0.55 - 0.45 * a, k);
+  easeRot(legR.hip, "x", -0.55 - 0.45 * b, k);
+  easeRot(legL.knee, "x", 0.9 + 0.6 * a, k);
+  easeRot(legR.knee, "x", 0.9 + 0.6 * b, k);
+}
+
 function updatePlayer(dt) {
   unmixPose();
   slopeMoving = false;
+  wallCool = Math.max(0, wallCool - dt);
+  if (swing || zip) wallClimb = null; // (a web shot off the wall)
+  if (wallClimb) {
+    swimming = false;
+    updateWallClimb(dt);
+    if (wallClimb) return;
+  }
   if (swing || zip) {
     if (swing) updateSwing(dt);
     else updateZip(dt);
@@ -3301,6 +3567,20 @@ function updatePlayer(dt) {
       if (g > pos.y) pos.y = g;
     }
   }
+  // web shooter out, pushing (or flying) into a wall: stick to it
+  if (!downed && !gunUp && (len > 0 || flying)) {
+    if (
+      tryWallCatch(
+        dt,
+        len > 0 ? mx : airVel.x,
+        len > 0 ? mz : airVel.z,
+        onGround,
+      )
+    ) {
+      placeWallBody(dt, false);
+      return;
+    }
+  } else wallPush = 0;
   // flew into a wall: keep the speed along it, lose only the part going into it
   if (flying) {
     const gx = wantX - (pos.x - sx),
@@ -3448,6 +3728,15 @@ function updatePlayer(dt) {
   }
   player.position.copyFrom(pos);
   player.position.y = visY;
+  if (pullT > 0) {
+    // pulling up over the top of a wall: the body rises from it onto the roof
+    pullT = Math.max(0, pullT - dt);
+    const u = 1 - pullT / PULL_TIME,
+      e = u * u * (3 - 2 * u);
+    player.position.x = pullFrom.x + (pos.x - pullFrom.x) * e;
+    player.position.y = pullFrom.y + (visY - pullFrom.y) * e;
+    player.position.z = pullFrom.z + (pos.z - pullFrom.z) * e;
+  }
   player.rotation.y = facing;
   const shadowY = supportHeight(pos.x, pos.z, pos.y + 0.01);
   blob.position.set(pos.x, shadowY + 0.1, pos.z);
@@ -3660,14 +3949,14 @@ function syncHero(dt, snapAim = false) {
     m = meleeWeights(),
     downed = downTimer > 0;
   s.melee = m;
-  s.onGround = onGround;
+  s.onGround = onGround || !!wallClimb; // (on a wall: held there, not falling)
   s.busy = !!(w || vehicle);
   s.swimming = swimming && !s.busy;
   s.swimMove = swimMove;
   s.swimRate = keys.ShiftLeft || keys.ShiftRight ? 1.4 : 1;
   s.sink = pos.y - player.position.y;
-  s.air = airT;
-  s.vy = vy;
+  s.air = wallClimb ? 0 : airT;
+  s.vy = wallClimb ? 0 : vy;
   s.move = moveAmt;
   s.phase = walkPhase;
   s.moveF = stepF;
@@ -3688,7 +3977,17 @@ function syncHero(dt, snapAim = false) {
     climbDown = smooth(0.8, 1.0, -sl);
     s.climbTilt = Math.PI / 2 - Math.atan(Math.max(0.8, Math.abs(sl)));
   }
-  if (climbUp + climbDown > 0 && dt > 0) climbDist += Math.hypot(pos.x - climbAt.x, pos.y - climbAt.y, pos.z - climbAt.z);
+  // On a building's wall (web shooter): the climbing clip stood upright on it;
+  // climbing down plays it backwards, still facing the wall
+  const onWall = !!wallClimb && hero.canClimb && !s.busy;
+  if (onWall) {
+    climbUp = 1;
+    s.climbTilt = 0;
+  }
+  if (climbUp + climbDown > 0 && dt > 0) {
+    const d = Math.hypot(pos.x - climbAt.x, pos.y - climbAt.y, pos.z - climbAt.z);
+    climbDist += onWall && pos.y < climbAt.y - 1e-4 ? -d : d;
+  }
   climbAt.x = pos.x;
   climbAt.y = pos.y;
   climbAt.z = pos.z;
@@ -3698,6 +3997,7 @@ function syncHero(dt, snapAim = false) {
   if ((s.busy && !onSwing) || downed || (chute && chute.open)) s.full = 1;
   else if (onSwing || slopeGunUp() || strikeLocked()) s.full = 0;
   // (the climbing clips take over from the coded scramble on all fours)
+  else if (wallClimb) s.full = hero.canClimb ? 0 : 1; // (no clip: the rig's hand over hand)
   else s.full = hero.canClimb ? Math.max(slHike, slDown) * (1 - climbUp - climbDown) : Math.max(slHike, slCrawl, slDown);
   s.crouch = swimming || onSwing ? 0 : Math.min(1, landT * 1.6);
   // swinging: how far along the arc we are (the web's angle from straight up,
@@ -3789,6 +4089,128 @@ function playerFits(x, y, z) {
 // and slides. See updateLoose.
 const loose = [];
 const NO_KEYS = {};
+// ---- hands on the bars: two-bone IK from each shoulder to its grip
+// Worked out in the body's own space (the arms hang off it), from wherever the
+// shoulder really is: the character model's (its proportions and the round of
+// its back on a bike aren't the rig's) or, without one / seen from the seat,
+// the rig's own. The elbows go out and down, as they do holding bars.
+const _gS = new V3(),
+  _gG = new V3(),
+  _gE = new V3(),
+  _gU = new V3(),
+  _gF = new V3(),
+  _gX = new V3(),
+  _gY = new V3(),
+  _gZ = new V3(),
+  _gP = new V3(),
+  _gQ = new BABYLON.Quaternion();
+function reachArm(arm, side, gx, gy, gz, rigArm) {
+  // shoulder and arm lengths
+  let a = 0.3,
+    b = 0.31;
+  if (hero && !rigArm) {
+    hero.shoulder(side < 0, _gS);
+    a = hero.armLen[0];
+    b = hero.armLen[1];
+  } else _gS.copyFrom(arm.sh.position);
+  _gG.set(gx, gy, gz);
+  _gG.subtractToRef(_gS, _gU);
+  let d = _gU.length();
+  if (d < 1e-4) return;
+  _gU.scaleInPlace(1 / d);
+  d = clamp(d, Math.abs(a - b) + 0.02, a + b - 0.002);
+  // the elbow: along the line, and out from it toward the pole
+  const x = (a * a - b * b + d * d) / (2 * d),
+    h = Math.sqrt(Math.max(0, a * a - x * x));
+  _gP.set(side * 0.9, -0.75, -0.25);
+  let k = V3.Dot(_gP, _gU);
+  _gP.subtractFromFloatsToRef(_gU.x * k, _gU.y * k, _gU.z * k, _gP).normalize();
+  _gE.copyFrom(_gS);
+  _gE.addInPlaceFromFloats(_gU.x * x + _gP.x * h, _gU.y * x + _gP.y * h, _gU.z * x + _gP.z * h);
+  // upper arm (u) and forearm (f) directions
+  _gE.subtractToRef(_gS, _gU).normalize();
+  _gG.subtractToRef(_gE, _gF).normalize();
+  // the shoulder's frame: it hangs along −y, the elbow hinges about its x and
+  // bends the forearm toward +z (the side away from the pole)
+  _gY.copyFrom(_gU).scaleInPlace(-1);
+  _gZ.copyFrom(_gP).scaleInPlace(-1);
+  k = V3.Dot(_gZ, _gU);
+  _gZ.subtractFromFloatsToRef(_gU.x * k, _gU.y * k, _gU.z * k, _gZ).normalize();
+  V3.CrossToRef(_gY, _gZ, _gX);
+  BABYLON.Quaternion.RotationQuaternionFromAxisToRef(_gX, _gY, _gZ, _gQ);
+  _gQ.toEulerAnglesToRef(arm.sh.rotation);
+  arm.el.rotation.set(-Math.acos(clamp(V3.Dot(_gU, _gF), -1, 1)), 0, 0);
+}
+// Bike space → the body's (the rider sits at player.position, the body set
+// back by body.position and leaned forward about its hips: see enterVehicle).
+const _bk = { x: 0, y: 0, z: 0 };
+function bikeToBody(x, y, z) {
+  const lean = body.rotation.x,
+    c = Math.cos(lean),
+    s = Math.sin(lean);
+  const dy = y - player.position.y - body.position.y,
+    dz = z - player.position.z - body.position.z;
+  // (undoing the lean, a turn about x: y' = y c + z s, z' = −y s + z c)
+  _bk.x = x - player.position.x - body.position.x;
+  _bk.y = dy * c + dz * s;
+  _bk.z = -dy * s + dz * c;
+  return _bk;
+}
+const HIP_Y = 0.93, // the rig's hip joints (body space) ...
+  THIGH = 0.45, // ... and its leg: hip → knee → ankle
+  SHIN = 0.41;
+// Where your eyes are on a bike, seen from the seat (bike space): far enough
+// back over the tank to have the bars and the clocks in view below.
+const bikeEye = (g) => [0, g[1] + 0.5, g[2] - 0.55];
+// A leg from its hip to a foot rest: the knee bends forward (hinged about x),
+// the thigh splayed out as far as the peg is wide of the hip.
+function reachLeg(leg, side, tx, ty, tz) {
+  const hx = side * 0.11,
+    dy = ty - HIP_Y,
+    dz = tz,
+    dx = tx - hx;
+  let d = Math.hypot(dy, dz);
+  if (d < 1e-4) return;
+  const beta = Math.atan2(-dz, -dy); // the line to the foot (0: straight down)
+  d = clamp(d, 0.1, THIGH + SHIN - 0.002);
+  const gam = Math.acos(clamp((THIGH * THIGH + d * d - SHIN * SHIN) / (2 * THIGH * d), -1, 1));
+  leg.hip.rotation.set(beta - gam, 0, side * clamp(Math.atan2(side * dx, d), 0, 0.35));
+  leg.knee.rotation.set(
+    Math.PI - Math.acos(clamp((THIGH * THIGH + SHIN * SHIN - d * d) / (2 * THIGH * SHIN), -1, 1)),
+    0,
+    0,
+  );
+}
+// The rider's hands to the grips of the bike they're on and feet to its pegs
+// (every frame: the model's shoulders settle as it takes the pose). fp: seen
+// from the seat, where the shoulders are brought to just under the camera.
+function gripBars(fp = false) {
+  const v = vehicle,
+    sp = v && v.kind === "bike" && specOf(v);
+  const g = sp && sp.grip;
+  if (!g) return;
+  for (const side of [-1, 1]) {
+    const arm = side < 0 ? armL : armR;
+    if (fp) {
+      const e = bikeEye(g),
+        b = bikeToBody(side * 0.2, e[1] - 0.3, e[2] + 0.1);
+      arm.sh.position.set(b.x, b.y, b.z);
+    }
+    const t = bikeToBody(side * g[0], g[1], g[2]);
+    reachArm(arm, side, t.x, t.y, t.z, fp);
+    const r = sp.ride;
+    if (r) {
+      // (the ankle just over the peg / footboard)
+      const f = bikeToBody(side * r.peg[2], r.peg[0] + 0.07, r.peg[1]);
+      reachLeg(side < 0 ? legL : legR, side, f.x, f.y, f.z);
+    }
+  }
+}
+// the shoulders back where they belong (seen from the seat they're moved)
+function shouldersHome() {
+  armL.sh.position.set(-0.33, 1.46, 0);
+  armR.sh.position.set(0.33, 1.46, 0);
+}
 function enterVehicle(v) {
   if (v.kind === "dragon") {
     onDragon(v);
@@ -3809,6 +4231,7 @@ function enterVehicle(v) {
   const li = loose.indexOf(v);
   if (li >= 0) loose.splice(li, 1);
   swing = null;
+  wallClimb = null;
   zip = null;
   ropeFx = null;
   hideRope();
@@ -3857,12 +4280,27 @@ function enterVehicle(v) {
     player.rotation.y = 0;
     body.position.y = 0;
     body.position.z = 0; // (in case you were crawling up a slope)
-    body.rotation.x = 0.28;
-    legL.hip.rotation.x = legR.hip.rotation.x = -1.35;
-    legL.knee.rotation.x = legR.knee.rotation.x = 1.3;
-    armL.sh.rotation.x = armR.sh.rotation.x = -1.05;
-    armL.el.rotation.x = armR.el.rotation.x = -0.35;
+    // (sat as the bike has you: tucked on a superbike, feet forward on a
+    // cruiser, upright on a scooter; see the specs' pose)
+    const ps = specOf(v).pose || {},
+      rd = specOf(v).ride;
+    body.rotation.x = ps.lean ?? 0.28;
+    if (rd) {
+      // a bike: hips on its seat, leaned forward about them (not about the
+      // feet, which slid the whole body up the tank), hands and feet to its
+      // grips and pegs (gripBars)
+      // (no further down than ~43°: the model's back rounds on top of it)
+      const L = Math.min(rd.lean, 0.75);
+      player.position.set(0, rd.hip[0] - HIP_Y, rd.hip[1]);
+      body.rotation.x = L;
+      body.position.set(0, HIP_Y * (1 - Math.cos(L)), -HIP_Y * Math.sin(L));
+    }
+    legL.hip.rotation.x = legR.hip.rotation.x = ps.hip ?? -1.35;
+    legL.knee.rotation.x = legR.knee.rotation.x = ps.knee ?? 1.3;
+    armL.sh.rotation.x = armR.sh.rotation.x = ps.sh ?? -1.05;
+    armL.el.rotation.x = armR.el.rotation.x = ps.el ?? -0.35;
     armR.sh.rotation.z = 0.16;
+    gripBars(); // (hands on the grips)
   }
 }
 // carry: the player bailed out on purpose (the interact key) - the vehicle keeps
@@ -3956,7 +4394,14 @@ function exitVehicle(carry = false) {
   player.parent = null;
   player.setEnabled(true);
   body.rotation.x = 0;
-  armR.sh.rotation.z = 0.16;
+  // (the arms and legs as they hang: gripBars turned them every way)
+  for (const a of [armL, armR]) {
+    a.sh.rotation.set(0, 0, (a === armL ? -1 : 1) * 0.16);
+    a.el.rotation.set(-0.3, 0, 0);
+  }
+  shouldersHome();
+  legL.hip.rotation.z = legR.hip.rotation.z = 0;
+  body.position.set(0, 0, 0);
   blob.setEnabled(true);
   gun.setEnabled(weapon === "gun");
   pos.set(spot[0], spot[1], spot[2]);
@@ -4232,6 +4677,7 @@ function onDragon(v) {
   const li = loose.indexOf(v);
   if (li >= 0) loose.splice(li, 1);
   swing = null;
+  wallClimb = null;
   zip = null;
   ropeFx = null;
   hideRope();
@@ -4413,6 +4859,7 @@ let neighHeld = false,
   balkToastAt = 0;
 function onHorse(v) {
   swing = null;
+  wallClimb = null;
   zip = null;
   ropeFx = null;
   hideRope();
@@ -4566,6 +5013,7 @@ setBroomGround(supportHeight);
 let broomMistAt = 0;
 function onBroom(v) {
   swing = null;
+  wallClimb = null;
   zip = null;
   ropeFx = null;
   hideRope();
@@ -4750,6 +5198,7 @@ async function onTrain(v) {
   aiming = false;
   aimTimer = 0;
   swing = null;
+  wallClimb = null;
   zip = null;
   ropeFx = null;
   hideRope();
@@ -5770,6 +6219,8 @@ function panOf(x, z) {
 // People: a cry when someone is knocked down; a casual remark when you walk
 // up to someone (at most one every few seconds, so a crowd isn't a chorus).
 let nextTalkAt = 0;
+// someone riding in the traffic thrown off their bike: down in the street
+trafficHooks.riderOff = (x, z, vx, vz, look) => spawnFallenRider(x, z, vx, vz, look);
 pedHooks.onDown = (p, force) => {
   if (!p.ko)
     sfx.npcDeath(Math.hypot(p.x - pos.x, p.z - pos.z), panOf(p.x, p.z)); // (a knockout isn't a death)
@@ -6071,7 +6522,7 @@ function makeVmArm(side) {
       { radius: 0.075, height: 0.36, tessellation: 12, subdivisions: 2 },
       scene,
     ),
-    jacketMat,
+    fpSleeveMat,
     sh,
     0,
     0,
@@ -6085,7 +6536,7 @@ function makeVmArm(side) {
       { radius: 0.062, height: 0.32, tessellation: 12, subdivisions: 2 },
       scene,
     ),
-    jacketMat,
+    fpSleeveMat,
     el,
     0,
     0,
@@ -6098,7 +6549,7 @@ function makeVmArm(side) {
       { diameter: 0.135, height: 0.05, tessellation: 14 },
       scene,
     ),
-    trimMat,
+    fpCuffMat,
     el,
     0,
     0,
@@ -6107,7 +6558,7 @@ function makeVmArm(side) {
   cuff.rotation.x = Math.PI / 2;
   const fist = vmPart(
     MB.CreateSphere("vmFist", { diameter: 0.115, segments: 12 }, scene),
-    gloveMat,
+    fpHandMat,
     el,
     0,
     -0.005,
@@ -6121,7 +6572,7 @@ function makeVmArm(side) {
       { radius: 0.024, height: 0.1, tessellation: 8 },
       scene,
     ),
-    gloveMat,
+    fpHandMat,
     el,
     0,
     0.012,
@@ -6329,6 +6780,144 @@ function toggleFirstPerson() {
       ? "FIRST-PERSON VIEW<small>V for third person</small>"
       : "THIRD-PERSON VIEW<small>V for first person</small>",
   );
+}
+// ---- first person in a car or on a bike (V, driving / riding)
+// A car: the camera at the driver's eyes, and the car's own model (its inside
+// is only its outside) swapped for a cockpit — dash, gauges, the wheel turning
+// in your hands, pillars, the bonnet out ahead (cockpit.js; one per kind of
+// car, built the first time it's needed). A bike: the camera at the rider's
+// eyes over the bike's own tank and bars, the body hidden but for the arms,
+// whose hands are on the grips (gripBars).
+const fpRide = () =>
+  firstPerson && !!vehicle && !homeBusy && (vehicle.kind === "car" || vehicle.kind === "bike");
+let rideFp = null, // the vehicle being seen from its seat
+  cockpitOn = null;
+const cockpits = new Map(); // spec name → its cockpit
+const rigArmShapes = rigShapes.filter(
+  (m) => m.isDescendantOf(armL.sh) || m.isDescendantOf(armR.sh),
+);
+// The rig's arms are what show on a bike seen from the seat: dressed then in
+// the first-person arms' materials (the character's sleeves and hands, when
+// it's on), and back in the rig's own afterwards.
+const FP_DRESS = new Map([
+  [jacketMat, fpSleeveMat],
+  [trimMat, fpCuffMat],
+  [gloveMat, fpHandMat],
+]);
+function dressRigArms(fp) {
+  for (const m of rigArmShapes) {
+    if (!m.rigMat) m.rigMat = m.material;
+    m.material = fp && hero ? FP_DRESS.get(m.rigMat) || m.rigMat : m.rigMat;
+  }
+}
+// the car's paint (for its bonnet, seen from inside)
+function paintOf(v) {
+  const src = v.mesh.sourceMesh || v.mesh,
+    mat = src.material;
+  const sub = mat && mat.subMaterials && mat.subMaterials.find((m) => m && /Body$/.test(m.name));
+  return sub ? sub.diffuseColor : null;
+}
+function setRideView(v) {
+  if (rideFp === v) return;
+  const was = rideFp;
+  rideFp = v;
+  if (was) {
+    if (was.kind === "car") {
+      was.mesh.isVisible = true;
+      if (cockpitOn) cockpitOn.attach(null);
+      cockpitOn = null;
+    } else {
+      for (const m of player.getChildMeshes(false)) m.isVisible = !fpWas;
+      for (const m of rigArmShapes) m.setEnabled(!hero);
+      dressRigArms(false);
+      shouldersHome();
+    }
+  }
+  if (!v) return;
+  yaw = seatHeading = v.heading; // (looking straight ahead from the seat)
+  if (v.kind === "car") {
+    const sp = specOf(v);
+    let c = cockpits.get(sp.name);
+    if (!c) {
+      c = makeCockpit(sp, { glove: fpHandMat, sleeve: fpSleeveMat }, VM_GROUP, BOTH_MASK);
+      cockpits.set(sp.name, c);
+    }
+    c.attach(v, paintOf(v));
+    cockpitOn = c;
+    v.mesh.isVisible = false;
+  } else {
+    for (const m of player.getChildMeshes(false)) m.isVisible = false;
+    dressRigArms(true);
+    for (const m of rigArmShapes) {
+      m.setEnabled(true);
+      m.isVisible = true;
+    }
+  }
+}
+const _rideEye = new V3();
+let seatHeading = 0; // the heading the view was last kept to
+function seatCamera(dt) {
+  const v = vehicle,
+    bike = v.kind === "bike";
+  // The view turns with the vehicle (a lagging chase-camera turn skewed the
+  // bars / the bonnet across the screen): the mouse only looks round from the
+  // seat (not right round behind you), and drifts back to straight ahead
+  // once it's left alone.
+  const lim = bike ? 2.0 : 1.75;
+  let look = clamp(angDiff(yaw, seatHeading), -lim, lim);
+  if (performance.now() - lastMouseAt > 1200) look *= Math.exp(-dt * 2.5);
+  yaw = v.heading + look;
+  seatHeading = v.heading;
+  pitch = clamp(pitch, -0.7, 0.9);
+  v.mesh.computeWorldMatrix(true);
+  if (bike) {
+    // the rider's eyes (in the bike's space: they lean with it)
+    const e = bikeEye(specOf(v).grip || [0.33, 1.07, 0.38]);
+    V3.TransformCoordinatesFromFloatsToRef(e[0], e[1], e[2], v.mesh.getWorldMatrix(), _rideEye);
+    // Leaned over in a turn, the eyes go out over the side of the bike; the
+    // view can't roll with them (keepCameraLevel), so that much sideways shift
+    // swung the bike diagonally across the screen. Keep most of it over the
+    // bike's own line (the bars still tip with the lean).
+    const p = v.mesh.position,
+      h = v.mesh.rotation.y,
+      sh = Math.sin(h),
+      ch = Math.cos(h);
+    const ux = p.x + sh * e[2] + ch * e[0],
+      uy = p.y + e[1],
+      uz = p.z + ch * e[2] - sh * e[0];
+    _rideEye.x += (ux - _rideEye.x) * 0.65;
+    _rideEye.y += (uy - _rideEye.y) * 0.65;
+    _rideEye.z += (uz - _rideEye.z) * 0.65;
+  } else {
+    const e = cockpitOn ? cockpitOn.eye : [-0.37, 1.12, -0.2];
+    V3.TransformCoordinatesFromFloatsToRef(e[0], e[1], e[2], v.mesh.getWorldMatrix(), _rideEye);
+  }
+  camera.position.copyFrom(_rideEye);
+  // (the chase camera's state kept in step, so V back out blends smoothly)
+  camTarget.copyFrom(_rideEye);
+  camBase.copyFrom(_rideEye);
+  camOff.set(0, 0, 0);
+  camPivotY = camPrevY = pos.y;
+  // a little down from level (the dash / the bars in view), tipped with the
+  // road's slope; never any roll — a bike's lean shows in the bars, not the horizon
+  // (on a bike, down far enough to have the bars and the clocks at the
+  // bottom of the view; in a bus / lorry, down to its big flat wheel)
+  const big = !bike && specOf(v).ht > 2.2;
+  const down = bike ? 0.3 : big ? 0.06 : -0.04;
+  camera.rotation.set(clamp(pitch + down + (v.mesh.rotation.x || 0), -1.3, 1.3), yaw, 0);
+  if (shake > 0.001) {
+    const s = shake * shake * 0.12;
+    camera.position.addInPlaceFromFloats(
+      (Math.random() - 0.5) * s,
+      (Math.random() - 0.5) * s,
+      (Math.random() - 0.5) * s,
+    );
+    shake = Math.max(0, shake - dt * 1.6);
+  }
+  // wider with speed
+  const f = clamp(Math.abs(v.speed) / specOf(v).max, 0, 1.3);
+  const fovT = (bike ? 1.2 : 1.15) + f * 0.14;
+  camera.fov += (fovT - camera.fov) * (1 - Math.exp(-dt * 4));
 }
 // Camera at the eyes, looking where the mouse points.
 function updateFirstPersonCamera(dt) {
@@ -6585,6 +7174,11 @@ function updateCamera(dt) {
   if (vehicle && vehicle.kind === "train") {
     swingCam = rideT = 0;
     trainCamera(dt);
+    return;
+  }
+  if (fpRide()) {
+    swingCam = rideT = 0;
+    seatCamera(dt);
     return;
   }
   if (fpActive()) {
@@ -7412,6 +8006,10 @@ function updateHud(dt) {
     pr =
       "Release <kbd>Left click</kbd> to let go · <kbd>W</kbd> pump · <kbd>A</kbd><kbd>D</kbd> steer";
   else if (zip) pr = "";
+  else if (wallClimb)
+    pr =
+      "<kbd>W</kbd><kbd>S</kbd> climb · <kbd>A</kbd><kbd>D</kbd> sideways · <kbd>Shift</kbd> faster · <kbd>Space</kbd> leap off" +
+      (anchorT.ok ? " · <kbd>Left click</kbd> Web swing" : "");
   else if (weapon === "web" && !home && !onGround) pr = webPrompt("Web swing");
   else {
     const u = nearestUsable(),
@@ -8021,6 +8619,17 @@ window.__city = {
   get vehicle() {
     return vehicle; // (what you're riding: for tests)
   },
+  // (for tests: wall climbing)
+  keys,
+  setWeapon,
+  look: (y) => (yaw = y),
+  ride: (v) => enterVehicle(v),
+  get wallClimb() {
+    return wallClimb;
+  },
+  get onGround() {
+    return onGround;
+  },
 };
 yaw = START.yaw; // look out over the bay
 {
@@ -8595,6 +9204,7 @@ function die() {
     if (!realm) crashRespawn = AIRPORT_RESPAWN;
   } else if (vehicle) exitVehicle();
   swing = null;
+  wallClimb = null;
   zip = null;
   hideRope();
   downTimer = 2.5;
@@ -8720,6 +9330,16 @@ function wearHero(h) {
   }
   gun.parent = h.gunMount;
   gun.position.set(0, 0, 0);
+  // the first-person arms in this character's sleeves and skin (a hoodie's
+  // ribbed cuff a shade lighter than its sleeve)
+  h.limbColors.then((c) => {
+    if (!c || hero !== h) return;
+    fpSleeveMat.diffuseColor.copyFrom(c.sleeve);
+    fpCuffMat.diffuseColor.copyFrom(c.sleeve.scale(1.35));
+    fpCuffMat.specularColor.set(0.06, 0.06, 0.06);
+    fpHandMat.diffuseColor.copyFrom(c.hand);
+    fpHandMat.specularColor.set(0.12, 0.12, 0.12);
+  });
   syncHero(0);
 }
 
@@ -8913,7 +9533,10 @@ engine.runRenderLoop(() => {
     shotCooldown -= dt;
     if (!fpActive()) tryFire();
   }
-  if (vehicle && !homeBusy) syncHero(dt); // (riding a bike / boat)
+  if (vehicle && !homeBusy) {
+    gripBars(!!rideFp); // (seen from the seat: the rig's own arms are what show)
+    syncHero(dt); // (riding a bike / boat)
+  }
   if (home && home.academy) academy.update(dt); // (its flames, people, puzzles)
   if (!home && !vehicle && !homeBusy && onGround && realm === "isle") {
     const backAt = academyDoorCrossing(pos.x, pos.z);
@@ -8955,6 +9578,8 @@ engine.runRenderLoop(() => {
   // first person: the hands hang off the camera, so they (and the shot / web
   // that leaves them) are placed after it has moved this frame
   updateViewModel(dt);
+  setRideView(fpRide() ? vehicle : null);
+  if (cockpitOn && vehicle) cockpitOn.update(vehicle, dt);
   if (!homeBusy && !vehicle) {
     if (fpActive()) tryFire();
     updateRope(dt);

@@ -18,7 +18,7 @@
 // grid over the district), so each tile is one mesh per material that the
 // camera can cull, and tiles past the fog are switched off entirely.
 import {
-  scene, hex, clamp, litMat, texMat, flatTexMat, canvasTex, makeAcc, addBox, addPoly, addSolid,
+  scene, hex, clamp, litMat, texMat, flatTexMat, canvasTex, makeAcc, addBox, addPoly, addSolid, addRoofSolids,
   setXF, clearXF, makeXF, xfp, setLift, terrainH, landH,
 } from "./engine.js";
 import { TERRAIN_BOX } from "./terrain.js";
@@ -220,7 +220,7 @@ function buildNewar(sp) {
   const ov = KCFG.eave, R = hipRoof(0, 0, hw, hd, H, ov, KCFG.roofPitch, A("tile"));
   struts(0, 0, hw, hd, H, ov, "-z", wood);
   if (hd > 5.5) struts(0, 0, hw, hd, H, ov, "+z", wood);
-  addSolid(-hw, H, -hd, hw, H + (R - H) * 0.55, hd);
+  addRoofSolids(0, 0, hw, hd, H, ov, KCFG.roofPitch, true, true);
   sp.h = R;
   return null;
 }

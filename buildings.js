@@ -7,7 +7,7 @@
 // street front, +z the back, so geometry and colliders follow the curves.
 import {
   scene, glow, rand, rr, pick, clamp, hex, C3, litMat, texMat, indoor, canvasTex, makeAcc,
-  addBox, solidBox, addSolid, addPoly, setXF, clearXF, currentXF, makeXF, xfp, xfl, mergedTemplate,
+  addBox, solidBox, addSolid, addRoofSolids, addPoly, setXF, clearXF, currentXF, makeXF, xfp, xfl, mergedTemplate,
   setLift, getLift, terrainH, staticInstance, landSdf,
 } from "./engine.js";
 import { FAC, tileRoofTex, slateRoofTex, zincRoofTex, dormerTex, railingTex } from "./textures.js";
@@ -661,7 +661,7 @@ function buildHouse(sp) {
       addPoly(F.out, [[sd * hw, H, -hd], [sd * hw, H, hd], [sd * hw, R - ov * pitch, 0]], [0, H, 0], gableUV);
     }
     addBox(-hw - ov, R - 0.08, -0.16, hw + ov, R + 0.1, 0.16, A.ridge);
-    addSolid(-hw, H, -hd / 2, hw, H + (hd / 2) * pitch, hd / 2);
+    addRoofSolids(0, 0, hw, hd, H, ov, pitch, false, true); // (stepped: stand on the tiles)
     const cx = rr(-hw + 1, hw - 1);
     addBox(cx - 0.4, H, hd * 0.25, cx + 0.4, R + 0.9, hd * 0.25 + 0.8, A.chimney);
   } else {
@@ -672,7 +672,7 @@ function buildHouse(sp) {
       addPoly(F.out, [[-hw, H, sd * hd], [hw, H, sd * hd], [0, R - ov * pitch, sd * hd]], [0, H, 0], gableUV);
     }
     addBox(-0.16, R - 0.08, -hd - ov, 0.16, R + 0.1, hd + ov, A.ridge);
-    addSolid(-hw / 2, H, -hd, hw / 2, H + (hw / 2) * pitch, hd);
+    addRoofSolids(0, 0, hw, hd, H, ov, pitch, true, false);
     const cz = rr(-hd + 1, hd - 1);
     addBox(hw * 0.25, H, cz - 0.4, hw * 0.25 + 0.8, R + 0.9, cz + 0.4, A.chimney);
   }
@@ -776,7 +776,7 @@ function buildMansion(sp) {
     addPoly(P, [[sd * hw, H, -hd], [sd * hw, H, hd], [sd * hw, R - ov * pitch, 0]], [0, H, 0], () => g);
   }
   addBox(-hw - ov, R - 0.08, -0.16, hw + ov, R + 0.1, 0.16, A.ridge);
-  addSolid(-hw, H, -hd / 2, hw, H + (hd / 2) * pitch, hd / 2);
+  addRoofSolids(0, 0, hw, hd, H, ov, pitch, false, true);
   // street-facing gables
   const n = Math.max(1, Math.floor((hw * 2) / 9));
   for (let k = 0; k < n; k++) {

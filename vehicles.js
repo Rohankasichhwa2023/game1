@@ -203,6 +203,7 @@ export const SPECS = {
     camH: 1.6,
     hits: 3,
     label: "Ride bike",
+    grip: [0.33, 1.075, 0.38], // (the right grip: where the hands go)
   },
   boat: {
     name: "boat",
@@ -264,6 +265,82 @@ export const SPECS = {
     camH: 1.6,
     hits: 3,
     label: "Ride superbike",
+    grip: [0.3, 0.91, 0.42],
+    // (tucked down behind the screen, knees up on the rear-sets)
+    pose: { lean: 0.55, hip: -1.5, knee: 1.7, sh: -0.78, el: -0.35 },
+  },
+  // long, low and heavy: lazy to steer, a wide torquey pull, sat back with
+  // your feet forward on the floorboards
+  cruiser: {
+    name: "cruiser",
+    kind: "bike",
+    hw: 0.45,
+    hd: 1.22,
+    ht: 1.2,
+    circles: [-0.6, 0.6],
+    r: 0.46,
+    accel: 14,
+    max: 170 * KMH,
+    boost: 1.25,
+    rev: 4,
+    brake: 26,
+    turn: 2.2,
+    camDist: 6.8,
+    camH: 1.6,
+    hits: 4,
+    label: "Ride cruiser",
+    grip: [0.43, 1.19, 0.3],
+    seat: [0, -0.1, -0.2],
+    pose: { lean: -0.05, hip: -1.65, knee: 0.75, sh: -1.42, el: -0.12 },
+    traffic: 0.95,
+  },
+  // small wheels, step-through, nippy in town and nothing more
+  scooter: {
+    name: "scooter",
+    kind: "bike",
+    hw: 0.36,
+    hd: 0.95,
+    ht: 1.15,
+    circles: [-0.42, 0.42],
+    r: 0.4,
+    accel: 12,
+    max: 95 * KMH,
+    boost: 1.15,
+    rev: 4,
+    brake: 26,
+    turn: 3.1,
+    camDist: 5.6,
+    camH: 1.5,
+    hits: 3,
+    label: "Ride scooter",
+    grip: [0.32, 0.99, 0.4],
+    seat: [0, 0.0, -0.1],
+    pose: { lean: 0.12, hip: -1.5, knee: 1.45, sh: -0.95, el: -0.45 },
+    traffic: 0.8,
+  },
+  // tall and light: quick off the line, turns on a dime, stood up on the pegs
+  dirtbike: {
+    name: "dirt bike",
+    kind: "bike",
+    hw: 0.42,
+    hd: 1.1,
+    ht: 1.3,
+    circles: [-0.5, 0.5],
+    r: 0.44,
+    accel: 22,
+    max: 130 * KMH,
+    boost: 1.3,
+    rev: 4,
+    brake: 30,
+    turn: 3.1,
+    camDist: 6.2,
+    camH: 1.8,
+    hits: 3,
+    label: "Ride dirt bike",
+    grip: [0.42, 1.25, 0.42],
+    seat: [0, 0.24, -0.22],
+    pose: { lean: 0.3, hip: -1.2, knee: 1.25, sh: -0.92, el: -0.5 },
+    traffic: 0.95,
   },
   // Up at Everest base camp: ridden like a bike (sits you on it), skis in
   // front, a track behind. maxSlope: it won't climb (or drop down) anything
@@ -286,6 +363,7 @@ export const SPECS = {
     camH: 1.7,
     hits: 4,
     label: "Ride snowmobile",
+    grip: [0.42, 1.0, 0.0],
     maxSlope: 0.42,
     lean: 0.45,
     groundRoll: true,
@@ -315,6 +393,7 @@ let headM,
   glassM,
   rimM,
   plateM,
+  amberM,
   burntM,
   burntGlassM;
 const burntCache = {};
@@ -371,6 +450,7 @@ function mats(name, colors, burnt = false) {
         plate: burntM,
         light: null,
         tail: null,
+        amber: null,
       }
     : {
         body: paint(name + "Body", colors.body),
@@ -383,6 +463,7 @@ function mats(name, colors, burnt = false) {
         plate: plateM,
         light: headM,
         tail: tailM,
+        amber: amberM,
       };
 }
 // Low-detail levels skip parts smaller than this (lights are always kept).
@@ -390,6 +471,7 @@ const small = (mat, ...dims) =>
   LO > 0 &&
   mat !== "light" &&
   mat !== "tail" &&
+  mat !== "amber" &&
   Math.max(...dims) < (LO > 1 ? 0.6 : 0.2);
 function build(name, M, partsFn, glowIt, lo = 0) {
   LO = lo;
@@ -427,6 +509,19 @@ function build(name, M, partsFn, glowIt, lo = 0) {
       c.rotation.x = rx;
       c.rotation.z = rz;
       add(c, mat);
+    },
+    // ellipsoid: diameter dia, stretched by sx / sy / sz, turned by rx
+    sphere(dia, x, y, z, mat, sx = 1, sy = 1, sz = 1, rx = 0) {
+      if (!M[mat] || small(mat, dia * Math.max(sx, sy, sz))) return;
+      const m = MB.CreateSphere(
+        "sp",
+        { diameter: dia, segments: LO > 1 ? 3 : LO ? 5 : 9 },
+        scene,
+      );
+      m.scaling.set(sx, sy, sz);
+      m.rotation.x = rx;
+      m.position.set(x, y, z);
+      add(m, mat);
     },
     torus(dia, thick, x, y, z, mat, rx = 0, rz = 0, sy = 1) {
       if (!M[mat]) return;
@@ -1399,89 +1494,222 @@ export function spawnRowboats(moorings) {
     return v;
   });
 }
-function bikeParts(P) {
-  const fz = 0.68,
-    rz = -0.66,
-    wy = 0.32;
-  for (const z of [rz, fz])
-    P.wheel(0.64, 0.12, 0, wy, z, {
-      both: true,
-      profile: 0.17,
-      rimMat: "dark",
-      spokes: 5,
-    });
-  for (const s of [-1, 1])
-    P.cyl(0.26, 0.012, s * 0.068, wy, fz, "chrome", 0, Math.PI / 2); // brake discs
-  P.fender(0.37, 0.13, 0, wy, fz, Math.PI * 0.3, Math.PI * 0.5, "body");
-  P.fender(0.37, 0.15, 0, wy, rz, Math.PI * 0.3, Math.PI * 0.35, "dark");
-  // front end: forks, clamps, round headlight, bars, mirrors
-  for (const s of [-1, 1])
-    P.strut("chrome", [s * 0.085, wy, fz], [s * 0.085, 0.98, 0.47], 0.045);
-  P.box(0.26, 0.05, 0.09, 0, 0.98, 0.47, "dark");
-  P.cyl(0.2, 0.09, 0, 0.9, 0.6, "chrome", Math.PI / 2);
-  P.cyl(0.17, 0.02, 0, 0.9, 0.65, "light", Math.PI / 2);
-  P.strut("chrome", [-0.36, 1.07, 0.4], [0.36, 1.07, 0.4], 0.028);
-  for (const s of [-1, 1]) {
-    P.strut("chrome", [s * 0.08, 0.99, 0.46], [s * 0.12, 1.07, 0.41], 0.03);
-    P.cyl(0.045, 0.12, s * 0.32, 1.07, 0.4, "dark", 0, Math.PI / 2);
-    P.strut("dark", [s * 0.24, 1.07, 0.41], [s * 0.3, 1.25, 0.36], 0.015);
-    P.box(0.11, 0.06, 0.02, s * 0.3, 1.27, 0.36, "dark");
-  }
-  // tank, seat, tail
-  P.loft("body", [
-    [-0.05, 0.76, 0.95, 0.1, 0.13, 0.08],
-    [0.15, 0.73, 1.0, 0.13, 0.16, 0.09],
-    [0.38, 0.8, 0.98, 0.09, 0.11, 0.07],
-  ]);
-  P.loft("dark", [
-    [-0.62, 0.86, 0.92, 0.09, 0.09, 0.03],
-    [-0.32, 0.84, 0.94, 0.13, 0.13, 0.04],
-    [-0.04, 0.83, 0.92, 0.12, 0.12, 0.04],
-  ]);
-  P.loft("body", [
-    [-0.86, 0.85, 0.9, 0.05, 0.05, 0.02],
-    [-0.6, 0.79, 0.9, 0.1, 0.1, 0.04],
-  ]);
-  P.box(0.12, 0.05, 0.04, 0, 0.87, -0.87, "tail");
-  P.box(0.16, 0.1, 0.01, 0, 0.74, -0.86, "plate", -0.3);
-  // frame, engine, exhaust, swingarm, shocks
-  P.strut("dark", [0, 0.95, 0.45], [0, 0.48, -0.12], 0.06);
-  P.strut("dark", [0, 0.95, 0.45], [0, 0.8, -0.05], 0.05);
-  for (const s of [-1, 1])
-    P.strut("dark", [s * 0.08, 0.8, -0.05], [s * 0.07, 0.84, -0.7], 0.035);
-  P.box(0.3, 0.3, 0.42, 0, 0.48, 0.08, "dark");
-  for (let i = 0; i < 4; i++)
-    P.box(0.32, 0.025, 0.2, 0, 0.66 + i * 0.035, 0.2, "chrome", -0.35);
-  for (const s of [-1, 1])
-    P.cyl(0.22, 0.04, s * 0.16, 0.44, 0.02, "chrome", 0, Math.PI / 2);
-  P.strut("chrome", [0.06, 0.52, 0.3], [0.13, 0.3, 0.1], 0.055);
-  P.strut("chrome", [0.13, 0.3, 0.1], [0.15, 0.37, -0.32], 0.06);
-  P.strut("chrome", [0.15, 0.37, -0.3], [0.16, 0.47, -0.74], 0.11);
-  P.cyl(0.08, 0.02, 0.16, 0.47, -0.745, "dark", Math.PI / 2 - 0.22);
-  for (const s of [-1, 1]) {
-    P.strut("dark", [s * 0.08, 0.42, -0.1], [s * 0.08, wy, rz], 0.05, 0.07);
-    P.strut("chrome", [s * 0.09, 0.38, -0.52], [s * 0.09, 0.84, -0.34], 0.03);
-    P.strut("body", [s * 0.09, 0.47, -0.48], [s * 0.09, 0.76, -0.37], 0.055);
+// ---- motorbike pieces shared by the models below
+// A point along a → b (t: 0..1).
+const lerp3 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+// A pipe through a list of points (bends at each one).
+function pipe(P, mat, pts, d) {
+  for (let i = 0; i + 1 < pts.length; i++) {
+    P.strut(mat, pts[i], pts[i + 1], d);
+    if (i > 0) P.sphere(d, pts[i][0], pts[i][1], pts[i][2], mat); // (rounds the bend)
   }
 }
+// Cooling fins round a cylinder barrel from a to b: thin discs across its axis.
+function fins(P, mat, a, b, dia, n) {
+  const l = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]),
+    th = 0.012 / l;
+  for (let k = 0; k < n; k++) {
+    const t = (k + 0.5) / n;
+    P.strut(mat, lerp3(a, b, t), lerp3(a, b, t + th), dia);
+  }
+}
+// Wire-spoked wheel (axis X): tyre, a chrome rim ring, a hub and crossed
+// spokes laced from both sides of the hub. knobs: off-road tread blocks.
+function wireWheel(P, dia, width, y, z, o = {}) {
+  const tk = dia * (o.profile ?? 0.17);
+  if (LO > 1) {
+    P.cyl(dia, width, 0, y, z, "tyre", 0, Math.PI / 2);
+    return;
+  }
+  P.torus(dia - tk, tk, 0, y, z, "tyre", 0, Math.PI / 2, width / tk);
+  const R = (dia - tk * 1.75) / 2,
+    rim = o.rim ?? "chrome";
+  P.torus(R * 2, 0.026, 0, y, z, rim, 0, Math.PI / 2, 1.6);
+  P.cyl(0.11, width * 0.85, 0, y, z, o.hub ?? "chrome", 0, Math.PI / 2);
+  if (o.knobs && !LO) {
+    const n = 26,
+      r = dia / 2 - tk * 0.12;
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2;
+      P.box(width * (i % 2 ? 0.75 : 1.05), 0.045, 0.06, 0, y + Math.cos(a) * r, z + Math.sin(a) * r, "tyre", -a);
+    }
+  }
+  const n = o.spokes ?? 18;
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2,
+      sd = i % 2 ? 1 : -1,
+      b = a + sd * 0.35;
+    P.strut(o.spokeMat ?? "chrome", [sd * width * 0.32, y + Math.cos(a) * 0.05, z + Math.sin(a) * 0.05], [0, y + Math.cos(b) * R, z + Math.sin(b) * R], 0.009);
+  }
+}
+// Brake disc (and its caliper) on side sd of a wheel at (y, z).
+function disc(P, sd, x, y, z, dia, caliper = "dark") {
+  P.cyl(dia, 0.008, sd * x, y, z, "chrome", 0, Math.PI / 2);
+  P.cyl(dia * 0.55, 0.012, sd * x, y, z, "dark", 0, Math.PI / 2);
+  P.box(0.045, 0.11, 0.07, sd * (x + 0.01), y + dia * 0.32, z - dia * 0.3, caliper, 0.8);
+}
+// Handlebar end: grip, brake / clutch lever, a mirror on a stalk.
+function barEnd(P, sd, x, y, z, mirror = true) {
+  P.cyl(0.045, 0.13, sd * x, y, z, "dark", 0, Math.PI / 2);
+  P.strut("chrome", [sd * (x - 0.09), y + 0.01, z + 0.02], [sd * (x + 0.02), y - 0.01, z + 0.1], 0.014);
+  P.box(0.05, 0.035, 0.045, sd * (x - 0.1), y + 0.005, z + 0.01, "dark");
+  if (mirror) {
+    P.strut("chrome", [sd * (x - 0.1), y + 0.02, z], [sd * (x - 0.05), y + 0.16, z - 0.03], 0.012);
+    P.sphere(0.075, sd * (x - 0.045), y + 0.185, z - 0.035, "dark", 1.25, 0.8, 0.3);
+    P.sphere(0.06, sd * (x - 0.045), y + 0.185, z - 0.045, "glass", 1.25, 0.8, 0.2);
+  }
+}
+// Chain drive on the left: front sprocket, rear sprocket, the two runs.
+function chain(P, f, r, rr = 0.11) {
+  P.cyl(0.09, 0.02, -0.12, f[0], f[1], "dark", 0, Math.PI / 2);
+  P.cyl(rr * 2, 0.012, -0.1, r[0], r[1], "rim", 0, Math.PI / 2);
+  P.strut("dark", [-0.115, f[0] + 0.045, f[1]], [-0.105, r[0] + rr, r[1]], 0.018);
+  P.strut("dark", [-0.115, f[0] - 0.045, f[1]], [-0.105, r[0] - rr, r[1]], 0.018);
+}
+// Number plate with a lamp over it, and a pair of indicators (rear).
+function plateAndSignals(P, y, z, span) {
+  P.box(0.17, 0.11, 0.01, 0, y, z, "plate", -0.25);
+  P.box(0.05, 0.02, 0.03, 0, y + 0.07, z + 0.02, "dark");
+  for (const sd of [-1, 1]) {
+    P.strut("dark", [sd * 0.04, y + 0.06, z + 0.06], [sd * span, y + 0.08, z + 0.04], 0.014);
+    P.sphere(0.05, sd * span, y + 0.08, z + 0.03, "amber", 1.3, 1, 1);
+  }
+}
+
+// Naked roadster (the "bike"): cast wheels with pinstriped rims and twin
+// front discs, a red trellis frame, an inline four with finned barrels,
+// radiator and four header pipes into a side silencer, a sculpted tank,
+// stepped seat, round chrome headlight with a twin-dial cluster, chain drive
+// and twin rear shocks.
+function bikeParts(P) {
+  const fz = 0.7,
+    rz = -0.68,
+    wy = 0.32;
+  for (const z of [rz, fz]) {
+    P.wheel(0.64, 0.13, 0, wy, z, { both: true, profile: 0.19, rimMat: "dark", spokes: 6 });
+    if (!LO) for (const sd of [-1, 1]) P.torus(0.445, 0.011, sd * 0.052, wy, z, "accent", 0, Math.PI / 2);
+  }
+  for (const sd of [-1, 1]) disc(P, sd, 0.075, wy, fz, 0.27, "accent");
+  disc(P, 1, 0.07, wy, rz, 0.2);
+  P.fender(0.36, 0.12, 0, wy, fz, Math.PI * 0.32, Math.PI * 0.48, "body");
+  P.fender(0.37, 0.14, 0, wy, rz, Math.PI * 0.3, Math.PI * 0.36, "dark");
+  // front end: forks (dark sliders, chrome stanchions), triple clamps
+  const top = [0.47, 1.0],
+    mid = [fz - 0.096, wy + 0.284];
+  for (const sd of [-1, 1]) {
+    P.strut("dark", [sd * 0.085, wy, fz], [sd * 0.085, mid[1], mid[0]], 0.062);
+    P.strut("chrome", [sd * 0.085, mid[1], mid[0]], [sd * 0.085, top[1], top[0]], 0.043);
+  }
+  P.box(0.27, 0.05, 0.1, 0, 0.86, 0.515, "dark", -0.33);
+  P.box(0.27, 0.04, 0.1, 0, 1.0, 0.47, "rim", -0.33);
+  // headlight: chrome bucket, lens, rim; dials; indicators
+  P.sphere(0.22, 0, 0.88, 0.63, "chrome", 1, 1, 0.75);
+  P.cyl(0.175, 0.012, 0, 0.88, 0.71, "light", Math.PI / 2);
+  P.torus(0.18, 0.022, 0, 0.88, 0.705, "chrome", Math.PI / 2);
+  for (const sd of [-1, 1]) {
+    P.strut("dark", [sd * 0.085, 0.9, 0.53], [sd * 0.08, 0.88, 0.62], 0.02);
+    P.cyl(0.085, 0.045, sd * 0.05, 1.07, 0.44, "dark", -0.6);
+    P.cyl(0.07, 0.008, sd * 0.05, 1.094, 0.453, "plate", -0.6);
+    P.strut("dark", [sd * 0.09, 0.86, 0.6], [sd * 0.17, 0.87, 0.6], 0.014);
+    P.sphere(0.05, sd * 0.18, 0.87, 0.6, "amber", 1, 1, 1.4);
+  }
+  // bars
+  P.strut("chrome", [-0.3, 1.075, 0.38], [0.3, 1.075, 0.38], 0.028);
+  for (const sd of [-1, 1]) {
+    P.strut("chrome", [sd * 0.06, 1.0, 0.46], [sd * 0.07, 1.075, 0.39], 0.032);
+    barEnd(P, sd, 0.33, 1.075, 0.38);
+  }
+  // tank (sculpted, with a stripe each side and a filler cap)
+  P.loft("body", [
+    [-0.1, 0.8, 0.97, 0.1, 0.11, 0.07],
+    [0.1, 0.72, 1.03, 0.15, 0.17, 0.1],
+    [0.32, 0.74, 1.0, 0.14, 0.15, 0.08],
+    [0.47, 0.82, 0.96, 0.08, 0.08, 0.05],
+  ]);
+  for (const sd of [-1, 1]) P.strut("accent", [sd * 0.168, 0.93, -0.02], [sd * 0.152, 0.9, 0.38], 0.01, 0.04);
+  P.cyl(0.075, 0.02, 0, 1.035, 0.2, "chrome", -0.08);
+  // stepped seat, tail cowl, grab rail, tail light, plate
+  P.loft("dark", [
+    [-0.6, 0.86, 0.94, 0.1, 0.1, 0.04],
+    [-0.3, 0.84, 0.96, 0.14, 0.14, 0.05],
+    [-0.06, 0.84, 0.94, 0.12, 0.13, 0.05],
+  ]);
+  P.loft("dark", [
+    [-0.86, 0.92, 0.99, 0.06, 0.07, 0.03],
+    [-0.6, 0.9, 1.0, 0.1, 0.1, 0.04],
+  ]);
+  P.loft("body", [
+    [-0.99, 0.84, 0.92, 0.04, 0.04, 0.02],
+    [-0.75, 0.8, 0.93, 0.11, 0.1, 0.04],
+    [-0.5, 0.78, 0.9, 0.12, 0.12, 0.04],
+  ]);
+  for (const sd of [-1, 1]) P.strut("chrome", [sd * 0.13, 0.94, -0.52], [sd * 0.11, 0.97, -0.84], 0.022);
+  P.box(0.13, 0.05, 0.04, 0, 0.87, -0.995, "tail");
+  P.strut("dark", [0, 0.82, -0.96], [0, 0.7, -1.02], 0.03);
+  plateAndSignals(P, 0.68, -1.03, 0.13);
+  // trellis frame
+  P.strut("dark", [0, 0.84, 0.53], [0, 1.0, 0.47], 0.075);
+  for (const sd of [-1, 1]) {
+    const T = (a, b) => P.strut("accent", a, b, 0.026);
+    T([sd * 0.05, 0.96, 0.46], [sd * 0.115, 0.86, -0.1]);
+    T([sd * 0.05, 0.86, 0.5], [sd * 0.115, 0.58, -0.04]);
+    T([sd * 0.08, 0.92, 0.22], [sd * 0.1, 0.7, 0.24]);
+    T([sd * 0.08, 0.92, 0.22], [sd * 0.115, 0.58, -0.04]);
+    T([sd * 0.11, 0.88, 0.0], [sd * 0.115, 0.58, -0.04]);
+    T([sd * 0.115, 0.86, -0.1], [sd * 0.085, 0.88, -0.72]);
+    T([sd * 0.115, 0.58, -0.04], [sd * 0.09, 0.84, -0.6]);
+    P.box(0.025, 0.14, 0.12, sd * 0.12, 0.52, -0.07, "accent");
+  }
+  // engine: crankcase + sump, finned barrels leaning forward, head and cam
+  // cover, clutch / alternator covers; radiator in front
+  P.loft("dark", [
+    [-0.16, 0.24, 0.46, 0.13, 0.15, 0.05],
+    [0.12, 0.22, 0.48, 0.16, 0.17, 0.06],
+    [0.3, 0.26, 0.46, 0.14, 0.15, 0.05],
+  ]);
+  const b0 = [0, 0.46, 0.12],
+    b1 = [0, 0.68, 0.26];
+  P.strut("rim", b0, b1, 0.33, 0.2);
+  if (!LO) fins(P, "rim", b0, b1, 0.4, 6);
+  P.strut("dark", b1, [0, 0.76, 0.31], 0.35, 0.22);
+  P.strut("accent", [0, 0.76, 0.31], [0, 0.8, 0.335], 0.3, 0.18);
+  P.cyl(0.23, 0.045, 0.19, 0.37, 0.02, "rim", 0, Math.PI / 2);
+  P.cyl(0.19, 0.045, -0.19, 0.38, 0.06, "rim", 0, Math.PI / 2);
+  P.box(0.36, 0.3, 0.05, 0, 0.64, 0.45, "dark", -0.3);
+  if (!LO) for (let k = 0; k < 6; k++) P.box(0.32, 0.007, 0.056, 0, 0.52 + k * 0.045, 0.415 + k * 0.014, "chrome", -0.3);
+  for (const sd of [-1, 1]) P.box(0.015, 0.26, 0.08, sd * 0.185, 0.64, 0.43, "dark", -0.3);
+  // four headers → collector → silencer on the right
+  for (const hx of [-0.12, -0.04, 0.04, 0.12])
+    pipe(P, "chrome", [[hx, 0.64, 0.38], [hx * 0.8, 0.36, 0.5], [hx * 0.4 + 0.02, 0.2, 0.32], [0.06, 0.2, 0.05]], 0.042);
+  pipe(P, "chrome", [[0.06, 0.2, 0.05], [0.14, 0.26, -0.2], [0.17, 0.36, -0.34]], 0.07);
+  P.strut("chrome", [0.17, 0.36, -0.3], [0.19, 0.48, -0.72], 0.12);
+  P.cyl(0.1, 0.03, 0.19, 0.484, -0.735, "dark", Math.PI / 2 - 0.27);
+  P.strut("dark", [0.235, 0.43, -0.4], [0.25, 0.5, -0.62], 0.012, 0.08);
+  // chain, swingarm, twin shocks, footpegs, levers
+  chain(P, [0.4, -0.06], [wy, rz]);
+  for (const sd of [-1, 1]) {
+    P.strut("rim", [sd * 0.105, 0.5, -0.08], [sd * 0.09, wy, rz], 0.05, 0.08);
+    P.cyl(0.04, 0.03, sd * 0.13, wy, rz, "chrome", 0, Math.PI / 2);
+    P.strut("chrome", [sd * 0.11, 0.38, -0.56], [sd * 0.11, 0.86, -0.42], 0.028);
+    P.strut("accent", [sd * 0.11, 0.45, -0.54], [sd * 0.11, 0.78, -0.445], 0.055);
+    P.box(0.025, 0.15, 0.13, sd * 0.13, 0.48, -0.19, "rim", 0.3);
+    P.cyl(0.03, 0.1, sd * 0.2, 0.42, -0.2, "dark", 0, Math.PI / 2);
+  }
+  P.strut("dark", [-0.2, 0.44, -0.12], [-0.2, 0.5, 0.06], 0.014);
+  P.strut("dark", [0.2, 0.44, -0.12], [0.2, 0.47, 0.05], 0.014);
+}
+
+// Superbike: full fairing with twin slit headlights, tall screen, TFT dash,
+// clip-ons, a radiator behind the fairing, belly pan, rear-sets, a high tail
+// with its light and a plate hanger, chain drive and radial calipers.
 function superbikeParts(P) {
   const fz = 0.72,
     rz = -0.72,
     wy = 0.31;
-  P.wheel(0.62, 0.15, 0, wy, fz, {
-    both: true,
-    profile: 0.18,
-    rimMat: "accent",
-    spokes: 3,
-  });
-  P.wheel(0.62, 0.2, 0, wy, rz, {
-    both: true,
-    profile: 0.2,
-    rimMat: "accent",
-    spokes: 3,
-  });
-  for (const s of [-1, 1])
-    P.cyl(0.3, 0.012, s * 0.085, wy, fz, "chrome", 0, Math.PI / 2);
+  P.wheel(0.62, 0.15, 0, wy, fz, { both: true, profile: 0.18, rimMat: "accent", spokes: 3 });
+  P.wheel(0.62, 0.2, 0, wy, rz, { both: true, profile: 0.2, rimMat: "accent", spokes: 3 });
+  for (const s of [-1, 1]) disc(P, s, 0.085, wy, fz, 0.3, "accent");
+  disc(P, 1, 0.1, wy, rz, 0.2);
   P.fender(0.36, 0.14, 0, wy, fz, Math.PI * 0.35, Math.PI * 0.45, "body");
   P.fender(0.36, 0.2, 0, wy, rz, Math.PI * 0.3, Math.PI * 0.3, "dark");
   // front: fairing with twin slit headlights, windscreen, forks, clip-ons
@@ -1492,19 +1720,23 @@ function superbikeParts(P) {
     [0.87, 0.66, 0.84, 0.07, 0.05, 0.04],
   ]);
   P.strut("glass", [0, 0.93, 0.74], [0, 1.1, 0.46], 0.24, 0.012);
+  P.box(0.16, 0.08, 0.02, 0, 0.98, 0.5, "glass", -0.9); // TFT dash
+  P.box(0.03, 0.05, 0.06, 0, 0.83, 0.87, "dark"); // ram-air intake
   for (const s of [-1, 1]) {
     P.box(0.06, 0.04, 0.06, s * 0.045, 0.78, 0.86, "light", 0, s * 0.3);
-    P.strut(
-      "accent",
-      [s * 0.205, 0.6, 0.12],
-      [s * 0.17, 0.74, 0.68],
-      0.012,
-      0.07,
-    ); // fairing flash
+    P.box(0.07, 0.015, 0.05, s * 0.06, 0.745, 0.85, "amber", 0, s * 0.3);
+    P.strut("accent", [s * 0.205, 0.6, 0.12], [s * 0.17, 0.74, 0.68], 0.012, 0.07); // fairing flash
+    // side vents
+    for (let k = 0; k < 3; k++) P.strut("dark", [s * 0.208, 0.5 + k * 0.06, 0.2], [s * 0.19, 0.54 + k * 0.06, 0.42], 0.01, 0.025);
     P.box(0.1, 0.05, 0.08, s * 0.22, 0.95, 0.6, "dark"); // mirrors
+    P.box(0.05, 0.02, 0.02, s * 0.25, 0.95, 0.64, "amber");
     P.strut("chrome", [s * 0.085, wy, fz], [s * 0.085, 0.96, 0.5], 0.05);
+    P.strut("accent", [s * 0.085, wy, fz], [s * 0.085, 0.55, fz - 0.08], 0.064); // gold sliders
     P.strut("dark", [s * 0.09, 0.94, 0.5], [s * 0.3, 0.91, 0.42], 0.03);
+    P.cyl(0.042, 0.12, s * 0.3, 0.91, 0.42, "dark", 0, Math.PI / 2);
   }
+  // radiator behind the fairing
+  P.box(0.34, 0.26, 0.04, 0, 0.6, 0.38, "dark", -0.3);
   // tank, seat, pointed tail, belly pan
   P.loft("body", [
     [-0.3, 0.82, 1.0, 0.12, 0.11, 0.07],
@@ -1520,18 +1752,404 @@ function superbikeParts(P) {
     [-0.62, 0.86, 1.02, 0.12, 0.1, 0.04],
   ]);
   P.loft("accent", [
+    [-0.85, 0.94, 0.98, 0.06, 0.05, 0.015],
+    [-0.62, 0.9, 0.96, 0.1, 0.09, 0.02],
+  ]); // seat cowl stripe
+  P.loft("accent", [
     [-0.2, 0.25, 0.42, 0.13, 0.17, 0.05],
     [0.35, 0.3, 0.5, 0.15, 0.19, 0.05],
   ]);
-  P.box(0.1, 0.04, 0.04, 0, 1.0, -0.99, "tail");
+  P.box(0.12, 0.04, 0.04, 0, 1.0, -0.99, "tail");
   P.strut("dark", [0, 0.9, -0.8], [0, 0.72, -0.94], 0.03);
-  P.box(0.16, 0.1, 0.01, 0, 0.7, -0.95, "plate", -0.3);
-  // engine, swingarm, exhaust
+  plateAndSignals(P, 0.7, -0.96, 0.11);
+  // engine, swingarm, exhaust, chain, rear-sets
   P.box(0.3, 0.32, 0.5, 0, 0.5, 0.0, "dark");
-  for (const s of [-1, 1])
+  P.cyl(0.2, 0.04, 0.17, 0.42, -0.02, "rim", 0, Math.PI / 2);
+  for (const s of [-1, 1]) {
     P.strut("chrome", [s * 0.1, 0.44, -0.1], [s * 0.1, wy, rz], 0.07, 0.1);
+    P.box(0.025, 0.12, 0.14, s * 0.15, 0.55, -0.32, "rim", 0.4);
+    P.cyl(0.028, 0.09, s * 0.19, 0.5, -0.36, "dark", 0, Math.PI / 2);
+  }
+  chain(P, [0.42, -0.05], [wy, rz], 0.1);
   P.strut("chrome", [0.12, 0.3, 0.0], [0.18, 0.55, -0.55], 0.13);
   P.cyl(0.1, 0.02, 0.185, 0.565, -0.57, "dark", Math.PI / 2 - 0.43);
+}
+
+// Cruiser: long and low, a raked chrome fork, wire wheels (fat rear tyre),
+// deep valanced fenders, a teardrop tank with a chrome dash, pull-back bars,
+// a big chrome headlight with passing lamps, an air-cooled V-twin with its
+// round air cleaner, staggered shotgun pipes, floorboards and saddlebags.
+function cruiserParts(P) {
+  const fz = 0.98,
+    rz = -0.8,
+    fy = 0.35,
+    ry = 0.33;
+  wireWheel(P, 0.7, 0.12, fy, fz, { spokes: 20 });
+  wireWheel(P, 0.66, 0.22, ry, rz, { profile: 0.21, spokes: 20 });
+  disc(P, 1, 0.07, fy, fz, 0.29);
+  P.fender(0.41, 0.17, 0, fy, fz, Math.PI * 0.28, Math.PI * 0.5, "body");
+  P.fender(0.39, 0.28, 0, ry, rz, Math.PI * 0.12, Math.PI * 0.62, "body");
+  // raked fork, clamps, headlight + passing lamps
+  for (const sd of [-1, 1]) {
+    P.strut("chrome", [sd * 0.1, fy, fz], [sd * 0.1, 0.66, 0.79], 0.07);
+    P.strut("chrome", [sd * 0.1, 0.66, 0.79], [sd * 0.1, 1.07, 0.52], 0.05);
+    P.sphere(0.08, sd * 0.1, fy, fz, "chrome");
+  }
+  P.box(0.3, 0.06, 0.12, 0, 0.92, 0.62, "chrome", -0.58);
+  P.box(0.3, 0.05, 0.12, 0, 1.07, 0.52, "chrome", -0.58);
+  P.sphere(0.27, 0, 0.94, 0.74, "chrome", 1, 1, 0.8);
+  P.cyl(0.22, 0.012, 0, 0.94, 0.845, "light", Math.PI / 2);
+  P.torus(0.225, 0.026, 0, 0.94, 0.84, "chrome", Math.PI / 2);
+  P.strut("chrome", [-0.2, 0.82, 0.68], [0.2, 0.82, 0.68], 0.025);
+  for (const sd of [-1, 1]) {
+    P.sphere(0.12, sd * 0.2, 0.82, 0.72, "chrome", 1, 1, 0.8);
+    P.cyl(0.095, 0.01, sd * 0.2, 0.82, 0.77, "light", Math.PI / 2);
+    P.strut("chrome", [sd * 0.13, 1.0, 0.6], [sd * 0.27, 1.0, 0.62], 0.016);
+    P.sphere(0.06, sd * 0.28, 1.0, 0.63, "amber", 1, 1, 1.3);
+  }
+  // pull-back bars on risers
+  for (const sd of [-1, 1]) {
+    P.strut("chrome", [sd * 0.06, 1.08, 0.51], [sd * 0.08, 1.2, 0.49], 0.035);
+    pipe(P, "chrome", [[0, 1.2, 0.49], [sd * 0.24, 1.21, 0.47], [sd * 0.36, 1.19, 0.33]], 0.028);
+    barEnd(P, sd, 0.43, 1.19, 0.3);
+  }
+  // frame: neck, backbone, twin down tubes into a cradle, rear stays
+  P.strut("dark", [0, 0.9, 0.62], [0, 1.08, 0.52], 0.08);
+  P.strut("dark", [0, 1.0, 0.56], [0, 0.72, -0.25], 0.055);
+  for (const sd of [-1, 1]) {
+    pipe(P, "dark", [[sd * 0.05, 0.92, 0.6], [sd * 0.1, 0.25, 0.42], [sd * 0.1, 0.2, -0.25], [sd * 0.1, 0.62, -0.32]], 0.035);
+    P.strut("dark", [sd * 0.1, 0.36, -0.28], [sd * 0.1, ry, rz], 0.045, 0.06);
+    P.strut("chrome", [sd * 0.13, 0.4, -0.7], [sd * 0.12, 0.74, -0.5], 0.035);
+    P.strut("dark", [sd * 0.1, 0.62, -0.32], [sd * 0.1, 0.72, -0.85], 0.03);
+  }
+  // teardrop tank with a chrome dash and speedo
+  P.loft("body", [
+    [-0.04, 0.78, 0.96, 0.1, 0.11, 0.07],
+    [0.18, 0.74, 1.02, 0.15, 0.16, 0.1],
+    [0.42, 0.8, 1.0, 0.13, 0.12, 0.08],
+    [0.56, 0.88, 0.98, 0.06, 0.06, 0.04],
+  ]);
+  P.loft("chrome", [
+    [0.0, 0.99, 1.03, 0.04, 0.035, 0.015],
+    [0.4, 1.0, 1.04, 0.045, 0.04, 0.015],
+  ]);
+  P.cyl(0.11, 0.04, 0, 1.045, 0.36, "chrome", -0.25);
+  P.cyl(0.09, 0.01, 0, 1.066, 0.365, "plate", -0.25);
+  // scooped seat, pillion pad
+  P.loft("dark", [
+    [-0.5, 0.64, 0.8, 0.12, 0.13, 0.05],
+    [-0.28, 0.6, 0.72, 0.18, 0.18, 0.06],
+    [-0.02, 0.66, 0.8, 0.12, 0.1, 0.05],
+  ]);
+  P.loft("dark", [
+    [-0.82, 0.72, 0.8, 0.09, 0.09, 0.03],
+    [-0.52, 0.72, 0.81, 0.11, 0.11, 0.04],
+  ]);
+  // V-twin: crankcase, two finned barrels in a V, heads, rocker covers,
+  // pushrod tubes, air cleaner (right), primary cover (left)
+  P.loft("rim", [
+    [-0.2, 0.22, 0.48, 0.12, 0.13, 0.06],
+    [0.28, 0.22, 0.48, 0.12, 0.13, 0.06],
+  ]);
+  const cyl = (a, b) => {
+    P.strut("dark", a, b, 0.17);
+    if (!LO) fins(P, "rim", a, b, 0.24, 7);
+    const h = lerp3(a, b, 1.25);
+    P.strut("rim", b, h, 0.22, 0.24);
+    P.strut("chrome", h, lerp3(a, b, 1.4), 0.18, 0.2);
+  };
+  cyl([0, 0.46, 0.18], [0, 0.72, 0.34]);
+  cyl([0, 0.46, 0.0], [0, 0.72, -0.16]);
+  for (const sd of [-1, 1]) P.strut("chrome", [sd * 0.05, 0.45, 0.1], [sd * 0.06, 0.78, sd > 0 ? 0.36 : -0.18], 0.02);
+  P.cyl(0.24, 0.07, 0.17, 0.62, 0.1, "chrome", 0, Math.PI / 2);
+  P.cyl(0.14, 0.075, 0.175, 0.62, 0.1, "body", 0, Math.PI / 2);
+  P.loft("chrome", [
+    [-0.42, 0.24, 0.46, 0.05, 0.05, 0.08, -0.17],
+    [0.02, 0.24, 0.5, 0.05, 0.05, 0.1, -0.17],
+  ]);
+  P.strut("dark", [-0.16, 0.3, -0.4], [-0.12, ry, rz], 0.05);
+  // staggered shotgun pipes on the right
+  pipe(P, "chrome", [[0.08, 0.82, 0.4], [0.17, 0.5, 0.5], [0.22, 0.3, 0.25], [0.24, 0.3, -0.45]], 0.065);
+  pipe(P, "chrome", [[0.08, 0.8, -0.22], [0.2, 0.46, -0.24], [0.24, 0.45, -0.45]], 0.065);
+  P.strut("chrome", [0.24, 0.3, -0.45], [0.25, 0.31, -1.05], 0.09);
+  P.strut("chrome", [0.24, 0.45, -0.45], [0.25, 0.46, -1.08], 0.09);
+  for (const y of [0.31, 0.46]) P.cyl(0.07, 0.01, 0.25, y, y < 0.4 ? -1.055 : -1.085, "dark", Math.PI / 2);
+  // floorboards, saddlebags, tail light, plate
+  for (const sd of [-1, 1]) {
+    P.box(0.13, 0.03, 0.3, sd * 0.27, 0.3, 0.32, "dark");
+    P.strut("chrome", [sd * 0.1, 0.27, 0.3], [sd * 0.22, 0.29, 0.32], 0.02);
+    P.loft("accent", [
+      [-0.98, 0.48, 0.76, 0.075, 0.075, 0.07, sd * 0.29],
+      [-0.5, 0.48, 0.78, 0.075, 0.075, 0.08, sd * 0.29],
+    ]);
+    P.box(0.02, 0.12, 0.04, sd * 0.37, 0.68, -0.62, "chrome");
+    P.box(0.02, 0.12, 0.04, sd * 0.37, 0.68, -0.86, "chrome");
+  }
+  P.box(0.15, 0.06, 0.05, 0, 0.76, -1.16, "tail");
+  plateAndSignals(P, 0.6, -1.18, 0.15);
+}
+
+// Scooter: small wheels, a curved leg shield with a horn cover, a flat
+// floor, a bulbous rear body over the engine, a long seat, a headlight in
+// the handlebar cover, a rear rack and the exhaust low on the right.
+function scooterParts(P) {
+  const fz = 0.6,
+    rz = -0.55,
+    wy = 0.22;
+  for (const z of [rz, fz]) P.wheel(0.44, 0.11, 0, wy, z, { both: true, profile: 0.26, rimMat: "rim", spokes: 5 });
+  disc(P, 1, 0.065, wy, fz, 0.19);
+  P.fender(0.26, 0.13, 0, wy, fz, Math.PI * 0.35, Math.PI * 0.42, "body");
+  // front link fork and the steering column
+  for (const sd of [-1, 1]) P.strut("dark", [sd * 0.07, wy, fz], [sd * 0.06, 0.52, 0.5], 0.045);
+  P.strut("dark", [0, 0.5, 0.5], [0, 1.0, 0.42], 0.06);
+  // leg shield and horn cover, floor, belly
+  P.loft("body", [
+    [0.34, 0.3, 1.0, 0.18, 0.2, 0.08],
+    [0.46, 0.3, 0.9, 0.17, 0.15, 0.09],
+    [0.55, 0.46, 0.78, 0.08, 0.06, 0.04],
+  ]);
+  P.box(0.1, 0.13, 0.04, 0, 0.72, 0.58, "accent", -0.25);
+  P.box(0.34, 0.04, 0.48, 0, 0.3, 0.08, "dark");
+  for (let k = 0; k < 4; k++) P.box(0.3, 0.006, 0.02, 0, 0.323, -0.08 + k * 0.1, "rim");
+  P.loft("body", [
+    [-0.18, 0.16, 0.29, 0.13, 0.17, 0.04],
+    [0.36, 0.16, 0.29, 0.14, 0.17, 0.04],
+  ]);
+  // rear body, side trim, seat, rack, tail light
+  P.loft("body", [
+    [-0.9, 0.48, 0.62, 0.06, 0.06, 0.05],
+    [-0.65, 0.3, 0.74, 0.19, 0.19, 0.12],
+    [-0.3, 0.27, 0.75, 0.21, 0.2, 0.12],
+    [-0.08, 0.28, 0.68, 0.16, 0.16, 0.08],
+  ]);
+  for (const sd of [-1, 1]) {
+    P.strut("accent", [sd * 0.21, 0.5, -0.12], [sd * 0.2, 0.52, -0.7], 0.012, 0.03);
+    for (let k = 0; k < 3; k++) P.box(0.01, 0.025, 0.12, sd * 0.215, 0.4 + k * 0.045, -0.42, "dark");
+  }
+  P.loft("dark", [
+    [-0.74, 0.73, 0.82, 0.1, 0.1, 0.04],
+    [-0.4, 0.74, 0.84, 0.15, 0.15, 0.05],
+    [-0.1, 0.72, 0.82, 0.14, 0.14, 0.05],
+  ]);
+  for (const sd of [-1, 1]) P.strut("chrome", [sd * 0.1, 0.8, -0.74], [sd * 0.1, 0.8, -0.98], 0.02);
+  P.strut("chrome", [-0.1, 0.8, -0.98], [0.1, 0.8, -0.98], 0.02);
+  P.strut("chrome", [-0.1, 0.8, -0.86], [0.1, 0.8, -0.86], 0.015);
+  P.box(0.14, 0.05, 0.04, 0, 0.6, -0.92, "tail");
+  plateAndSignals(P, 0.45, -0.9, 0.12);
+  // handlebar cover with the headlight and speedo, bars
+  P.loft("body", [
+    [0.3, 0.93, 1.05, 0.12, 0.1, 0.04],
+    [0.52, 0.94, 1.04, 0.14, 0.1, 0.05],
+  ]);
+  P.cyl(0.13, 0.012, 0, 0.99, 0.53, "light", Math.PI / 2);
+  P.torus(0.135, 0.016, 0, 0.99, 0.528, "chrome", Math.PI / 2);
+  P.box(0.12, 0.012, 0.08, 0, 1.055, 0.38, "glass", -0.25);
+  for (const sd of [-1, 1]) {
+    P.strut("body", [sd * 0.12, 0.99, 0.42], [sd * 0.24, 0.99, 0.4], 0.04);
+    barEnd(P, sd, 0.32, 0.99, 0.4);
+    P.sphere(0.05, sd * 0.13, 0.96, 0.52, "amber", 1.5, 1, 1);
+  }
+  // engine and swingarm unit, exhaust
+  P.loft("dark", [
+    [-0.62, 0.16, 0.34, 0.06, 0.06, 0.04, -0.1],
+    [-0.1, 0.16, 0.36, 0.07, 0.07, 0.05, -0.1],
+  ]);
+  pipe(P, "chrome", [[0.0, 0.2, 0.0], [0.13, 0.22, -0.2], [0.16, 0.3, -0.42]], 0.045);
+  P.strut("chrome", [0.16, 0.3, -0.4], [0.17, 0.38, -0.74], 0.09);
+  P.cyl(0.07, 0.02, 0.17, 0.384, -0.75, "dark", Math.PI / 2 - 0.25);
+}
+
+// Dirt bike: tall long-travel forks, big wire wheels with knobbly tyres, a
+// high beak fender, a front number plate, wide bars with a crossbar pad,
+// radiator shrouds, a long flat seat, a single-cylinder motor with a skid
+// plate, a high pipe tucked up under the tail and a long swingarm.
+function dirtbikeParts(P) {
+  const fz = 0.75,
+    rz = -0.7,
+    wy = 0.36;
+  wireWheel(P, 0.74, 0.11, wy, fz, { knobs: true, profile: 0.2, rim: "dark", hub: "rim", spokeMat: "chrome" });
+  wireWheel(P, 0.72, 0.15, wy, rz, { knobs: true, profile: 0.22, rim: "dark", hub: "rim", spokeMat: "chrome" });
+  disc(P, 1, 0.07, wy, fz, 0.26, "accent");
+  disc(P, -1, 0.07, wy, rz, 0.2);
+  // forks: chunky lower legs, chrome uppers, clamps
+  const top = [0.48, 1.13],
+    mid = [fz - 0.13, wy + 0.4];
+  for (const sd of [-1, 1]) {
+    P.strut("dark", [sd * 0.09, wy, fz], [sd * 0.09, mid[1], mid[0]], 0.068);
+    P.strut("chrome", [sd * 0.09, mid[1], mid[0]], [sd * 0.09, top[1], top[0]], 0.05);
+    P.strut("body", [sd * 0.13, wy + 0.04, fz + 0.03], [sd * 0.13, wy + 0.3, fz - 0.06], 0.012, 0.06); // fork guards
+  }
+  P.box(0.3, 0.05, 0.11, 0, 0.98, 0.535, "rim", -0.3);
+  P.box(0.3, 0.05, 0.1, 0, 1.13, 0.48, "rim", -0.3);
+  // high beak fender, front plate with a small light, bars
+  P.loft("body", [
+    [0.38, 0.95, 0.99, 0.07, 0.08, 0.02],
+    [0.72, 0.96, 1.0, 0.1, 0.1, 0.02],
+    [1.02, 0.88, 0.92, 0.06, 0.06, 0.015],
+  ]);
+  P.box(0.26, 0.24, 0.02, 0, 1.1, 0.6, "plate", -0.4);
+  P.box(0.27, 0.03, 0.025, 0, 1.235, 0.553, "accent", -0.4);
+  P.box(0.08, 0.05, 0.03, 0, 1.03, 0.635, "light", -0.4);
+  P.strut("dark", [-0.4, 1.25, 0.42], [0.4, 1.25, 0.42], 0.028);
+  P.box(0.2, 0.05, 0.06, 0, 1.27, 0.43, "accent");
+  for (const sd of [-1, 1]) {
+    P.strut("dark", [sd * 0.06, 1.13, 0.48], [sd * 0.07, 1.25, 0.43], 0.03);
+    barEnd(P, sd, 0.42, 1.25, 0.42, false);
+    P.box(0.05, 0.03, 0.16, sd * 0.4, 1.24, 0.5, "accent"); // hand guards
+  }
+  // frame, radiator shrouds, tank, long flat seat, side panels, rear fender
+  P.strut("dark", [0, 0.98, 0.54], [0, 1.13, 0.48], 0.07);
+  P.strut("rim", [0, 0.99, 0.5], [0, 0.32, 0.3], 0.05);
+  for (const sd of [-1, 1]) {
+    P.strut("rim", [sd * 0.04, 1.05, 0.48], [sd * 0.1, 0.9, -0.12], 0.035);
+    P.strut("rim", [sd * 0.1, 0.9, -0.12], [sd * 0.1, 0.42, -0.06], 0.035);
+    P.strut("rim", [sd * 0.08, 0.3, 0.3], [sd * 0.1, 0.42, -0.06], 0.03);
+    P.strut("dark", [sd * 0.1, 0.92, -0.14], [sd * 0.08, 0.98, -0.75], 0.025);
+    P.box(0.03, 0.18, 0.12, sd * 0.12, 0.7, 0.3, "dark", -0.2); // radiators
+    P.strut("body", [sd * 0.155, 1.0, 0.38], [sd * 0.18, 0.76, 0.14], 0.018, 0.17); // shrouds
+    P.strut("accent", [sd * 0.168, 0.95, 0.33], [sd * 0.188, 0.8, 0.18], 0.012, 0.06);
+    P.strut("body", [sd * 0.12, 0.92, -0.18], [sd * 0.11, 0.88, -0.58], 0.02, 0.15);
+    P.strut("accent", [sd * 0.13, 0.86, -0.24], [sd * 0.12, 0.83, -0.5], 0.01, 0.05);
+  }
+  P.loft("body", [
+    [-0.02, 0.9, 1.04, 0.1, 0.1, 0.05],
+    [0.3, 0.92, 1.06, 0.12, 0.1, 0.05],
+  ]);
+  P.loft("dark", [
+    [-0.72, 0.96, 1.05, 0.08, 0.08, 0.03],
+    [-0.2, 0.98, 1.07, 0.11, 0.11, 0.04],
+    [0.22, 1.02, 1.09, 0.08, 0.08, 0.03],
+  ]);
+  P.loft("body", [
+    [-1.08, 1.0, 1.03, 0.05, 0.05, 0.01],
+    [-0.6, 0.95, 1.0, 0.11, 0.11, 0.02],
+  ]);
+  P.box(0.08, 0.03, 0.03, 0, 0.98, -0.96, "tail");
+  // single-cylinder motor, skid plate, high pipe
+  P.loft("dark", [
+    [-0.1, 0.26, 0.52, 0.11, 0.12, 0.05],
+    [0.22, 0.26, 0.52, 0.11, 0.12, 0.05],
+  ]);
+  const c0 = [0, 0.52, 0.14],
+    c1 = [0, 0.76, 0.24];
+  P.strut("rim", c0, c1, 0.17);
+  if (!LO) fins(P, "rim", c0, c1, 0.23, 5);
+  P.strut("dark", c1, [0, 0.84, 0.275], 0.2, 0.18);
+  P.cyl(0.18, 0.04, 0.12, 0.38, 0.05, "rim", 0, Math.PI / 2);
+  P.box(0.2, 0.03, 0.46, 0, 0.23, 0.08, "rim", 0.08);
+  pipe(P, "chrome", [[0.03, 0.74, 0.32], [0.12, 0.6, 0.4], [0.16, 0.44, 0.24], [0.16, 0.5, -0.12], [0.16, 0.74, -0.34]], 0.045);
+  P.strut("rim", [0.16, 0.74, -0.32], [0.16, 0.93, -0.86], 0.11);
+  P.cyl(0.08, 0.03, 0.16, 0.935, -0.875, "dark", Math.PI / 2 - 0.33);
+  // long swingarm, linkage shock, chain, pegs
+  for (const sd of [-1, 1]) {
+    P.strut("rim", [sd * 0.1, 0.45, -0.06], [sd * 0.09, wy, rz], 0.045, 0.075);
+    P.cyl(0.03, 0.1, sd * 0.17, 0.44, -0.12, "dark", 0, Math.PI / 2);
+  }
+  P.strut("chrome", [0, 0.4, -0.22], [0, 0.92, -0.08], 0.032);
+  P.strut("accent", [0, 0.5, -0.2], [0, 0.86, -0.1], 0.06);
+  chain(P, [0.42, -0.04], [wy, rz], 0.12);
+}
+
+// ---- riders (the people on traffic bikes)
+// Built in the pose each kind of bike puts you in: sat on its seat, hands
+// on its grips, feet on its pegs (or its floor / floorboards). Joints are
+// found from those points (two-bone: hip → knee → foot, shoulder → elbow →
+// hand), so one body fits every bike. g: { hip: [y, z], grip: [y, z, x],
+// peg: [y, z, x], lean } in the bike's own coordinates.
+export const RIDE = {
+  bike: { hip: [0.99, -0.34], grip: [1.075, 0.38, 0.33], peg: [0.42, -0.2, 0.2], lean: 0.54 },
+  superbike: { hip: [1.04, -0.36], grip: [0.92, 0.42, 0.3], peg: [0.5, -0.36, 0.19], lean: 1.0 },
+  cruiser: { hip: [0.8, -0.27], grip: [1.19, 0.3, 0.43], peg: [0.33, 0.33, 0.27], lean: 0.1 },
+  scooter: { hip: [0.92, -0.15], grip: [0.99, 0.4, 0.32], peg: [0.34, 0.14, 0.14], lean: 0.32 },
+  dirtbike: { hip: [1.14, -0.2], grip: [1.25, 0.42, 0.4], peg: [0.46, -0.12, 0.17], lean: 0.45 },
+  snowmobile: { hip: [1.0, -0.42], grip: [1.0, 0.0, 0.42], peg: [0.36, -0.2, 0.36], lean: 0.22 },
+};
+// (the player sits each bike the same way: see enterVehicle / gripBars in main.js)
+for (const k in RIDE) SPECS[k].ride = RIDE[k];
+const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const len3 = (a) => Math.hypot(a[0], a[1], a[2]);
+// The middle joint of a two-bone limb from a to b (lengths l1, l2), bending
+// toward dir.
+function joint(a, b, l1, l2, dir) {
+  const v = sub3(b, a),
+    d = Math.min(len3(v), l1 + l2 - 0.002),
+    u = v.map((c) => c / (len3(v) || 1));
+  const along = (l1 * l1 - l2 * l2 + d * d) / (2 * d),
+    h = Math.sqrt(Math.max(0, l1 * l1 - along * along));
+  const dot = dir[0] * u[0] + dir[1] * u[1] + dir[2] * u[2];
+  const p = [dir[0] - u[0] * dot, dir[1] - u[1] * dot, dir[2] - u[2] * dot],
+    pl = len3(p) || 1;
+  return [0, 1, 2].map((k) => a[k] + u[k] * along + (p[k] / pl) * h);
+}
+function riderParts(g) {
+  return (P) => {
+    const [hy, hz] = g.hip,
+      ld = [0, Math.cos(g.lean), Math.sin(g.lean)],
+      at = (o, t) => [o[0] + ld[0] * t, o[1] + ld[1] * t, o[2] + ld[2] * t];
+    const hip = [0, hy, hz],
+      neck = at(hip, 0.56),
+      head = [0, neck[1] + 0.15, neck[2] + 0.05];
+    if (LO > 1) {
+      // far away: just a jacket and legs
+      P.strut("body", at(hip, 0.04), at(hip, 0.7), 0.38, 0.24);
+      P.box(0.3, 0.3, 0.6, 0, (hy + g.peg[0]) / 2, (hz + g.peg[1]) / 2, "pants");
+      return;
+    }
+    P.box(0.33, 0.17, 0.26, 0, hy, hz, "pants");
+    P.strut("body", at(hip, 0.03), neck, 0.38, 0.23);
+    P.strut("body", at(hip, 0.36), at(hip, 0.5), 0.42, 0.25); // (shoulders)
+    P.cyl(0.1, 0.1, 0, neck[1] + 0.03, neck[2] + 0.01, "skin");
+    P.sphere(0.27, head[0], head[1], head[2], "accent", 1, 1.02, 1.1);
+    P.sphere(0.22, 0, head[1] - 0.005, head[2] + 0.055, "glass", 0.92, 0.55, 0.95);
+    for (const sd of [-1, 1]) {
+      const sh = [sd * 0.19, ...at(hip, 0.47).slice(1)],
+        hand = [sd * g.grip[2], g.grip[0], g.grip[1]],
+        el = joint(sh, hand, 0.31, 0.3, [sd * 0.6, -0.6, -0.1]);
+      P.strut("body", sh, el, 0.11);
+      P.sphere(0.11, el[0], el[1], el[2], "body");
+      P.strut("body", el, hand, 0.095);
+      P.sphere(0.1, hand[0], hand[1], hand[2], "dark", 1, 0.9, 1.2);
+      const hp = [sd * 0.11, hy, hz],
+        foot = [sd * g.peg[2], g.peg[0] + 0.07, g.peg[1]],
+        kn = joint(hp, foot, 0.46, 0.46, [sd * 0.25, 0.6, 1]);
+      P.strut("pants", hp, kn, 0.155);
+      P.sphere(0.14, kn[0], kn[1], kn[2], "pants");
+      P.strut("pants", kn, foot, 0.12);
+      P.box(0.11, 0.12, 0.27, foot[0], foot[1] - 0.04, foot[2] + 0.06, "dark");
+    }
+  };
+}
+// Rider outfits: jacket, helmet, trousers, skin.
+const OUTFITS = [
+  ["#1b1c1f", "#e9e9e6", "#24262c", "#c08462"],
+  ["#7a1f22", "#151618", "#2b3a55", "#e0b08c"],
+  ["#2d4a6b", "#f2c12e", "#2a2b30", "#8d5a3c"],
+  ["#4b5a2c", "#c62828", "#3a352e", "#e0b08c"],
+  ["#c9b48a", "#1e5fbf", "#23252b", "#5c3a26"],
+];
+const riderTpls = {};
+let riderN = 0;
+// A rider template for this kind of bike (outfits taken in turn).
+function riderTemplate(kind) {
+  const o = riderN++ % OUTFITS.length,
+    key = kind + o;
+  if (!riderTpls[key]) {
+    const [jacket, helmet, pants, skin] = OUTFITS[o];
+    const M = {
+      body: litMat("riderJacket" + o, hex(jacket), 0.25),
+      accent: litMat("riderHelmet" + o, hex(helmet), 0.7),
+      pants: litMat("riderPants" + o, hex(pants), 0.08),
+      skin: litMat("riderSkin" + o, hex(skin), 0.15),
+      dark: darkM,
+      glass: glassM,
+    };
+    const parts = riderParts(RIDE[kind] || RIDE.bike);
+    const t = build("rider_" + key, M, parts, false);
+    t.addLODLevel(LOD_NEAR, build("rider_" + key + "Lo", M, parts, false, 1));
+    t.addLODLevel(LOD_MID, build("rider_" + key + "Lo2", M, parts, false, 2));
+    riderTpls[key] = { tpl: t, look: OUTFITS[o] };
+  }
+  return riderTpls[key];
 }
 
 // Pools (weighted by repetition).
@@ -1558,6 +2176,7 @@ export function initVehicleTemplates() {
   glassM = litMat("carGlassM", hex("#1c2630"), 0.9);
   glassM.specularPower = 128;
   plateM = litMat("plateM", hex("#e9e7dc"), 0.1);
+  amberM = flatMat("amberLightM", hex("#ff9a1f"), 1);
   burntM = litMat("burntM", hex("#1b1817"));
   burntGlassM = litMat("burntGlassM", hex("#0a0a0a"));
 
@@ -1617,9 +2236,33 @@ export function initVehicleTemplates() {
   ].map(([b, a], i) =>
     model("supercar", "supercar" + i, { body: b, accent: a }, sup),
   );
-  const bikes = ["#a3262a", "#1f4f9a", "#222326", "#c8681a"].map((c, i) =>
-    model("bike", "bike" + i, { body: c }, bikeParts),
-  );
+  // (body, accent: the frame / stripes / rim pinstripes)
+  const bikes = [
+    ["#a3262a", "#c9c9c4"],
+    ["#1f4f9a", "#d4402e"],
+    ["#222326", "#d4402e"],
+    ["#c8681a", "#1c1c1e"],
+  ].map(([b, a], i) => model("bike", "bike" + i, { body: b, accent: a }, bikeParts));
+  // (accent: the saddlebags' leather)
+  const cruisers = [
+    ["#111214", "#3a2618"],
+    ["#6d1418", "#2a1c14"],
+    ["#d8d2c4", "#5a3a22"],
+    ["#1d3b2a", "#3a2618"],
+  ].map(([b, a], i) => model("cruiser", "cruiser" + i, { body: b, accent: a }, cruiserParts));
+  const scooters = [
+    ["#9fd1c0", "#e9e7dc"],
+    ["#e9e7dc", "#c0392b"],
+    ["#c0392b", "#e9e7dc"],
+    ["#f2c12e", "#1b1b1b"],
+    ["#2f5d8a", "#e9e7dc"],
+  ].map(([b, a], i) => model("scooter", "scooter" + i, { body: b, accent: a }, scooterParts));
+  const dirtbikes = [
+    ["#e85d0c", "#1b1b1b"],
+    ["#f2c12e", "#1e5fbf"],
+    ["#1e8a3c", "#111214"],
+    ["#e9e9e6", "#c62828"],
+  ].map(([b, a], i) => model("dirtbike", "dirtbike" + i, { body: b, accent: a }, dirtbikeParts));
   const superbikes = [
     ["#00a86b", "#111"],
     ["#c62828", "#fff"],
@@ -1648,6 +2291,17 @@ export function initVehicleTemplates() {
     cityBus,
     cityBus,
     supers[0],
+    // motorbikes, ridden (see riders)
+    bikes[0],
+    bikes[1],
+    bikes[2],
+    superbikes[0],
+    superbikes[2],
+    cruisers[0],
+    cruisers[1],
+    scooters[0],
+    scooters[3],
+    dirtbikes[0],
   ];
   T.parisTraffic = [
     ...hatches,
@@ -1660,6 +2314,10 @@ export function initVehicleTemplates() {
     vans[0],
     trucks[2],
     parisBus,
+    scooters[0],
+    scooters[1],
+    scooters[4],
+    bikes[3],
   ];
   T.cityParked = [
     taxi,
@@ -1701,6 +2359,10 @@ export function initVehicleTemplates() {
     vans[3],
     suvs[1],
     trucks[1],
+    scooters[2],
+    scooters[1],
+    bikes[1],
+    cruisers[2],
   ];
   T.londonParked = [
     cab,
@@ -1717,7 +2379,26 @@ export function initVehicleTemplates() {
     supers[1],
     decker,
   ];
-  T.bikes = [...bikes, ...bikes, ...superbikes];
+  T.bikes = [...bikes, ...bikes, ...superbikes, ...cruisers, ...scooters, ...dirtbikes];
+  // Kathmandu: its narrow lanes are full of scooters and small bikes
+  T.ktmTraffic = [
+    taxi,
+    sedans[2],
+    sedans[3],
+    hatches[0],
+    hatches[3],
+    suvs[2],
+    vans[1],
+    ...scooters,
+    ...scooters,
+    ...scooters,
+    bikes[0],
+    bikes[1],
+    bikes[3],
+    dirtbikes[1],
+    dirtbikes[2],
+    cruisers[3],
+  ];
   // the story's own vehicles (missions drive these along the roads)
   T.mission = {
     sedan: sedans[0], grey: sedans[3], suv: suvs[0], van: vans[1],
@@ -1727,6 +2408,9 @@ export function initVehicleTemplates() {
     supercar: supers[0],
     superbike: superbikes[1],
     bike: bikes[0],
+    cruiser: cruisers[1],
+    scooter: scooters[0],
+    dirtbike: dirtbikes[0],
     suv: suvs[2],
   };
   T.boats = [
@@ -1847,7 +2531,7 @@ export function spawnParked(START) {
         T.start[v.key],
         v.x,
         v.z,
-        v.h + (v.key.includes("bike") ? 0.35 : 0),
+        v.h + (SPECS[T.start[v.key].specKey].kind === "bike" ? 0.35 : 0),
       );
   } else {
     makeVehicle(T.start.supercar, START.x, START.z + 6, Math.PI / 2);
@@ -1972,7 +2656,9 @@ export function spawnTraffic() {
         ? T.parisTraffic
         : district === "london"
           ? T.londonTraffic
-          : T.cityTraffic;
+          : district === "kathmandu"
+            ? T.ktmTraffic
+            : T.cityTraffic;
     for (let i = 0; i < n; i++) {
       const tpl = pick(pool),
         spec = SPECS[tpl.specKey];
@@ -2001,6 +2687,7 @@ export function spawnTraffic() {
         },
       };
       t.mult = rr(0.8, 1.15) * (spec.traffic ?? 1);
+      if (spec.kind === "bike") mountRider(t);
       const [x, z, h] = laneTarget(t);
       t.vx = x;
       t.vz = z;
@@ -2071,7 +2758,11 @@ export function updateTraffic(dtFrame, now, ctx) {
     const dt = Math.min(t.acc, 0.25);
     t.acc = 0;
     // Knocked by a crash: slide + spin freely, then drift back into the lane.
-    if (t.knockT > 0) {
+    if (t.knockT > 0 || t.fallen) {
+      if (t.fallen && t.knockT <= 0) {
+        fallenBikes.push(t); // (left lying in the road: see below)
+        continue;
+      }
       t.knockT -= dt;
       const k = Math.exp(-2.6 * dt);
       t.vx += t.kvx * dt;
@@ -2082,6 +2773,11 @@ export function updateTraffic(dtFrame, now, ctx) {
       t.spin *= k;
       t.speed = 0;
       placeTraffic(t);
+      if (t.fallen) {
+        t.lean = (t.lean || 0) + (1.35 - (t.lean || 0)) * Math.min(1, dt * 6);
+        t.mesh.rotation.z = t.lean;
+        t.mesh.position.y += 0.15 * (t.lean / 1.35);
+      }
       const r = t.box.rot;
       r.cx = t.vx;
       r.cz = t.vz;
@@ -2175,15 +2871,31 @@ export function updateTraffic(dtFrame, now, ctx) {
       t.vx = x;
       t.vz = z;
     }
+    const h0 = t.heading;
     t.heading += angDiff(h, t.heading) * Math.min(1, dt * (sp.hd > 3 ? 4 : 7));
     placeTraffic(t);
+    if (sp.kind === "bike") {
+      // a bike leans into the turn (as much as its speed round it needs)
+      const turn = angDiff(t.heading, h0) / Math.max(dt, 1e-3),
+        want = clamp(-Math.atan((t.speed * turn) / 9.8), -0.5, 0.5);
+      t.lean = (t.lean || 0) + (want - (t.lean || 0)) * Math.min(1, dt * 5);
+      t.mesh.rotation.z = t.lean;
+    }
     const r = t.box.rot;
     r.cx = t.vx;
     r.cz = t.vz;
     r.c = Math.cos(t.heading);
     r.s = Math.sin(t.heading);
   }
+  for (const t of fallenBikes) {
+    const v = stealTraffic(t);
+    v.mesh.rotation.z = 1.35;
+    v.mesh.position.y = terrainH(t.vx, t.vz) + 0.15;
+    v.mesh.freezeWorldMatrix();
+  }
+  fallenBikes.length = 0;
 }
+const fallenBikes = [];
 // Set a traffic vehicle's mesh (and hit box) on the ground: on Kathmandu's
 // hills it rides at the road's height and pitches with the slope.
 function placeTraffic(t) {
@@ -2213,10 +2925,36 @@ export function knockTraffic(t, dx, dz, impact, pusherMass = 1) {
     (rand() < 0.5 ? -1 : 1) * clamp((impact * 0.07) / Math.sqrt(mass), 0, 3.2);
   t.knockT = 1.4 + impact * 0.03;
   t.stopUntil = performance.now() + 5000 + impact * 100;
+  if (t.rider) {
+    // a bike goes over and throws its rider
+    throwRider(t, t.kvx * 0.8 + Math.sin(t.heading) * t.speed * 0.5, t.kvz * 0.8 + Math.cos(t.heading) * t.speed * 0.5);
+    t.fallen = true;
+    t.spin *= 0.5;
+  }
   t.speed = 0;
 }
+// ---- riders on traffic bikes
+// main.js: riderOff(x, z, vx, vz, look) puts the thrown rider down as a
+// person in the street (people.js).
+export const trafficHooks = { riderOff: null };
+function mountRider(t) {
+  const r = riderTemplate(t.tpl.specKey);
+  t.rider = r.tpl.createInstance("rider");
+  t.rider.parent = t.mesh;
+  t.riderLook = r.look;
+}
+function throwRider(t, vx, vz) {
+  if (!t.rider) return;
+  t.rider.dispose();
+  t.rider = null;
+  const sx = Math.cos(t.heading),
+    sz = -Math.sin(t.heading); // (lands beside the bike, on its right)
+  if (trafficHooks.riderOff) trafficHooks.riderOff(t.vx + sx * 0.7, t.vz + sz * 0.7, vx, vz, t.riderLook);
+}
 export function stealTraffic(t) {
-  traffic.splice(traffic.indexOf(t), 1);
+  const i = traffic.indexOf(t);
+  if (i >= 0) traffic.splice(i, 1);
+  throwRider(t, Math.cos(t.heading) * (2 + t.speed * 0.3), -Math.sin(t.heading) * (2 + t.speed * 0.3));
   t.mesh.setEnabled(true);
   const v = {
     kind: t.spec.kind,

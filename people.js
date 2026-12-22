@@ -21,7 +21,7 @@
 // dodge, surrender, cower, flee, watch, down, away — or brawl (in a fist
 // fight with the player: melee.js moves and poses them, we just animate).
 import { scene, rand, rr, pick, clamp, hex, litMat, colorTemplate, angDiff, terrainH, state as world } from "./engine.js";
-import { edges, pathAt } from "./roads.js";
+import { edges, pathAt, nearestEdge } from "./roads.js";
 
 export const peds = [];
 const MB = BABYLON.MeshBuilder;
@@ -239,6 +239,39 @@ export function spawnGoon(x, z, o = {}) {
   p.root.position.set(x, terrainH(x, z), z);
   p.root.setEnabled(true);
   p.dormant = false;
+  return p;
+}
+// ---------------------------------------------------------------- thrown riders
+// Someone riding a bike in the traffic (vehicles.js), thrown off it (the
+// player took the bike, or it was hit): they land at (x, z) sliding with
+// (vx, vz), lie there a moment, then get up and go — off, or at the player.
+// look: [jacket, helmet, trousers, skin] (their riding clothes).
+const riderLooks = {};
+export function spawnFallenRider(x, z, vx = 0, vz = 0, look = null) {
+  initTemplates();
+  const ne = nearestEdge(x, z),
+    e = ne ? ne.e : edges[0];
+  let lk = null;
+  if (look) {
+    const id = "rider_" + look.join("").replace(/#/g, "");
+    lk = riderLooks[id] || (riderLooks[id] = customLook(id, { shirt: look[0], skin: look[3], hair: "#1d1a17", pants: look[2] }));
+  }
+  const p = makePed(e, lk);
+  // (their spot on the pavement: the nearest point of that street, their side of it)
+  let bs = 0, bd = Infinity;
+  for (let s = 0; s <= e.len; s += 1.5) {
+    const q = pathAt(e, s, {}), d = (q.x - x) ** 2 + (q.z - z) ** 2;
+    if (d < bd) { bd = d; bs = s; }
+  }
+  p.s = clamp(bs, 1, e.len - 1);
+  const q = pathAt(e, p.s, {});
+  p.side = (x - q.x) * q.tz - (z - q.z) * q.tx >= 0 ? p.dir : -p.dir;
+  p.x = x; p.z = z;
+  p.heading = Math.atan2(vx, vz) || 0;
+  p.state = "down"; p.timer = rr(2.2, 3.5);
+  p.vx = vx; p.vz = vz;
+  p.root.position.set(x, terrainH(x, z) + 0.1, z);
+  p.root.rotation.x = -Math.PI / 2 + 0.08;
   return p;
 }
 export function removeGoon(p) {

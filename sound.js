@@ -152,6 +152,10 @@ const SAMPLE = {
   supercar: { rec: "car", rate: 1.22, bright: 7000, vol: 0.75 },
   bike: { rec: "bike", rate: 1.0, bright: 6500, vol: 0.7 },
   superbike: { rec: "bike", rate: 1.15, bright: 9000, vol: 0.72 },
+  // a cruiser's slow V-twin thump, a scooter's buzz, a dirt bike's crackle
+  cruiser: { rec: "bike", rate: 0.74, bright: 3200, vol: 0.8 },
+  scooter: { rec: "bike", rate: 1.42, bright: 4600, vol: 0.52 },
+  "dirt bike": { rec: "bike", rate: 1.24, bright: 7200, vol: 0.66 },
   // a snowmobile's buzzy two-stroke
   snowmobile: { rec: "bike", rate: 1.28, bright: 5200, vol: 0.62 },
   // outboard motor: the bike recording, lower and muffled (heard over the water)
@@ -785,6 +789,33 @@ const ENGINES = {
     grit: 0.3,
     lp: [1000, 5600],
     vol: 0.45,
+  },
+  cruiser: {
+    idle: 38,
+    top: 170,
+    gears: 5,
+    wave: "sawtooth",
+    grit: 0.45,
+    lp: [600, 2600],
+    vol: 0.48,
+  },
+  scooter: {
+    idle: 70,
+    top: 260,
+    gears: 1,
+    wave: "square",
+    grit: 0.25,
+    lp: [900, 3400],
+    vol: 0.34,
+  },
+  "dirt bike": {
+    idle: 60,
+    top: 300,
+    gears: 5,
+    wave: "square",
+    grit: 0.5,
+    lp: [900, 4800],
+    vol: 0.42,
   },
 };
 let eng = null;

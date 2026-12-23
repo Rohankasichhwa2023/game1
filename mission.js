@@ -246,8 +246,12 @@ function setStyle(el, k, v) {
 }
 const V = BABYLON.Vector3, TMP = new V(0, 0, 0);
 const fmt = (t) => { const s = Math.ceil(t); return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`; };
+// something more urgent to point at than the mission (events.js: a thief, a rescue)
+let markerOverride = null;
+export function setMarkerOverride(fn) { markerOverride = fn; }
 function renderHud(ctx) {
-  const obj = missionObjective();
+  const mobj = missionObjective();
+  const obj = (markerOverride && markerOverride()) || mobj;
   const dist = obj ? Math.round(Math.hypot(obj.x - ctx.pos.x, obj.z - ctx.pos.z)) : null;
   let card = null, m2 = false;
   if (!archDone()) card = archCard();
@@ -255,7 +259,7 @@ function renderHud(ctx) {
   else if (midnightDone()) card = { name: "MISSION 2 — COMPLETE", title: "Midnight Bells", hint: "The story's over — for now. The four cities are yours.", done: true };
   else card = { name: "MISSION 1 — COMPLETE", title: "The Golden Arch", hint: "The arch is home. Enjoy the city... for now.", done: true };
   const html = `<div class="mt">${card.name}</div><div class="mo">${card.title}</div><div class="md">${card.hint}</div>` +
-    (obj || card.extra ? `<div class="ms">${obj ? `${obj.label}` : ""}${card.extra ? (obj ? " · " : "") + card.extra : ""}</div>` : "");
+    (mobj || card.extra ? `<div class="ms">${mobj ? `${mobj.label}` : ""}${card.extra ? (mobj ? " · " : "") + card.extra : ""}</div>` : "");
   if (html !== lastHtml) { hud.innerHTML = html; lastHtml = html; }
   setStyle(hud, "class", m2 || midnightDone() ? "m2" : "");
   // the "complete" card fades after a while

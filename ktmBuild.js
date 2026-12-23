@@ -23,7 +23,8 @@ import {
 } from "./engine.js";
 import { TERRAIN_BOX } from "./terrain.js";
 import { FAC, noiseTex, slabTex } from "./textures.js";
-import { KTM, KTM_CORE, krand, krr, kpick } from "./kathmandu.js";
+import { KTM, KTM_ALL, KTM_CORE, HILL, krand, krr, kpick, inHillTown, withHillRng } from "./kathmandu.js";
+import { roadDist } from "./roads.js";
 
 // CONFIG — colours and sizes in one place
 export const KCFG = {
@@ -103,8 +104,8 @@ function useTile(x, z) {
   if (!tiles[cur]) {
     tiles[cur] = {
       accs: {}, meshes: [], on: true,
-      x0: KTM.x0 + ((KTM.x1 - KTM.x0) * ix) / TX, x1: KTM.x0 + ((KTM.x1 - KTM.x0) * (ix + 1)) / TX,
-      z0: KTM.z0 + ((KTM.z1 - KTM.z0) * iz) / TZ, z1: KTM.z0 + ((KTM.z1 - KTM.z0) * (iz + 1)) / TZ,
+      // (its bounds take in the hill town too: switched off only when all of it is out of sight)
+      x0: KTM_ALL.x0, x1: KTM_ALL.x1, z0: KTM_ALL.z0, z1: KTM_ALL.z1,
     };
   }
 }
@@ -162,7 +163,12 @@ export function planKathmandu(e, px, pz) {
   // most ground floors are shops — almost half of them little grocery shops
   const shop = krand() < (busy ? 0.9 : 0.6)
     ? (krand() < 0.45 ? "grocery" + Math.floor(krand() * 3) : "shop" + Math.floor(krand() * 3)) : null;
-  if (krand() < clamp(0.85 - dCore / 620, 0.2, 0.8)) {
+  // round Swayambhu the old brick houses crowd up against the hill and thin out
+  // away from it (same number of krand calls either way)
+  const newar = inHillTown(px, pz)
+    ? clamp(0.75 - (Math.hypot(px - HILL.x, pz - HILL.z) - HILL.rw) / 380, 0.3, 0.75)
+    : clamp(0.85 - dCore / 620, 0.2, 0.8);
+  if (krand() < newar) {
     return {
       cat: "ktm", style: "newar", brick: krand() < 0.5 ? 1 : 0, floors: kpick([3, 3, 4, 4, 5]), shopKey: shop,
       bay: krand() < 0.3, w: krr(6, 11), d: krr(10, 15), cellW: 2.4, setback: 0.2, gap: 0,
@@ -430,8 +436,8 @@ export function buildKathmanduWorld(landmarks) {
   };
   slab.uScale = slab.vScale = 10;
   // squares (tole): stone paving and a tiered pagoda in the middle
-  for (const [i, q] of (landmarks.ktmSquares || []).entries()) {
-    disc(q.x, q.z, q.r + 2, "ktmSquare" + i);
+  const square = (q, name) => {
+    disc(q.x, q.z, q.r + 2, name);
     useTile(q.x, q.z);
     setLift(terrainH(q.x, q.z));
     setXF(makeXF(q.x, q.z, krr(0, Math.PI / 2)));
@@ -442,7 +448,8 @@ export function buildKathmanduWorld(landmarks) {
     setLift(0);
     const half = base / 2 + 3.3;
     map.push({ pts: [[q.x - half, q.z - half], [q.x + half, q.z - half], [q.x + half, q.z + half], [q.x - half, q.z + half]], color: "#8a4a32" });
-  }
+  };
+  for (const [i, q] of (landmarks.ktmSquares || []).entries()) square(q, "ktmSquare" + i);
   // Durbar Square
   const d = landmarks.ktmDurbar;
   if (d) {
@@ -459,7 +466,29 @@ export function buildKathmanduWorld(landmarks) {
     const [nx, nz] = xfp(xf, neo.x, neo.z);
     roofsOut.push({ xf: makeXF(nx, nz, d.yaw), hw: neo.hw, hd: neo.hd, lhw: neo.hw - 1, lhd: neo.hd - 1, top: neo.top + dy, mechs: [] });
   }
+  // the hill town round Swayambhu: its ground (only where its streets are) and
+  // its squares (their own random numbers: nothing in the old town changes)
+  hillGround();
+  withHillRng(9137, () => (landmarks.hillSquares || []).forEach((q, i) => square(q, "hillSquare" + i)));
   return { map, roofs: roofsOut };
+}
+function hillGround() {
+  const x0 = KTM_ALL.x0, x1 = KTM_ALL.x1, z0 = KTM.z1, z1 = KTM_ALL.z1;
+  const W = x1 - x0, D = z1 - z0;
+  const gt = noiseTex("hillGroundT", "#9c8770", 6000, "200,175,140", "80,60,45", 256, [1, 3]);
+  gt.uScale = W / 10; gt.vScale = D / 10;
+  const g = draped("hillGround", (x0 + x1) / 2, (z0 + z1) / 2, W, D, -0.03);
+  // keep the cells in the hill town that are near one of its streets
+  const p = g.getVerticesData(BABYLON.VertexBuffer.PositionKind), idx = g.getIndices(), keep = [];
+  const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
+  for (let t = 0; t < idx.length; t += 3) {
+    const a = idx[t] * 3, b = idx[t + 1] * 3, c = idx[t + 2] * 3;
+    const x = cx + (p[a] + p[b] + p[c]) / 3, z = cz + (p[a + 2] + p[b + 2] + p[c + 2]) / 3;
+    if (inHillTown(x, z) && roadDist(x, z) < 26) keep.push(idx[t], idx[t + 1], idx[t + 2]);
+  }
+  g.setIndices(keep);
+  g.refreshBoundingInfo();
+  g.material = flatTexMat("hillGroundM", gt, 0.2); g.material.zOffset = -1;
 }
 
 // A ground mesh (w × d, centred on cx, cz) with its vertices following the

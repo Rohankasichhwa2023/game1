@@ -90,6 +90,7 @@ import {
   initMission,
   updateMission,
   missionObjective,
+  setMarkerOverride,
   missionOnPedDown,
   missionShootables,
   setMissionUIHidden,
@@ -104,7 +105,7 @@ import {
   buildLondonWorld,
   updateLondon,
 } from "./londonWorld.js";
-import { KTM, KTM_CORE } from "./kathmandu.js";
+import { KTM, KTM_CORE, HILL } from "./kathmandu.js";
 import { buildSwayambhu } from "./swayambhu.js";
 import {
   initWildlife,
@@ -272,6 +273,88 @@ import {
 } from "./melee.js";
 import { loadHero } from "./hero.js";
 import { makeCockpit } from "./cockpit.js";
+import { hostiles as missionHostiles } from "./combat.js";
+import {
+  initPolice,
+  spawnPatrols,
+  updatePolice,
+  updatePoliceFoot,
+  resetPolice,
+  crime,
+  policeHit,
+  policeMarkers,
+  policeBlink,
+  sirenSource,
+  wanted,
+} from "./police.js";
+import {
+  initEvents,
+  updateEvents,
+  updateEventsLate,
+  updateEventHud,
+  eventObjective,
+  eventCover,
+  eventActive,
+  getCash,
+  addCash,
+} from "./events.js";
+import {
+  initNight,
+  updateNight,
+  setNightHudHidden,
+  nightObjective,
+  nightMarkers,
+  partyAudio,
+  raceActive,
+  abortRace,
+} from "./nightlife.js";
+import {
+  initScarlet,
+  updateScarlet,
+  scarletPrompt,
+  scarletDoor,
+  scarletExit,
+  scarletAudio,
+  scarletBusk,
+  scarletMarkers,
+  scarletNear,
+  scarletVenues,
+} from "./scarlet.js";
+import {
+  initJobs,
+  updateJobs,
+  jobPrompt,
+  jobInteract,
+  jobObjective,
+  jobMarkers,
+  jobActive,
+  jobCover,
+  abortJob,
+  setJobHudHidden,
+} from "./nightjobs.js";
+import {
+  initAlleys,
+  updateAlleys,
+  alleyPrompt,
+  alleyInteract,
+  alleyHit,
+  alleyCover,
+  alleyMarkers,
+  resetAlleys,
+  dealPrompt,
+  dealInteract,
+} from "./alleys.js";
+import {
+  initClubs,
+  enterClub,
+  leaveClub,
+  updateClub,
+  clubPrompt,
+  clubInteract,
+  clubLight,
+  clubAudio,
+  inClub,
+} from "./clubs.js";
 import { tameDragon, mountDragon, rideDragon, dismountDragon, dragonRoar, breatheFire, DRAGON_SEAT } from "./dragon.js";
 import { horseNear, mountHorse, rideHorse, dismountHorse, horseNeigh, HORSE_SEAT } from "./horse.js";
 import { broomNear, mountBroom, rideBroom, dismountBroom, setBroomGround, BROOM, BROOM_SEAT } from "./broom.js";
@@ -366,6 +449,7 @@ for (const q of landmarks.ktmSquares || [])
   addTerrainFlat(q.x, q.z, q.r + 4, 60);
 if (landmarks.ktmDurbar)
   addTerrainFlat(landmarks.ktmDurbar.x, landmarks.ktmDurbar.z, 46, 75);
+for (const q of landmarks.hillSquares || []) addTerrainFlat(q.x, q.z, q.r + 4, 45); // (the hill town's)
 
 // The old start point in the middle of Saint-Clair: no longer where you spawn,
 // but still the reference for which Midtown towers get interiors and where the
@@ -522,10 +606,11 @@ spawnParked(START);
 spawnBoats(MOORINGS);
 spawnPlanes();
 spawnTraffic();
+spawnPatrols(); // (police cars and bikes in the traffic: police.js)
 await loadStep(91, "People");
 spawnPeds(3000);
 spawnPlazaCrowd(landmarks.times); // Broadway plaza's crowd (its own cheap, instanced system)
-spawnDistrictPeds("kathmandu", 200); // Kathmandu's busy lanes (dormant while you're elsewhere)
+spawnDistrictPeds("kathmandu", 300); // Kathmandu's busy lanes, and the town round Swayambhu (dormant while you're elsewhere)
 await loadStep(95, "The story");
 spawnCharacters();
 buildHimalayaGateway(); // the pass north of Swayambhu (the range itself is only built when you first walk up it)
@@ -565,6 +650,165 @@ initMission({
     },
     roofs,
     bellAt: (x, z) => sfx.bell(Math.hypot(x - pos.x, z - pos.z), panOf(x, z)),
+  },
+});
+// the police (police.js): hooks into the player's health, the HUD and the camera
+initPolice({
+  shotClear: (a, b) => shotClear(a, b),
+  hurtPlayer: (n, fx, fz) => hurtPlayer(n, fx, fz),
+  tracer: (a, b) => tracer(a, b),
+  spark: (p, s, l) => spark(p, s, l),
+  shotSound: (x, z) =>
+    sfx.enemyShot(Math.hypot(x - pos.x, z - pos.z), panOf(x, z)),
+  playerDead: () => playerDead,
+  bust: () => die("BUSTED"),
+  ram: (t, impact, nx, nz) => {
+    if (!vehicle || !vehicle.mesh) return;
+    const q = vehicle.mesh.position;
+    onCrash(vehicle, { impact, x: q.x - nx * 1.2, z: q.z - nz * 1.2, dir: 1 });
+    if (vehicle) vehicle.speed *= 0.75;
+  },
+  toast: (html, ms) => toast(html, ms),
+  camDir: () => ({ x: Math.sin(yaw), z: Math.cos(yaw) }),
+  // (a mission's gunfight: the police leave that to you; so's stopping a
+  // thief or a getaway car — but not anything done to a cop)
+  suppressed: (kind) =>
+    missionHostiles().length > 0 ||
+    (eventCover() && !/Cop$/.test(kind)) ||
+    (raceActive() && (kind === "ram" || kind === "wreck")) || // (racing is rough)
+    jobCover(kind) || // (a job on Scarlet Row: the fight, the chase)
+    alleyCover(kind), // (a gunfight in a back alley: self-defence)
+  // Scarlet Row at night: police on every corner — it all counts for more
+  heatScale: () => (state.night && !home && scarletNear(pos.x, pos.z, 40) ? 1.6 : 1),
+});
+// things going on in the city (events.js): a thief, a chase, a rescue, a fire
+setMarkerOverride(() => (realm ? null : eventObjective() || jobObjective() || nightObjective()));
+initEvents({
+  get pos() {
+    return pos; // (declared further down)
+  },
+  vehicle: () => vehicle,
+  onGround: () => onGround,
+  facing: () => facing,
+  realm: () => realm,
+  home: () => !!home,
+  // (not now: indoors, off in another world, in a fight, wanted, mid-talk…)
+  busy: () =>
+    !!home ||
+    !!realm ||
+    homeBusy ||
+    playerDead ||
+    wanted.stars > 0 ||
+    raceActive() ||
+    jobActive() ||
+    missionHostiles().length > 0 ||
+    inConversation() ||
+    (!!vehicle &&
+      ["plane", "boat", "train", "dragon", "broom", "horse"].includes(vehicle.kind)),
+  camDir: () => ({ x: Math.sin(yaw), z: Math.cos(yaw) }),
+  toast: (html, ms) => toast(html, ms),
+  hurtPlayer: (n, fx, fz) => hurtPlayer(n, fx, fz),
+  sound: (what, x, z) => {
+    if (what === "start") sfx.phoneBuzz();
+    else if (what === "done") sfx.bell(0, 0);
+    else if (what === "pick") sfx.blip();
+    else if (what === "cry") sfx.npcTalk(Math.hypot(x - pos.x, z - pos.z), panOf(x, z));
+  },
+});
+// the city at night (nightlife.js): street races, rooftop parties, neon tags
+initNight({
+  get pos() {
+    return pos;
+  },
+  vehicle: () => vehicle,
+  spec: (v) => specOf(v),
+  night: () => !!state.night,
+  away: () => !!home || !!realm,
+  eventOn: () => eventActive(),
+  // why a race can't start now ("" = it can)
+  busy: () =>
+    wanted.stars > 0
+      ? "Lose the police first"
+      : eventActive() || jobActive() || missionHostiles().length > 0 || inConversation() || homeBusy
+        ? "Finish what you're doing first"
+        : "",
+  camDir: () => ({ x: Math.sin(yaw), z: Math.cos(yaw) }),
+  toast: (html, ms) => toast(html, ms),
+  sound: (what) => {
+    if (what === "beep") sfx.raceBeep(false);
+    else if (what === "go") sfx.raceBeep(true);
+    else if (what === "cp") sfx.chime(false);
+    else if (what === "tag") sfx.chime(true);
+    else if (what === "win" || what === "cheer") sfx.bell(0, 0);
+    else if (what === "lose") sfx.blip();
+  },
+});
+// Scarlet Row (scarlet.js): the night district's street; its clubs and
+// lounges (clubs.js) you can walk into
+initScarlet({
+  get pos() {
+    return pos;
+  },
+  night: () => !!state.night,
+  wanted: () => wanted.stars > 0,
+  away: () => !!home || !!realm,
+  camDir: () => ({ x: Math.sin(yaw), z: Math.cos(yaw) }),
+  toast: (html, ms) => toast(html, ms),
+});
+// Midtown's back alleys (alleys.js): gangs and muggers after dark
+initAlleys({
+  get pos() {
+    return pos;
+  },
+  night: () => !!state.night,
+  away: () => !!home || !!realm || homeBusy,
+  onFoot: () => !vehicle,
+  vehicle: () => vehicle,
+  busy: () => wanted.stars > 0 || jobActive() || eventActive() || raceActive() || missionHostiles().length > 0 || inConversation(),
+  dead: () => playerDead,
+  armed: () => weapon === "gun",
+  camDir: () => ({ x: Math.sin(yaw), z: Math.cos(yaw) }),
+  toast: (html, ms) => toast(html, ms),
+  sound: (what) => {
+    if (what === "cash") sfx.bell(0, 0);
+    else if (what === "start") sfx.phoneBuzz();
+    else if (what === "alarm") sfx.phoneBuzz();
+    else sfx.blip();
+  },
+  scare: (x, z, r) => scare(x, z, r),
+});
+// work on Scarlet Row (nightjobs.js): Roxy's jobs
+initJobs({
+  get pos() {
+    return pos;
+  },
+  vehicle: () => vehicle,
+  vehicleHealth: () => (vehicle ? vehicle.health ?? specOf(vehicle).hits * 10 : null),
+  onFoot: () => !vehicle,
+  night: () => !!state.night,
+  wanted: () => wanted.stars > 0,
+  busy: () =>
+    wanted.stars > 0
+      ? "“Not with the cops on you. Lose them first.”"
+      : eventActive() || raceActive() || missionHostiles().length > 0 || inConversation() || homeBusy
+        ? "“Finish what you're doing first.”"
+        : "",
+  camDir: () => ({ x: Math.sin(yaw), z: Math.cos(yaw) }),
+  toast: (html, ms) => toast(html, ms),
+  sound: (what) => {
+    if (what === "start") sfx.phoneBuzz();
+    else if (what === "done") sfx.bell(0, 0);
+    else sfx.blip();
+  },
+});
+initClubs({
+  toast: (html, ms) => toast(html, ms),
+  cash: () => getCash(),
+  addCash: (n) => addCash(n),
+  sound: (what) => {
+    if (what === "cheer") sfx.bell(0, 0);
+    else if (what === "drink") sfx.chime(false);
+    else sfx.blip();
   },
 });
 console.log(
@@ -1205,6 +1449,7 @@ function applyTimeOfDay() {
   // bloom only once it's getting dark (lamps / windows / headlights matter);
   // in full daylight it was the biggest GPU cost for very little to see
   glow.isEnabled = lit > 0.02;
+  if (inClub()) clubLight(); // (inside a club: its own light, not the sky's)
   document.body.classList.toggle("night", state.night);
 
   const hh = Math.floor(tod),
@@ -6225,6 +6470,8 @@ pedHooks.onDown = (p, force) => {
   if (!p.ko)
     sfx.npcDeath(Math.hypot(p.x - pos.x, p.z - pos.z), panOf(p.x, p.z)); // (a knockout isn't a death)
   missionOnPedDown(p, force);
+  // (anyone but a cop or a gunman, knocked down near you: that's on you)
+  if (!p.goon && Math.hypot(p.x - pos.x, p.z - pos.z) < 40) crime("down");
 };
 pedHooks.onNear = (p, d) => {
   const now = performance.now();
@@ -6344,6 +6591,7 @@ function onCrash(v, res) {
   v.health -= Math.max(0, I - 4) * (res.traffic ? 0.9 : 1.1);
   if (res.traffic) {
     const t = res.traffic;
+    crime(t.police ? "ramCop" : "ram", t.police ? undefined : 4 + I * 0.3);
     const myMass = sp.hd * sp.hw;
     knockTraffic(
       t,
@@ -6354,6 +6602,7 @@ function onCrash(v, res) {
     );
     t.hits += I / 7;
     if (t.hits >= t.spec.hits) {
+      crime("wreck");
       const w = stealTraffic(t);
       w.solid.off = true;
       wreck(w);
@@ -6425,6 +6674,7 @@ function tryFire() {
 function fire() {
   shotCooldown = 0.16;
   sfx.gunshot();
+  crime("shot");
   aimTimer = 0.7;
   // 1) what is under the crosshair?
   const { o, d, tmin } = aimRay();
@@ -6482,8 +6732,15 @@ function fire() {
 }
 function shotHit(hit, dir) {
   if (hit.solid && hit.solid.vehicle) damageVehicle(hit.solid.vehicle);
-  else if (hit.traffic) damageTraffic(hit.traffic);
-  else if (hit.mission) hit.mission.onHit();
+  else if (hit.traffic) {
+    if (hit.traffic.police) crime("shootCop");
+    damageTraffic(hit.traffic);
+  } else if (hit.mission) hit.mission.onHit();
+  else if (hit.ped && hit.ped.cop) policeHit(hit.ped, 1, dir.x, dir.z, "bullet");
+  else if (hit.ped && hit.ped.eventPed) {
+    /* someone you're meant to be helping: the shot goes past */
+  }
+  else if (hit.ped && hit.ped.alley) alleyHit(hit.ped, 1, dir.x, dir.z, "bullet");
   else if (hit.ped && hit.ped.goon) missionHitGoon(hit.ped, 1, dir.x, dir.z);
   else if (hit.ped) knockDown(hit.ped, dir.x * 3, dir.z * 3);
 }
@@ -7869,6 +8126,15 @@ function updateSound(dt) {
     inside: !!home || realm,
     traffic: traf,
     swim,
+    party: home || realm ? null : partyAudio(),
+    club: home && home.club ? clubAudio() : home || realm ? null : scarletAudio(),
+    busk: home || realm ? null : scarletBusk(),
+    siren: (() => {
+      const sr = !home && !realm && sirenSource();
+      return sr
+        ? { dist: Math.hypot(sr.x - pos.x, sr.z - pos.z), pan: panOf(sr.x, sr.z) }
+        : null;
+    })(),
   });
 }
 function webPrompt(what) {
@@ -7878,7 +8144,13 @@ function webPrompt(what) {
   return parts.join(" · ");
 }
 function updateHud(dt) {
-  let loc = home ? (home.academy ? `Hogwarts Academy · ${home.label}` : `${home.typeLabel || home.label} · No. ${home.no}`) : "";
+  let loc = home
+    ? home.academy
+      ? `Hogwarts Academy · ${home.label}`
+      : home.club
+        ? `${home.label} · Scarlet Row`
+        : `${home.typeLabel || home.label} · No. ${home.no}`
+    : "";
   for (const e of enterables) {
     if (inEnterable(e, pos.x, pos.z)) {
       const fl = Math.floor((pos.y + 0.4) / e.fh);
@@ -7973,7 +8245,14 @@ function updateHud(dt) {
   }
   let pr = "";
   if (homeBusy) pr = "";
-  else if (home) pr = home.academy ? academy.prompt() : atExit(pos.x, pos.z) ? "<kbd>E</kbd> Leave" : "";
+  else if (home)
+    pr = home.academy
+      ? academy.prompt()
+      : home.club
+        ? clubPrompt(pos.x, pos.z)
+        : atExit(pos.x, pos.z)
+          ? "<kbd>E</kbd> Leave"
+          : "";
   else if (vehicle && vehicle.kind === "plane") {
     const v = vehicle;
     pr =
@@ -8014,10 +8293,14 @@ function updateHud(dt) {
   else {
     const u = nearestUsable(),
       hm = onGround ? nearestHome(pos.x, pos.z, pos.y) : null;
-    if (u)
+    if (alleyPrompt()) pr = alleyPrompt(); // (a gun on you comes first)
+    else if (u)
       pr = `<kbd>E</kbd> ${u.e ? "Take the " + u.spec.name : u.spec.label}`;
     else if (talkPrompt()) pr = talkPrompt();
     else if (nearAcademyDoors()) pr = "Walk through the great doors to enter <b>Hogwarts Academy</b>";
+    else if (jobPrompt()) pr = jobPrompt();
+    else if (onGround && dealPrompt()) pr = dealPrompt();
+    else if (onGround && scarletPrompt(pos)) pr = scarletPrompt(pos);
     else if (hm) pr = `<kbd>E</kbd> Enter ${hm.label.toLowerCase()}`;
     else if (weapon === "web" && !home) pr = webPrompt("Web launch");
   }
@@ -8038,6 +8321,7 @@ const cityMap = makeCityMap({
   PARIS,
   KTM,
   SWAY,
+  HILL,
   landSdf,
   landH,
   edges,
@@ -8049,6 +8333,7 @@ const cityMap = makeCityMap({
   })),
   squares: [
     ...(landmarks.ktmSquares || []),
+    ...(landmarks.hillSquares || []),
     ...(landmarks.ktmDurbar ? [landmarks.ktmDurbar] : []),
   ].map((q) => ({ x: q.x, z: q.z, r: q.r + 2 })),
   river,
@@ -8210,6 +8495,41 @@ function drawMinimap() {
     mctx.arc(dx, dz, r, 0, Math.PI * 2);
     mctx.fill();
   };
+  // the police: red / blue, flashing
+  if (!realm && wanted.stars) {
+    const b = policeBlink();
+    for (const m of policeMarkers()) {
+      dot(m.x, m.z, m.car ? 4.6 : 3.4, "#ffffff");
+      dot(m.x, m.z, m.car ? 3.4 : 2.4, b ? "#ff2d2d" : "#2d6bff");
+    }
+  }
+  // at night: the race meets and parties (and neon tags close by)
+  if (!realm)
+    for (const m of nightMarkers()) {
+      if (m.kind === "tag") dot(m.x, m.z, 2.4, m.col);
+      else {
+        dot(m.x, m.z, 6, "#140a1e");
+        dot(m.x, m.z, 4.4, m.col);
+        dot(m.x, m.z, m.kind === "race" ? 1.8 : 2.2, "#ffffff");
+      }
+    }
+  // Scarlet Row's open doors (at night), and Roxy when she has work
+  if (!realm) {
+    for (const m of scarletMarkers()) {
+      dot(m.x, m.z, 4.2, "#140a1e");
+      dot(m.x, m.z, 3, m.col);
+    }
+    for (const m of jobMarkers()) {
+      dot(m.x, m.z, 6.2, "#140a1e");
+      dot(m.x, m.z, 4.8, m.col);
+      dot(m.x, m.z, 2, "#140a1e");
+    }
+    // back alleys: whoever's shooting at you, and cash on the ground
+    for (const m of alleyMarkers()) {
+      dot(m.x, m.z, 3.4, "#140a1e");
+      dot(m.x, m.z, m.deal ? 3 : 2.4, m.cash ? "#3ddc6a" : m.deal ? "#b05cff" : m.cop ? "#3a8bff" : "#ff3030");
+    }
+  }
   // story characters: pink dots with a white ring
   for (const m of realm ? [] : characterMarkers()) {
     dot(m.x, m.z, 5.2, "#ffffff");
@@ -8297,7 +8617,7 @@ function drawMinimap() {
   // way to go (its tip on the objective, or pinned to the rim when it's off the map),
   // with a dashed guide line from you; a pulsing ring once you're right there
   // (up in the range: the way to Everest's summit; in the isles: the next sight)
-  const obj = realm ? realmObjective() : missionObjective();
+  const obj = realm ? realmObjective() : eventObjective() || jobObjective() || nightObjective() || missionObjective();
   if (obj) {
     const [ox, oz] = toMap(obj.x, obj.z);
     const dx = ox - px,
@@ -8386,7 +8706,7 @@ const navState = {
   x: 0,
   z: 0,
   get mission() {
-    return realm ? realmObjective() : missionObjective();
+    return realm ? realmObjective() : eventObjective() || jobObjective() || nightObjective() || missionObjective();
   },
   // no following roads up in the mountains, or in a plane, a boat or a parachute
   get straight() {
@@ -8550,6 +8870,18 @@ for (let i = 0; i + 1 < MOORINGS.length; i += 2) {
     desc: "Motorboats",
   });
 }
+// Scarlet Row: the street, and each of its doors (they open at night)
+{
+  const vs = scarletVenues();
+  if (vs.length) {
+    const ax = vs.reduce((t, v) => t + v.door.x, 0) / vs.length,
+      az = vs.reduce((t, v) => t + v.door.z, 0) / vs.length;
+    MAP_PLACES.push({ key: "scarlet", cat: "place", icon: "note", x: ax, z: az, name: "Scarlet Row", desc: "Clubs and bars · open at night" });
+    vs.forEach((v, i) =>
+      MAP_PLACES.push({ key: "scarlet" + i, cat: "building", icon: "note", x: v.door.x, z: v.door.z, name: v.name, desc: `${v.what[0].toUpperCase() + v.what.slice(1)} · Scarlet Row · open at night` }),
+    );
+  }
+}
 enterables.forEach((e, i) => {
   const [x, z] = xfp(e.xf, 0, e.minZ);
   MAP_PLACES.push({
@@ -8709,6 +9041,45 @@ function homeTransition(entering, h) {
     yaw = facing = at.yaw;
     camera.position.set(pos.x, pos.y + 1.8, pos.z);
     updateCamera(1); // snap the camera behind the player, inside the walls
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        fadeEl.classList.remove("on");
+        homeBusy = false;
+      }),
+    );
+  }, 380);
+}
+
+// Scarlet Row's clubs (clubs.js): the same fade as the homes; `home` is the
+// club while you're in (so the city sleeps), and its own light comes on
+function clubTransition(entering, v) {
+  if (homeBusy) return;
+  homeBusy = true;
+  sfx.door();
+  for (const k in keys) keys[k] = false;
+  firing = false;
+  aiming = false;
+  fadeEl.classList.add("on");
+  setTimeout(() => {
+    let at;
+    if (entering) {
+      at = enterClub(v);
+      home = { club: true, v, label: v.name, tx: v.door.x, tz: v.door.z };
+    } else {
+      at = scarletExit(home.v);
+      leaveClub();
+      home = null;
+    }
+    camera.layerMask = entering ? INSIDE_MASK : WORLD_MASK;
+    applyTimeOfDay(); // (the club's light, or the sky's back)
+    pos.set(at.x, at.y, at.z);
+    vy = 0;
+    onGround = true;
+    airVel.x = airVel.z = 0;
+    yaw = facing = at.yaw;
+    camera.position.set(pos.x, pos.y + 1.8, pos.z);
+    updateCamera(1);
+    if (entering) toast(`${v.name}<small>${v.what}</small>`, 2200);
     requestAnimationFrame(() =>
       requestAnimationFrame(() => {
         fadeEl.classList.remove("on");
@@ -9185,7 +9556,7 @@ function updateHealth(dt) {
     hurtEl.style.opacity = String(Math.max(0, f));
   }
 }
-function die() {
+function die(msg = "YOU WERE TAKEN DOWN") {
   if (playerDead) return;
   playerDead = true;
   if (vehicle && vehicle.kind === "plane" && !vehicle.onGround) {
@@ -9211,7 +9582,7 @@ function die() {
   homeBusy = true; // freeze input while the screen goes dark
   const span = fadeEl.querySelector("span");
   const old = span ? span.textContent : "";
-  if (span) span.textContent = "YOU WERE TAKEN DOWN";
+  if (span) span.textContent = msg;
   fadeEl.classList.add("on");
   setTimeout(() => {
     const r = (realm === "isle" && isleRespawn(pos)) ||
@@ -9237,6 +9608,10 @@ function die() {
     updateCamera(1);
     missionOnRespawn();
     wildlifeOnRespawn();
+    resetPolice();
+    abortRace();
+    abortJob();
+    resetAlleys();
     setTimeout(() => {
       fadeEl.classList.remove("on");
       homeBusy = false;
@@ -9311,7 +9686,15 @@ initMelee({
   },
   dead: () => playerDead,
   hurtPlayer: (n, fx, fz) => hurtPlayer(n, fx, fz),
-  hitGoon: (p, dmg, fx, fz, how) => missionHitGoon(p, dmg, fx, fz, how),
+  hitGoon: (p, dmg, fx, fz, how) =>
+    p.eventPed
+      ? true
+      : p.cop
+        ? policeHit(p, dmg, fx, fz, how)
+        : p.alley
+          ? alleyHit(p, dmg, fx, fz, how)
+          : missionHitGoon(p, dmg, fx, fz, how),
+  onAssault: () => crime("punch"),
   spark: (x, y, z, size, life) => spark(new V3(x, y, z), size, life),
   shake: (a) => (shake = Math.max(shake, a)),
   pan: (x, z) => panOf(x, z),
@@ -9448,7 +9831,9 @@ engine.runRenderLoop(() => {
       /* mid-fade */
     } else if (home) {
       if (home.academy) academy.interact();
-      else if (atExit(pos.x, pos.z)) homeTransition(false);
+      else if (home.club) {
+        if (clubInteract(pos.x, pos.z) === "leave") clubTransition(false);
+      } else if (atExit(pos.x, pos.z)) homeTransition(false);
     } else if (vehicle) {
       if (vehicle.kind === "plane") leavePlane();
       else if (vehicle.kind === "dragon") leaveDragon();
@@ -9457,12 +9842,26 @@ engine.runRenderLoop(() => {
         /* no getting off between stations */
       }
       else exitVehicle(true);
+    } else if (alleyInteract()) {
+      /* handed it over to the mugger */
     } else if (downTimer <= 0) {
       const u = nearestUsable();
+      if (u && u.e) crime(u.police ? "jackCop" : "jack");
       if (u) enterVehicle(u.e ? stealTraffic(u) : u);
       else if (onGround && !swing) {
-        const h = nearestHome(pos.x, pos.z, pos.y);
-        if (h) homeTransition(true, h);
+        const sd = scarletDoor(pos); // (a club's door comes before a flat's)
+        if (jobInteract()) {
+          /* Roxy */
+        } else if (dealInteract()) {
+          /* a dealing spot: robbed it, or called it in */
+        } else if (sd) {
+          if (sd.v && jobActive()) toast("THE BOUNCER<small>“You're working tonight, aren't you? Off you go.”</small>", 2400);
+          else if (sd.v) clubTransition(true, sd.v);
+          else if (sd.why) toast(sd.why, 2600);
+        } else {
+          const h = nearestHome(pos.x, pos.z, pos.y);
+          if (h) homeTransition(true, h);
+        }
       }
     }
   }
@@ -9503,6 +9902,17 @@ engine.runRenderLoop(() => {
     aiming = false;
   }
   if (!home && !realm) updateTraffic(dt, now, { pos, vehicle, peds });
+  // the wanted level: units steer (inside updateTraffic), search, spawn
+  if (!realm)
+    updatePolice(dt, now, { pos, vehicle, vel: playerVel(), hidden: !!home });
+  else if (wanted.stars) resetPolice(); // (off to another world: they don't follow)
+  if (!homeBusy) updateEvents(dt);
+  setNightHudHidden(!!home || !!realm || homeBusy);
+  updateNight(dt);
+  updateScarlet(dt);
+  updateAlleys(dt);
+  setJobHudHidden(!!home || !!realm || homeBusy);
+  updateJobs(dt);
   if (!homeBusy) updateMelee(dt); // fist fights (before the player moves: it drives lunges)
   // the Gatekeeper (her blows land through melee.js, so: also before you move)
   if (!home && !realm && !homeBusy)
@@ -9538,10 +9948,18 @@ engine.runRenderLoop(() => {
     syncHero(dt); // (riding a bike / boat)
   }
   if (home && home.academy) academy.update(dt); // (its flames, people, puzzles)
+  if (home && home.club) {
+    updateClub(dt); // (its lights, its crowd)
+    if (!state.night && !homeBusy) {
+      toast("CLOSING TIME<small>The lights come up and everyone heads home</small>", 3200);
+      clubTransition(false);
+    }
+  }
   if (!home && !vehicle && !homeBusy && onGround && realm === "isle") {
     const backAt = academyDoorCrossing(pos.x, pos.z);
     if (backAt) academy.enter(undefined, undefined, backAt);
   } else academyDoorCrossing();
+  if (!home && !realm && !homeBusy) updatePoliceFoot(dt); // (officers on foot)
   if (!home && !realm)
     updatePeds(dt, {
       pos,
@@ -9560,6 +9978,8 @@ engine.runRenderLoop(() => {
       shove: shovePlayer,
     });
   else hideCharacterUI();
+  if (!home && !realm) updateEventsLate(dt); // (someone you're carrying: on your shoulder)
+  updateEventHud(dt, !!home || !!realm || homeBusy);
   updateMission(dt, { pos, vehicle, inside: !!home || realm, away: !!realm });
   if (!home && !realm) updateCrowd(dt, pos, camera); // (once everyone has moved)
   updatePlazaCrowd(dt, { pos, vehicle, camera, off: !!home || !!realm });

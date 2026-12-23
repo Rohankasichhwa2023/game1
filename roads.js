@@ -15,7 +15,8 @@ import {
 } from "./engine.js";
 import { noiseTex, slabTex } from "./textures.js";
 import { LONDON, RW, riverDist, inLondon, generateLondonRoads, placeLondonLandmarks } from "./london.js";
-import { inKathmandu, generateKathmanduRoads } from "./kathmandu.js";
+import { inKathmandu, generateKathmanduRoads, generateHillTown } from "./kathmandu.js";
+import { landSdf } from "./water.js";
 
 export const PARIS = { x: -560, z: 0, R: 340 };
 export const CITY = { x0: -114, x1: 720, z0: -560, z1: 560 };
@@ -231,6 +232,11 @@ export function generateRoads() {
     edge(n, f1, catmull([[n.x, n.z], [A.roadX + 8, 55], [f1.x, f1.z]]), 10, 3, "airport", "airport");
     landmarks.airport = { x: (A.x0 + A.x1) / 2, z: 0 };
   }
+
+  // ---------- the hill town: Kathmandu carried on round Swayambhu's hill ----------
+  // (after everything else, so no road above changes)
+  // (?nohill: without it — for tests)
+  if (!/[?&]nohill\b/.test(location.search)) generateHillTown({ node, edge, reserved, landmarks, landH: terrainH, seaD: landSdf });
 
   indexRoads();
   placeLondonLandmarks(roadDist, reserved, landmarks);

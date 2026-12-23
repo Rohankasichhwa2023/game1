@@ -8,7 +8,7 @@
 // Everything that stands on the ground asks terrainH(x, z): road ribbons and
 // the ground mesh are draped over it, buildings / lamps / trees are lifted to
 // it, and the player, cars and people walk and drive on it.
-import { KTM } from "./kathmandu.js";
+import { KTM, HILL } from "./kathmandu.js";
 import { landSdfSmooth, deckAt } from "./water.js";
 import { inHimBox, himH, ISLE, isleRawH } from "./realm.js";
 
@@ -16,7 +16,8 @@ const RISE = 30;          // height at the north edge of town
 const SOUTH_FLAT = 30;    // the first metres inside the south edge stay level
 const SIDE = 110;         // west / east: hills ease out over this many metres
 const NORTH = 720;        // north: past the top of town the ridge carries on to Swayambhu's hill, then falls to the sea
-const BX0 = KTM.x0 - SIDE, BX1 = KTM.x1 + SIDE, BZ0 = KTM.z0, BZ1 = KTM.z1 + NORTH;
+// (west / east the box also takes in the land round Swayambhu's hill — water.js)
+const BX0 = Math.min(KTM.x0 - SIDE, HILL.x - HILL.LAND - 20), BX1 = Math.max(KTM.x1 + SIDE, HILL.x + HILL.LAND + 20), BZ0 = KTM.z0, BZ1 = KTM.z1 + NORTH;
 export const TERRAIN_BOX = { x0: BX0, x1: BX1, z0: BZ0, z1: BZ1 };
 
 const sstep = (a, b, v) => {

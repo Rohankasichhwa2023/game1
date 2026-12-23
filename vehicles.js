@@ -473,6 +473,19 @@ const small = (mat, ...dims) =>
   mat !== "tail" &&
   mat !== "amber" &&
   Math.max(...dims) < (LO > 1 ? 0.6 : 0.2);
+// the far levels' two shared vertex-colour materials (see build)
+let VC = null;
+function vcMats() {
+  if (VC) return VC;
+  const lit = new BABYLON.StandardMaterial("vehVcLitM", scene);
+  lit.diffuseColor = new BABYLON.Color3(1, 1, 1);
+  lit.specularColor = new BABYLON.Color3(0.22, 0.22, 0.22);
+  lit.specularPower = 48;
+  const lamp = new BABYLON.StandardMaterial("vehVcLampM", scene);
+  lamp.disableLighting = true;
+  lamp.diffuseColor = new BABYLON.Color3(1, 1, 1);
+  return (VC = { lit, lamp });
+}
 function build(name, M, partsFn, glowIt, lo = 0) {
   LO = lo;
   const groups = new Map(); // material -> meshes
@@ -695,6 +708,34 @@ function build(name, M, partsFn, glowIt, lo = 0) {
   };
   partsFn(P);
   LO = 0;
+  // The far levels (25 m on) bake each part's colour into its vertices: two
+  // materials, lit and lamps, instead of 7–11. Each material is a draw call
+  // per model on screen, and with a street full of traffic the far models
+  // were over a hundred draws for cars a few dozen pixels long. (The glossy
+  // paint / chrome / glass differences don't show at that size.)
+  if (lo > 0) {
+    const lit = [], lamps = [];
+    for (const [mat, list] of groups) {
+      const c = mat.disableLighting ? mat.emissiveColor : mat.diffuseColor;
+      for (const mesh of list) {
+        const n = mesh.getTotalVertices(), col = new Float32Array(n * 4);
+        for (let i = 0; i < n; i++) {
+          col[i * 4] = c.r;
+          col[i * 4 + 1] = c.g;
+          col[i * 4 + 2] = c.b;
+          col[i * 4 + 3] = 1;
+        }
+        mesh.setVerticesData(BABYLON.VertexBuffer.ColorKind, col);
+        mesh.material = null;
+        (mat.disableLighting ? lamps : lit).push(mesh);
+      }
+    }
+    const parts = [];
+    const merge = (list) => (list.length === 1 ? list[0] : BABYLON.Mesh.MergeMeshes(list, true, true));
+    if (lit.length) parts.push({ mesh: merge(lit), mat: vcMats().lit });
+    if (lamps.length) parts.push({ mesh: merge(lamps), mat: vcMats().lamp });
+    return mergedTemplate(name, parts, false);
+  }
   // one mesh per material → few draw calls per instanced template
   const parts = [];
   for (const [mat, list] of groups) {
@@ -2130,11 +2171,11 @@ const OUTFITS = [
 const riderTpls = {};
 let riderN = 0;
 // A rider template for this kind of bike (outfits taken in turn).
-function riderTemplate(kind) {
-  const o = riderN++ % OUTFITS.length,
+function riderTemplate(kind, outfit = null) {
+  const o = outfit ? "o" + outfit.join("").replace(/#/g, "") : riderN++ % OUTFITS.length,
     key = kind + o;
   if (!riderTpls[key]) {
-    const [jacket, helmet, pants, skin] = OUTFITS[o];
+    const [jacket, helmet, pants, skin] = outfit || OUTFITS[o];
     const M = {
       body: litMat("riderJacket" + o, hex(jacket), 0.25),
       accent: litMat("riderHelmet" + o, hex(helmet), 0.7),
@@ -2147,7 +2188,7 @@ function riderTemplate(kind) {
     const t = build("rider_" + key, M, parts, false);
     t.addLODLevel(LOD_NEAR, build("rider_" + key + "Lo", M, parts, false, 1));
     t.addLODLevel(LOD_MID, build("rider_" + key + "Lo2", M, parts, false, 2));
-    riderTpls[key] = { tpl: t, look: OUTFITS[o] };
+    riderTpls[key] = { tpl: t, look: outfit || OUTFITS[o] };
   }
   return riderTpls[key];
 }
@@ -2164,6 +2205,116 @@ const T = {
   start: {},
 };
 
+// ---- the police (police.js drives them): a black-and-white patrol car with a
+// light bar, and a white patrol bike with a pair of lamps over the tail. The
+// lamps on the models are dim lenses; a unit on a chase gets a "beacon" — the
+// same lamps, lit — parented on top, so a parked / patrolling one stays dark.
+// All the lit beacons share two materials, flashed together by police.js.
+const COP_RIDER = ["#1a2747", "#f2f2ee", "#151c2e", "#c08462"];
+const policeCarParts = () =>
+  sedanParts({
+    extra(P, k) {
+      // light bar
+      P.box(0.68, 0.05, 0.26, 0, k.rY + 0.045, -0.3, "dark");
+      P.box(0.3, 0.08, 0.22, -0.16, k.rY + 0.11, -0.3, "red");
+      P.box(0.3, 0.08, 0.22, 0.16, k.rY + 0.11, -0.3, "blue");
+      // black doors, a push bar on the nose, a spotlight by the mirror
+      for (const s of [-1, 1]) {
+        P.box(0.02, 0.36, 1.95, s * (k.W - 0.004), 0.6, -0.25, "dark");
+        P.box(0.06, 0.4, 0.16, s * 0.4, 0.55, k.h2 - 0.03, "dark");
+      }
+      P.box(1.0, 0.07, 0.07, 0, 0.7, k.h2 + 0.05, "dark");
+      P.box(1.0, 0.07, 0.07, 0, 0.44, k.h2 + 0.05, "dark");
+      P.cyl(0.1, 0.12, -(k.W - 0.02), 1.05, 0.5, "chrome", Math.PI / 2);
+    },
+  });
+const BIKE_LAMPS = (P, r, b) => {
+  P.box(0.3, 0.03, 0.1, 0, 0.98, -0.88, "dark");
+  P.box(0.075, 0.065, 0.065, -0.11, 1.03, -0.88, r);
+  P.box(0.075, 0.065, 0.065, 0.11, 1.03, -0.88, b);
+};
+const policeBikeParts = (P) => {
+  bikeParts(P);
+  BIKE_LAMPS(P, "red", "blue");
+};
+const POLICE = {};
+export const policeKit = () => POLICE;
+function initPoliceTemplates() {
+  const lens = (n, c) => flatMat(n, hex(c), 1);
+  const lenses = { red: lens("polRedLens", "#4a0c0c"), blue: lens("polBlueLens", "#0c1a4a") };
+  const polModel = (specKey, name, colors, partsFn) => {
+    const M = { ...mats(name, colors), ...lenses };
+    const t = build(name, M, partsFn, true);
+    t.addLODLevel(LOD_NEAR, build(name + "Lo", M, partsFn, false, 1));
+    t.addLODLevel(LOD_MID, build(name + "Lo2", M, partsFn, false, 2));
+    t.specKey = specKey;
+    t.burnKey = specKey + ":" + name;
+    t.buildBurnt = () => build(name + "Burnt", mats(name, colors, true), partsFn, false);
+    return t;
+  };
+  POLICE.car = polModel("car", "policeCar", { body: "#eeeeea" }, policeCarParts());
+  POLICE.bike = polModel("bike", "policeBike", { body: "#f0f0ec", accent: "#1b2a55" }, policeBikeParts);
+  POLICE.bike.riderLook = COP_RIDER;
+  // the lit lamps (flashed by police.js)
+  POLICE.red = flatMat("polRedLit", hex("#ff2a2a"), 1);
+  POLICE.blue = flatMat("polBlueLit", hex("#2a5cff"), 1);
+  const lit = { red: POLICE.red, blue: POLICE.blue };
+  POLICE.carBeacon = build("policeCarBeacon", lit, (P) => {
+    P.box(0.31, 0.085, 0.23, -0.16, SEDAN.roofY + 0.11, -0.3, "red");
+    P.box(0.31, 0.085, 0.23, 0.16, SEDAN.roofY + 0.11, -0.3, "blue");
+  }, true);
+  POLICE.bikeBeacon = build("policeBikeBeacon", lit, (P) => {
+    P.box(0.08, 0.07, 0.07, -0.11, 1.03, -0.88, "red");
+    P.box(0.08, 0.07, 0.07, 0.11, 1.03, -0.88, "blue");
+  }, true);
+}
+// A police unit put on the road at distance s along edge e, heading dir
+// (+1: a → b). It's a traffic entry like any other (so you can hit it, shoot
+// it, take it); police.js steers it through t.ctl.
+export function spawnPolice(kind, e, s, dir) {
+  const t = spawnOnRoad(kind === "bike" ? POLICE.bike : POLICE.car, e, s, dir);
+  t.police = kind;
+  return t;
+}
+// Any vehicle put on the road (a bike gets a rider: outfit = [jacket, helmet,
+// trousers, skin] to choose their clothes). Driven by t.ctl, or as traffic.
+export function spawnOnRoad(tpl, e, s, dir, outfit = null) {
+  const t = newTraffic(tpl, SPECS[tpl.specKey], e, dir, s);
+  t.mult = 1;
+  if (SPECS[tpl.specKey].kind === "bike") {
+    t.riderOutfit = outfit;
+    mountRider(t);
+  }
+  const [x, z, h] = laneTarget(t);
+  t.vx = x;
+  t.vz = z;
+  t.heading = h;
+  settle(t);
+  traffic.push(t);
+  return t;
+}
+// Take a traffic entry out of the world for good.
+export function dropTraffic(t) {
+  const i = traffic.indexOf(t);
+  if (i >= 0) traffic.splice(i, 1);
+  if (t.rider) t.rider.dispose();
+  if (t.beacon) t.beacon.dispose();
+  t.mesh.dispose();
+  t.gone = true;
+}
+// A traffic model by its name ("suv0", "scooter3"...): for scripted vehicles.
+export function templateNamed(name) {
+  for (const pool of [T.cityTraffic, T.parisTraffic, T.londonTraffic, T.cityParked])
+    for (const t of pool || []) if (t.name === name) return t;
+  return T.cityTraffic[0];
+}
+// Every model of one kind ("supercar", "superbike"...), from all the pools.
+export function templatesOf(specKey) {
+  const out = [];
+  for (const pool of [T.cityTraffic, T.parisTraffic, T.londonTraffic, T.cityParked, T.parisParked, T.londonParked, T.bikes, T.ktmTraffic])
+    for (const t of pool || []) if (t.specKey === specKey && !out.includes(t)) out.push(t);
+  return out;
+}
 export function initVehicleTemplates() {
   headM = flatMat("headLightM", hex("#f2efe2"), 1);
   tailM = flatMat("tailLightM", hex("#c0261d"), 1);
@@ -2272,6 +2423,7 @@ export function initVehicleTemplates() {
     model("superbike", "superbike" + i, { body: b, accent: a }, superbikeParts),
   );
 
+  initPoliceTemplates();
   T.cityTraffic = [
     taxi,
     taxi,
@@ -2643,6 +2795,28 @@ function laneTarget(t) {
     fz = p.tz * t.dir;
   return [p.x + fz * t.e.lane, p.z - fx * t.e.lane, Math.atan2(fx, fz)];
 }
+function newTraffic(tpl, spec, e, dir, s) {
+  return {
+    e,
+    dir,
+    s,
+    speed: 0,
+    hits: 0,
+    stopUntil: 0,
+    tpl,
+    spec,
+    mesh: tpl.createInstance("traffic"),
+    box: {
+      rot: { cx: 0, cz: 0, c: 1, s: 0 },
+      lx0: -spec.hw - 0.05,
+      lx1: spec.hw + 0.05,
+      lz0: -spec.hd - 0.1,
+      lz1: spec.hd + 0.1,
+      minY: 0,
+      maxY: spec.ht,
+    },
+  };
+}
 export function spawnTraffic() {
   for (const [district, n] of [
     ["city", 90],
@@ -2666,26 +2840,7 @@ export function spawnTraffic() {
         (x) => x.district === district && x.len > 20 + spec.hd * 2,
       );
       if (!e) continue;
-      const t = {
-        e,
-        dir: rand() < 0.5 ? 1 : -1,
-        s: rr(5, e.len - 5),
-        speed: 0,
-        hits: 0,
-        stopUntil: 0,
-        tpl,
-        spec,
-        mesh: tpl.createInstance("traffic"),
-        box: {
-          rot: { cx: 0, cz: 0, c: 1, s: 0 },
-          lx0: -spec.hw - 0.05,
-          lx1: spec.hw + 0.05,
-          lz0: -spec.hd - 0.1,
-          lz1: spec.hd + 0.1,
-          minY: 0,
-          maxY: spec.ht,
-        },
-      };
+      const t = newTraffic(tpl, spec, e, rand() < 0.5 ? 1 : -1, rr(5, e.len - 5));
       t.mult = rr(0.8, 1.15) * (spec.traffic ?? 1);
       if (spec.kind === "bike") mountRider(t);
       const [x, z, h] = laneTarget(t);
@@ -2754,7 +2909,7 @@ export function updateTraffic(dtFrame, now, ctx) {
       Math.abs(t.vx - ctx.pos.x) > 420 || Math.abs(t.vz - ctx.pos.z) > 420;
     if (hide === t.mesh.isEnabled(false)) t.mesh.setEnabled(!hide);
     t.acc = (t.acc || 0) + dtFrame;
-    if (far && (t.tick = (t.tick || 0) + 1) & 3) continue;
+    if (far && !t.ctl && (t.tick = (t.tick || 0) + 1) & 3) continue;
     const dt = Math.min(t.acc, 0.25);
     t.acc = 0;
     // Knocked by a crash: slide + spin freely, then drift back into the lane.
@@ -2788,6 +2943,13 @@ export function updateTraffic(dtFrame, now, ctx) {
         t.drowned = true;
         sinkMesh(t.mesh, t.kvx, t.kvz);
       }
+      continue;
+    }
+    // driven by someone else (police.js): it moves t.vx / t.vz / t.heading
+    if (t.ctl) {
+      const h0 = t.heading;
+      t.ctl(t, dt, now);
+      if (!t.gone) settle(t, dt, h0);
       continue;
     }
     const fx = Math.sin(t.heading),
@@ -2873,19 +3035,7 @@ export function updateTraffic(dtFrame, now, ctx) {
     }
     const h0 = t.heading;
     t.heading += angDiff(h, t.heading) * Math.min(1, dt * (sp.hd > 3 ? 4 : 7));
-    placeTraffic(t);
-    if (sp.kind === "bike") {
-      // a bike leans into the turn (as much as its speed round it needs)
-      const turn = angDiff(t.heading, h0) / Math.max(dt, 1e-3),
-        want = clamp(-Math.atan((t.speed * turn) / 9.8), -0.5, 0.5);
-      t.lean = (t.lean || 0) + (want - (t.lean || 0)) * Math.min(1, dt * 5);
-      t.mesh.rotation.z = t.lean;
-    }
-    const r = t.box.rot;
-    r.cx = t.vx;
-    r.cz = t.vz;
-    r.c = Math.cos(t.heading);
-    r.s = Math.sin(t.heading);
+    settle(t, dt, h0);
   }
   for (const t of fallenBikes) {
     const v = stealTraffic(t);
@@ -2896,6 +3046,23 @@ export function updateTraffic(dtFrame, now, ctx) {
   fallenBikes.length = 0;
 }
 const fallenBikes = [];
+// Put a moved traffic vehicle down: mesh on the ground, a bike leaning into
+// its turn (h0 = its heading before this step), hit box where it now is.
+function settle(t, dt = 0, h0 = t.heading) {
+  placeTraffic(t);
+  if (t.spec.kind === "bike" && dt > 0) {
+    // a bike leans into the turn (as much as its speed round it needs)
+    const turn = angDiff(t.heading, h0) / Math.max(dt, 1e-3),
+      want = clamp(-Math.atan((t.speed * turn) / 9.8), -0.5, 0.5);
+    t.lean = (t.lean || 0) + (want - (t.lean || 0)) * Math.min(1, dt * 5);
+    t.mesh.rotation.z = t.lean;
+  }
+  const r = t.box.rot;
+  r.cx = t.vx;
+  r.cz = t.vz;
+  r.c = Math.cos(t.heading);
+  r.s = Math.sin(t.heading);
+}
 // Set a traffic vehicle's mesh (and hit box) on the ground: on Kathmandu's
 // hills it rides at the road's height and pitches with the slope.
 function placeTraffic(t) {
@@ -2938,7 +3105,7 @@ export function knockTraffic(t, dx, dz, impact, pusherMass = 1) {
 // person in the street (people.js).
 export const trafficHooks = { riderOff: null };
 function mountRider(t) {
-  const r = riderTemplate(t.tpl.specKey);
+  const r = riderTemplate(t.tpl.specKey, t.riderOutfit || t.tpl.riderLook);
   t.rider = r.tpl.createInstance("rider");
   t.rider.parent = t.mesh;
   t.riderLook = r.look;
@@ -2954,6 +3121,12 @@ function throwRider(t, vx, vz) {
 export function stealTraffic(t) {
   const i = traffic.indexOf(t);
   if (i >= 0) traffic.splice(i, 1);
+  t.gone = true;
+  t.ctl = null;
+  if (t.beacon) {
+    t.beacon.dispose();
+    t.beacon = null;
+  }
   throwRider(t, Math.cos(t.heading) * (2 + t.speed * 0.3), -Math.sin(t.heading) * (2 + t.speed * 0.3));
   t.mesh.setEnabled(true);
   const v = {

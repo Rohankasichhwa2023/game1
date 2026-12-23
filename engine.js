@@ -32,6 +32,7 @@ export function holdMaterials() {
 }
 export function releaseMaterials() {
   if (!scene.blockMaterialDirtyMechanism) return;
+  thawAllMaterials(); // (every shader is re-checked: nothing stays frozen through it)
   const probe = scene.meshes.find((m) => m.subMeshes && m.subMeshes.length);
   if (probe && !Array.isArray(probe.subMeshes[0]._drawWrappers)) {
     scene.blockMaterialDirtyMechanism = false; // (a Babylon without _drawWrappers: its own, slower, release)
@@ -88,6 +89,26 @@ export const glow = new BABYLON.GlowLayer("glow", scene, {
   mainTextureSamples: 1,
 });
 glow.intensity = 0.42;
+// The glow pass redraws every included mesh whole: a car's near model is
+// included for its lamps, so its body, glass, tyres, chrome... were all drawn
+// again (as black) into the glow buffer. They only hid its own lamps there,
+// in a blurred 256 px buffer, so only parts that actually glow are drawn now:
+// that more than halves the glow pass.
+{
+  const tl = glow._thinEffectLayer || glow;
+  if (typeof tl._canRenderMesh === "function") {
+    const can = tl._canRenderMesh.bind(tl);
+    tl._canRenderMesh = (mesh, mat) => {
+      if (glow.__all) return can(mesh, mat); // (for tests)
+      const t = mat.emissiveTexture;
+      if (!(t && t.level > 0)) {
+        const e = mat.emissiveColor;
+        if (!e || e.r + e.g + e.b < 0.004) return false;
+      }
+      return can(mesh, mat);
+    };
+  }
+}
 
 // Mutable cross-module state.
 export const state = { night: false };
@@ -832,9 +853,15 @@ export function colorTemplate(name, parts) {
 // hydrants and phone boxes, each a draw call for a few specks in the fog.
 // Lights (unlit or glowing meshes) count as LIGHT_K times their size: their
 // glow is seen from much further than the lamp itself.
-const DETAIL_PX = 2.5;
+// perf.js raises the threshold (setDetailLevel) when frames run long: small
+// far-off things drop out sooner, which is most of what the draw calls are.
+let DETAIL_PX = 2.5;
 const LIGHT_K = 4;
-const DETAIL_MIN = 200;                 // never cull anything nearer than this (m)
+let DETAIL_MIN = 200;                   // never cull anything nearer than this (m)
+export function setDetailLevel(k) {
+  DETAIL_PX = 2.5 * k;
+  DETAIL_MIN = 200 / Math.sqrt(k);
+}
 {
   let dirty = true;
   const dyn = [];                       // moving meshes: always candidates
@@ -926,6 +953,158 @@ const DETAIL_MIN = 200;                 // never cull anything nearer than this 
     cand.length = out.length;
     return cand;
   };
+}
+
+// ---------------------------------------------------------------- frozen materials
+// For every draw, Babylon works out each material's shader options again
+// (lights, fog, textures, instancing...) to see whether it needs a different
+// shader, then re-uploads its colours. With hundreds of draws a frame that
+// was a big share of the frame's CPU time. A frozen material (Babylon's
+// checkReadyOnlyOnce) skips both.
+//
+// The game changes material colours, alphas and texture levels / offsets
+// directly all over the place (night dimming, neon flicker, fades, scrolling
+// signs), and a frozen material wouldn't show those changes. So materials
+// are frozen only once they've stopped changing:
+//   * a watchdog compares every managed material's values each frame; any
+//     change thaws it, and it's frozen again once it's been still for
+//     FREEZE_AFTER seconds (so a flickering one simply stays thawed);
+//   * anything that marks a material or a mesh dirty — a new texture,
+//     lighting switched off, a light or fog change, a mesh getting vertex
+//     colours — thaws the materials it touches first, so Babylon's own
+//     shader update still happens.
+// Freezing is a flag flip (no dirty walk over the scene's 29k meshes), and
+// each freeze asks for the colours to be uploaded once more, so what's on
+// the GPU always matches.
+const FREEZE_AFTER = 1.5;
+const fzList = [];
+const fzScratch = new Float64Array(96);
+function readTex(t, out, i) {
+  if (!t) {
+    out[i] = -1;
+    return i + 1;
+  }
+  out[i++] = t.uniqueId; out[i++] = t.level; out[i++] = t.coordinatesIndex;
+  out[i++] = t.uOffset ?? 0; out[i++] = t.vOffset ?? 0; out[i++] = t.uScale ?? 1; out[i++] = t.vScale ?? 1;
+  out[i++] = t.uAng ?? 0; out[i++] = t.vAng ?? 0; out[i++] = t.wAng ?? 0;
+  return i;
+}
+function readMat(m, out) {
+  let i = 0, c = m.diffuseColor;
+  out[i++] = c.r; out[i++] = c.g; out[i++] = c.b;
+  c = m.emissiveColor; out[i++] = c.r; out[i++] = c.g; out[i++] = c.b;
+  c = m.specularColor; out[i++] = c.r; out[i++] = c.g; out[i++] = c.b;
+  c = m.ambientColor; out[i++] = c.r; out[i++] = c.g; out[i++] = c.b;
+  out[i++] = m.specularPower; out[i++] = m.alpha; out[i++] = m.alphaCutOff; out[i++] = m.parallaxScaleBias;
+  out[i++] = m.pointSize; out[i++] = m.roughness;
+  i = readTex(m._diffuseTexture, out, i);
+  i = readTex(m._ambientTexture, out, i);
+  i = readTex(m._opacityTexture, out, i);
+  i = readTex(m._emissiveTexture, out, i);
+  i = readTex(m._lightmapTexture, out, i);
+  i = readTex(m._specularTexture, out, i);
+  i = readTex(m._bumpTexture, out, i);
+  return i;
+}
+// (only plain StandardMaterials whose state the watchdog fully covers)
+function freezable(m) {
+  if (!m || m.getClassName() !== "StandardMaterial" || m.checkReadyOnlyOnce) return false;
+  if (m._reflectionTexture || m._refractionTexture) return false;
+  for (const f of ["diffuseFresnelParameters", "opacityFresnelParameters", "reflectionFresnelParameters", "refractionFresnelParameters", "emissiveFresnelParameters"])
+    if (m[f] && m[f].isEnabled) return false;
+  // (every StandardMaterial carries Babylon's detail-map plugin, off: only one in use counts)
+  if (m.pluginManager && m.pluginManager._plugins && m.pluginManager._plugins.some((p) => p.isEnabled)) return false;
+  return true;
+}
+function manage(m) {
+  if (m.__fz || !freezable(m)) return;
+  const n = readMat(m, fzScratch);
+  m.__fz = { m, snap: fzScratch.slice(0, n), n, still: 0, frozen: false };
+  fzList.push(m.__fz);
+}
+function thaw(f) {
+  f.still = 0;
+  if (!f.frozen) return;
+  f.frozen = false;
+  f.m.checkReadyOnlyOnce = false;
+}
+export function thawAllMaterials() {
+  for (const f of fzList) thaw(f);
+}
+let fzOn = true;
+// (for tests: switch the freezing off / on; and how many are frozen now)
+export function setMaterialFreezing(on) {
+  fzOn = on;
+  if (!on) thawAllMaterials();
+}
+export const frozenCount = () => [fzList.filter((f) => f.frozen).length, fzList.length];
+{
+  const markMat = BABYLON.Material.prototype._markAllSubMeshesAsDirty;
+  BABYLON.Material.prototype._markAllSubMeshesAsDirty = function (func) {
+    if (this.__fz) thaw(this.__fz);
+    return markMat.call(this, func);
+  };
+  const markMesh = BABYLON.AbstractMesh.prototype._markSubMeshesAsDirty;
+  if (markMesh)
+    BABYLON.AbstractMesh.prototype._markSubMeshesAsDirty = function (func) {
+      const mat = this.material;
+      if (mat) {
+        if (mat.__fz) thaw(mat.__fz);
+        else if (mat.subMaterials) for (const s of mat.subMaterials) if (s && s.__fz) thaw(s.__fz);
+      }
+      return markMesh.call(this, func);
+    };
+  scene.onNewMaterialAddedObservable.add((m) => {
+    // (its properties are usually set just after it's made: not this frame)
+    m.__fzWait = renderN;
+  });
+  scene.onMaterialRemovedObservable.add((m) => {
+    if (!m.__fz) return;
+    const i = fzList.indexOf(m.__fz);
+    if (i >= 0) { fzList[i] = fzList[fzList.length - 1]; fzList.pop(); }
+    m.__fz = null;
+  });
+  let ambR = -1, ambG = -1, ambB = -1, scanned = 0, rescan = 0, renderN = 0;
+  scene.onBeforeRenderObservable.add(() => {
+    if (scene.blockMaterialDirtyMechanism || !fzOn) return; // (a world being built)
+    // pick up materials made since (a few hundred a frame at most)
+    // (and a fresh pass every few seconds: removals shift the list)
+    const mats = scene.materials;
+    if (scanned >= mats.length && ++rescan > 300) { rescan = 0; scanned = 0; }
+    renderN++;
+    for (let k = 0; k < 400 && scanned < mats.length; k++, scanned++) {
+      const m = mats[scanned];
+      if (m.__fzWait === renderN - 1) break;
+      manage(m);
+    }
+    // the scene's ambient colour is baked into every material's colours
+    const a = scene.ambientColor;
+    if (a.r !== ambR || a.g !== ambG || a.b !== ambB) {
+      ambR = a.r; ambG = a.g; ambB = a.b;
+      thawAllMaterials();
+    }
+    // (half the list each frame: a change reaches the screen a frame later at most)
+    const dt = 2 * Math.min(0.1, engine.getDeltaTime() / 1000);
+    for (let i = renderN & 1; i < fzList.length; i += 2) {
+      const f = fzList[i], snap = f.snap;
+      const n = readMat(f.m, fzScratch);
+      let same = n === f.n;
+      if (same) for (let j = 0; j < n; j++) if (fzScratch[j] !== snap[j] && !(fzScratch[j] !== fzScratch[j] && snap[j] !== snap[j])) { same = false; break; }
+      if (!same) {
+        f.snap = fzScratch.slice(0, n);
+        f.n = n;
+        thaw(f);
+        continue;
+      }
+      if (f.frozen) continue;
+      f.still += dt;
+      if (f.still >= FREEZE_AFTER) {
+        f.frozen = true;
+        f.m.checkReadyOnlyOnce = true;
+        if (f.m._uniformBuffer) f.m._uniformBuffer._needSync = true; // (upload the colours once more)
+      }
+    }
+  });
 }
 
 // ---------------------------------------------------------------- ambient particle effects

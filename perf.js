@@ -1,4 +1,5 @@
-// perf.js — a small frame-rate / frame-time overlay (F3).
+// perf.js — frame timing: the F3 overlay, and the governor that holds the
+// frame rate.
 //
 //   perfBegin()          at the top of each frame
 //   perfEnd(paused)      after the frame is drawn (paused: a fade / loading
@@ -7,11 +8,24 @@
 //
 // The overlay shows frames per second, the average and worst frame time over
 // the last second, how long the game's own work took (update + draw call
-// submission, measured on the CPU) and how many meshes were drawn.
+// submission, measured on the CPU), how many meshes were drawn and what the
+// governor has set.
 //
-// (main.js and himalaya.js also read state.viewK, a view-distance factor this
-// module could lower to hold the frame rate; it's left alone — 1, full view.)
-import { scene, engine } from "./engine.js";
+// The governor: once a second it looks at the frame times. If frames are
+// running long it sheds work, one small step at a time:
+//   * CPU-bound (the game's own work fills most of the frame — the usual
+//     case: hundreds of draw calls), it raises the detail level, so small
+//     far-off things drop out of the draw list sooner (engine.js);
+//   * GPU-bound (the frame takes much longer than the work submitted for
+//     it), it renders at a slightly lower resolution instead.
+// When there's clear headroom again it steps back up, more slowly. The two
+// thresholds are far apart, so it settles instead of see-sawing, and a
+// single slow second (a hitch) never triggers it: it needs two in a row.
+// ?nogov switches it off.
+//
+// (main.js and himalaya.js also read state.viewK, a view-distance factor;
+// it's left at 1, full view: shedding small detail first looks far better.)
+import { scene, engine, setDetailLevel } from "./engine.js";
 
 let el = null,
   shown = false,
@@ -22,6 +36,20 @@ let el = null,
   worstDt = 0,
   sumWork = 0,
   winStart = 0;
+
+// governor state
+const GOV = !/[?&]nogov\b/.test(location.search);
+const DETAIL_STEPS = [1, 1.25, 1.55, 1.9, 2.3];   // engine.js detail level
+const RES_STEPS = [1, 1.15, 1.3, 1.45];           // hardware scaling (render size ÷)
+let detailI = 0,
+  resI = 0,
+  slowRun = 0,
+  fastRun = 0,
+  holdT = 0;
+// over budget: below ~50 fps; headroom: work under half a 60 Hz frame
+const SLOW_MS = 20,
+  FAST_WORK_MS = 8.5,
+  FAST_MS = 18;
 
 function ensure() {
   if (el) return;
@@ -42,16 +70,53 @@ export function togglePerfOverlay() {
   ensure();
   shown = !shown;
   el.style.display = shown ? "block" : "none";
-  frames = sumDt = worstDt = sumWork = 0;
-  winStart = performance.now();
 }
 
 export function perfBegin() {
-  if (shown) t0 = performance.now();
+  t0 = performance.now();
+}
+
+function govern(avgDt, avgWork) {
+  if (!GOV) return;
+  if (holdT > 0) {
+    holdT--;
+    return;
+  }
+  if (avgDt > SLOW_MS) {
+    fastRun = 0;
+    if (++slowRun < 2) return;
+    slowRun = 0;
+    // GPU-bound: the frame is much longer than the work we did for it
+    const gpu = avgWork < avgDt * 0.5;
+    if (gpu && resI < RES_STEPS.length - 1) {
+      resI++;
+      engine.setHardwareScalingLevel(RES_STEPS[resI]);
+      holdT = 2; // (a resize: let it settle before judging again)
+    } else if (!gpu && detailI < DETAIL_STEPS.length - 1) {
+      // (CPU-bound: fewer pixels wouldn't help, so resolution is left alone)
+      detailI++;
+      setDetailLevel(DETAIL_STEPS[detailI]);
+    }
+  } else if (avgDt < FAST_MS && avgWork < FAST_WORK_MS) {
+    slowRun = 0;
+    if (++fastRun < 4) return;
+    fastRun = 0;
+    // resolution back first (it shows more), then detail
+    if (resI > 0) {
+      resI--;
+      engine.setHardwareScalingLevel(RES_STEPS[resI]);
+      holdT = 2;
+    } else if (detailI > 0) {
+      detailI--;
+      setDetailLevel(DETAIL_STEPS[detailI]);
+    }
+  } else {
+    slowRun = 0;
+    fastRun = 0;
+  }
 }
 
 export function perfEnd(paused = false) {
-  if (!shown) return;
   const now = performance.now();
   if (!paused && lastEnd) {
     const dt = now - lastEnd;
@@ -59,23 +124,33 @@ export function perfEnd(paused = false) {
     sumDt += dt;
     if (dt > worstDt) worstDt = dt;
     sumWork += now - t0;
+  } else if (paused) {
+    // (a fade / load: start the second over once it's done)
+    frames = sumDt = worstDt = sumWork = 0;
+    winStart = now;
   }
   lastEnd = now;
   if (now - winStart < 1000) return;
   const n = Math.max(1, frames);
-  let drawn = 0;
-  try {
-    drawn = scene.getActiveMeshes().length;
-  } catch {
-    /* (not available) */
+  if (frames >= 3) govern(sumDt / n, sumWork / n);
+  if (shown) {
+    let drawn = 0;
+    try {
+      drawn = scene.getActiveMeshes().length;
+    } catch {
+      /* (not available) */
+    }
+    el.textContent =
+      `${((frames * 1000) / (now - winStart)).toFixed(0)} fps\n` +
+      `frame  ${(sumDt / n).toFixed(1)} ms avg · ${worstDt.toFixed(0)} ms worst\n` +
+      `cpu    ${(sumWork / n).toFixed(1)} ms\n` +
+      `meshes ${drawn} drawn · ${resI ? "res ÷" + RES_STEPS[resI].toFixed(2) : "full res"} · detail ${DETAIL_STEPS[detailI]}${GOV ? "" : " (governor off)"}`;
+    const extra = note && note();
+    if (extra) el.textContent += "\n" + extra;
   }
-  el.textContent =
-    `${(frames * 1000 / (now - winStart)).toFixed(0)} fps\n` +
-    `frame  ${(sumDt / n).toFixed(1)} ms avg · ${worstDt.toFixed(0)} ms worst\n` +
-    `cpu    ${(sumWork / n).toFixed(1)} ms\n` +
-    `meshes ${drawn} drawn · ${engine.getHardwareScalingLevel() !== 1 ? "scaled " + engine.getHardwareScalingLevel().toFixed(2) : "full res"}`;
-  const extra = note && note();
-  if (extra) el.textContent += "\n" + extra;
   frames = sumDt = worstDt = sumWork = 0;
   winStart = now;
 }
+
+// (for tests)
+export const perfState = () => ({ detail: DETAIL_STEPS[detailI], res: RES_STEPS[resI] });

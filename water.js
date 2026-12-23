@@ -8,7 +8,7 @@
 //   seaAt(x, z)     open sea (not land)
 //   deckAt(x, z)    height of a bridge deck over the water here (0 = none)
 //   bridgeSpans     the over-water stretches of every road (for bridges.js)
-import { KTM } from "./kathmandu.js";
+import { KTM, HILL } from "./kathmandu.js";
 import { inHimBox, ISLE, isleRawH } from "./realm.js";
 
 // ---------------------------------------------------------------- islands
@@ -46,6 +46,8 @@ export function landSdfSmooth(x, z) {
   }
   let d = Math.hypot(x - PARIS.x, z - PARIS.z) - PARIS.R;
   for (const b of ISLANDS) d = Math.min(d, sdBox(x, z, b));
+  // the land round Swayambhu's hill, wide enough for the hill town
+  d = Math.min(d, Math.hypot(x - HILL.x, z - HILL.z) - HILL.LAND);
   return d;
 }
 export const seaAt = (x, z) => landSdf(x, z) > 0;

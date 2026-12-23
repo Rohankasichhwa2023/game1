@@ -26,7 +26,8 @@
 //             of snow peaks behind the hill, seen from all over town.
 import { scene, glow, hex, V3, C3, clamp, litMat, canvasTex, radialTex, addSolidR, colorTemplate, landH, hemi, SWAY, query, circleHit, state } from "./engine.js";
 import { seaAt } from "./water.js";
-import { WORLD, asphaltDist } from "./roads.js";
+import { WORLD, asphaltDist, roadDist } from "./roads.js";
+import { inHillTown } from "./kathmandu.js";
 import { HIM, CAMP, setHimHeight, toWorld } from "./realm.js";
 import { NPASS } from "./terrain.js";
 import { spawnRealmAnimals } from "./wildlife.js";
@@ -881,9 +882,16 @@ export function buildHimalayaGateway() {
       cover.push(-0.4, 0); // (lower down, snow only clings to gentler slopes)
       skyData(landH, x, z, h, 20, 250, sky, (j * NX + i) * 4);
     }
+  // where the town round Swayambhu climbs into the pass, leave out the cells by
+  // its streets: the town's own ground (ktmBuild hillGround, kept within 26 m of
+  // a street) is under them, and the streets have to show through
+  const town = (x, z) => inHillTown(x, z) && inHillTown(x + STEP, z) && inHillTown(x, z + STEP) && inHillTown(x + STEP, z + STEP);
   for (let j = 0; j < NZ - 1; j++)
     for (let i = 0; i < NX - 1; i++) {
-      const a = j * NX + i;
+      const a = j * NX + i,
+        x = X0 + i * STEP,
+        z = Z0 + j * STEP;
+      if (town(x, z) && roadDist(x + STEP / 2, z + STEP / 2) < 14) continue;
       idx.push(a, a + NX + 1, a + NX, a, a + 1, a + NX + 1);
     }
   const m = new BABYLON.Mesh("himPass", scene);

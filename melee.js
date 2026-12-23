@@ -725,6 +725,7 @@ function landHit(p, def, ux, uz, counter, weak) {
     sfx.impact(heavy, pan);
     return;
   }
+  if (H.onAssault) H.onAssault(p); // (a passer-by: that's a crime — police.js)
   p.hp -= ko ? 9999 : def.dmg * (weak ? 0.35 : 1);
   // story characters / mission targets: they get hurt and knocked out, but don't brawl
   if (p.char || p.scripted) {
@@ -816,6 +817,15 @@ function engage(p, provoked) {
   brawlers.push(b);
   if (provoked && !timid) rally(p);
   return b;
+}
+// Someone picks a fight with you (a job's troublemaker); calm(p): they break off
+export function provoke(p) {
+  const b = engage(p, false);
+  b.cool = rr(0.4, 1.4);
+  return b;
+}
+export function calm(p, how = "flee") {
+  if (p.__b) dropBrawler(p.__b, how);
 }
 // friends, and anyone else tough nearby, wade in
 function rally(p) {

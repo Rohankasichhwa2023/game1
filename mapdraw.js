@@ -52,10 +52,10 @@ const smooth = (a, b, v) => {
   const t = clamp01((v - a) / (b - a));
   return t * t * (3 - 2 * t);
 };
-// o: { WORLD, PARIS, KTM, SWAY, landSdf, landH } → { w, h, data } (RGBA). The
+// o: { WORLD, PARIS, KTM, SWAY, HILL, landSdf, landH } → { w, h, data } (RGBA). The
 // picture's corner is PAD m outside the world's, and each pixel is STEP m.
 export function paintGround(o) {
-  const { WORLD, PARIS, KTM, SWAY, landSdf, landH } = o;
+  const { WORLD, PARIS, KTM, SWAY, HILL, landSdf, landH } = o;
   const X0 = WORLD.x0 - PAD, Z1 = WORLD.z1 + PAD;
   const w = Math.ceil((WORLD.x1 - WORLD.x0 + 2 * PAD) / STEP), h = Math.ceil((WORLD.z1 - WORLD.z0 + 2 * PAD) / STEP);
   const data = new Uint8ClampedArray(w * h * 4);
@@ -122,7 +122,10 @@ export function paintGround(o) {
           mix(G.wild, smooth(4, 40, up));
           mix(G.forest, 1 - smooth(SWAY.RW - 14, SWAY.RW + 10, Math.hypot(x - SWAY.x, z - SWAY.z)));
           mix(G.rock, 0.75 * smooth(60, 190, up) * smooth(SWAY.RW, SWAY.RW + 40, Math.hypot(x - SWAY.x, z - SWAY.z)));
-          mix(G.ktm, smooth(0, 30, Math.min(x - KTM.x0, KTM.x1 - x, z - KTM.z0, KTM.z1 - z)));
+          // (and the hill town round Swayambhu: kathmandu.js HILL — not up the pass's crags)
+          const hr = Math.hypot(x - HILL.x, z - HILL.z);
+          const hill = smooth(HILL.rw + 4, HILL.rw + 18, hr) * (1 - smooth(HILL.r1 - 10, HILL.r1 + 25, hr)) * smooth(HILL.zMin - 8, HILL.zMin + 12, z) * (1 - smooth(46, 60, up));
+          mix(G.ktm, Math.max(hill, smooth(0, 30, Math.min(x - KTM.x0, KTM.x1 - x, z - KTM.z0, KTM.z1 - z))));
         } else if (x > 740 && Math.abs(z) < 610) mix(G.london, smooth(12, 34, inland));
         else if (x > -160 && Math.abs(z) < 580) mix(G.city, smooth(14, 38, inland));
         else if (x < -985) mix(G.airport, smooth(8, 24, inland));
@@ -301,6 +304,7 @@ export const ICONS = {
   person: "M12 2.600a4.400 4.400 0 1 0 0 8.800 4.400 4.400 0 0 0 0-8.800zM3.600 21.400c0-4.900 3.500-8.400 8.400-8.400s8.400 3.500 8.400 8.400z",
   all: "M3 3h8v8H3zM13 3h8v8h-8zM3 13h8v8H3zM13 13h8v8h-8z",
   tent: "M12 3l10 18h-7l-3-6-3 6H2z",
+  note: "M9 3.6l11.5-2.1v13.4a3.1 3.1 0 1 1-2.1-2.9V6.3l-7.3 1.4v9.4a3.1 3.1 0 1 1-2.1-2.9z",
   train: "M6.5 2.5h11A2.5 2.5 0 0 1 20 5v10.5a3 3 0 0 1-2.2 2.9l2 2.6h-2.6l-1.6-2.2H8.4L6.8 21H4.2l2-2.6A3 3 0 0 1 4 15.5V5a2.5 2.5 0 0 1 2.5-2.5zM6.6 5.4v5h10.8v-5zM8 13.2a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zm8 0a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z",
 };
 export const iconSvg = (name) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="${ICONS[name]}"/></svg>`;

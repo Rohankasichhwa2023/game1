@@ -925,6 +925,259 @@ export function engineStart(specName) {
 
 // ---------------------------------------------------------------- loops: wind, horn, traffic, ambience
 let loops = null;
+// A siren: a sawtooth (and a softer triangle an octave down) swept up and
+// down by a slow LFO; lowpassed by distance.
+function makeSiren() {
+  const o1 = ctx.createOscillator(),
+    o2 = ctx.createOscillator(),
+    lfo = ctx.createOscillator(),
+    depth = gain(330),
+    depth2 = gain(165),
+    mix2 = gain(0.5),
+    lp = filt("lowpass", 1800, 0.8),
+    g = gain(0),
+    pan = panner(0);
+  o1.type = "sawtooth";
+  o1.frequency.value = 960;
+  o2.type = "triangle";
+  o2.frequency.value = 480;
+  lfo.type = "sine";
+  lfo.frequency.value = 0.3;
+  lfo.connect(depth);
+  depth.connect(o1.frequency);
+  lfo.connect(depth2);
+  depth2.connect(o2.frequency);
+  o1.connect(lp);
+  chain(o2, mix2, lp);
+  chain(lp, g, pan, master);
+  o1.start();
+  o2.start();
+  lfo.start();
+  return { o1, o2, lfo, lp, g, pan };
+}
+// ---- party music (nightlife.js's rooftop parties): a little house track
+// played live, 124 bpm — kick, clap, hats, a bass line and chord stabs —
+// through one bus that's turned down and muffled with distance (more so
+// from the street below the roof). Sixteenth notes are scheduled a fraction
+// of a second ahead, only while it's audible.
+const BPM = 124,
+  STEP16 = 60 / BPM / 4;
+const BASS = [45, 0, 45, 0, 0, 45, 0, 48, 0, 45, 0, 0, 52, 0, 50, 0];
+const CHORDS = [
+  [57, 60, 64],
+  [53, 57, 60],
+  [48, 55, 64],
+  [55, 59, 62],
+]; // Am F C G
+const BASS_ROOT = [0, -4, -9, -2];
+const hz = (m) => 440 * Math.pow(2, (m - 69) / 12);
+// Three styles (Scarlet Row's venues pick theirs): house (the clubs, the
+// rooftop parties), a swung jazz combo (the lounges) and a pop backing track
+// with its "vocal" line on a lead synth (the karaoke bar).
+const STYLE_BPM = { house: BPM, jazz: 116, pop: 100 };
+function makeMusic(style = "house") {
+  const bus = gain(0),
+    lp = filt("lowpass", 900, 0.8),
+    pan = panner(0);
+  chain(bus, lp, pan, master);
+  return { bus, lp, pan, next: 0, step: 0, on: false, style, step16: 60 / STYLE_BPM[style] / 4 };
+}
+// a note's envelope into the bus
+function voice(M, at, node, peak, a, d) {
+  const g = gain(0);
+  g.gain.setValueAtTime(0, at);
+  g.gain.linearRampToValueAtTime(peak, at + a);
+  g.gain.exponentialRampToValueAtTime(0.0008, at + a + d);
+  node.connect(g);
+  g.connect(M.bus);
+  return g;
+}
+function osc(type, m, at, len, det = 0) {
+  const o = ctx.createOscillator();
+  o.type = type;
+  o.frequency.value = hz(m);
+  o.detune.value = det;
+  o.start(at);
+  o.stop(at + len);
+  return o;
+}
+function hit(M, at, type, f, q, peak, a, d) {
+  const n = noise(),
+    b = filt(type, f, q);
+  n.connect(b);
+  voice(M, at, b, peak, a, d);
+  n.start(at);
+  n.stop(at + a + d + 0.05);
+}
+function musicStep(M, step, at) {
+  if (M.style === "jazz") return jazzStep(M, step, at);
+  if (M.style === "pop") return popStep(M, step, at);
+  const s = step % 16,
+    bar = Math.floor(step / 16) % 4;
+  const v = (node, peak, a, d) => voice(M, at, node, peak, a, d);
+  // kick: four on the floor
+  if (s % 4 === 0) {
+    const o = ctx.createOscillator();
+    o.frequency.setValueAtTime(150, at);
+    o.frequency.exponentialRampToValueAtTime(42, at + 0.13);
+    v(o, 0.95, 0.004, 0.28);
+    o.start(at);
+    o.stop(at + 0.35);
+  }
+  // clap on two and four
+  if (s === 4 || s === 12) hit(M, at, "bandpass", 1400, 1.2, 0.5, 0.003, 0.14);
+  // hats: open on the off-beats, a tick on every sixteenth
+  {
+    const open = s % 4 === 2;
+    hit(M, at, "highpass", 7500, 0.7, open ? 0.18 : 0.05, 0.002, open ? 0.12 : 0.03);
+  }
+  // bass
+  if (BASS[s]) {
+    const o = osc("sawtooth", BASS[s] + BASS_ROOT[bar], at, 0.22),
+      f = filt("lowpass", 420, 4);
+    o.connect(f);
+    v(f, 0.34, 0.006, 0.17);
+  }
+  // chord stabs on the off-beats
+  if (s === 2 || s === 6 || s === 10 || s === 14) {
+    const f = filt("lowpass", 2200, 1);
+    for (const m of CHORDS[bar]) for (const det of [-7, 7]) osc("sawtooth", m + 12, at, 0.18, det).connect(f);
+    v(f, 0.055, 0.004, 0.13);
+  }
+}
+// ---- jazz: ii–V–I–VI, walking bass, ride and brushes, Rhodes comping and a
+// muted horn line (the off-beat eighths swung late)
+const J_CHORDS = [
+  [62, 65, 69, 72],
+  [59, 62, 65, 67],
+  [60, 64, 67, 71],
+  [61, 64, 67, 69],
+]; // Dm7 G7 Cmaj7 A7
+const J_BASS = [
+  [38, 41, 45, 48],
+  [43, 47, 50, 49],
+  [48, 45, 43, 40],
+  [45, 49, 47, 39],
+];
+const J_MEL = [
+  [74, 0, 77, 0, 0, 0, 76, 0, 74, 0, 72, 0, 0, 0, 69, 0],
+  [71, 0, 0, 0, 74, 0, 77, 0, 0, 0, 76, 0, 74, 0, 0, 0],
+  [72, 0, 0, 0, 0, 0, 67, 0, 71, 0, 0, 0, 72, 0, 74, 0],
+  [76, 0, 0, 0, 73, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+];
+function jazzStep(M, step, at) {
+  const s = step % 16,
+    bar = Math.floor(step / 16) % 4,
+    phrase = Math.floor(step / 64) % 2;
+  if (s % 2) return; // (an eighth-note grid)
+  if (s % 4 === 2) at += M.step16 * 0.55; // swing
+  // walking bass on every beat
+  if (s % 4 === 0) {
+    const o = osc("triangle", J_BASS[bar][s / 4], at, 0.5),
+      f = filt("lowpass", 700, 2);
+    o.connect(f);
+    voice(M, at, f, 0.5, 0.012, 0.38);
+  }
+  // ride: ding, ding-a ding, ding-a
+  if ([0, 4, 6, 8, 12, 14].includes(s)) hit(M, at, "highpass", 6200, 0.9, s % 4 === 2 ? 0.035 : 0.05, 0.002, 0.26);
+  // brushes and the hi-hat foot on two and four
+  if (s === 4 || s === 12) {
+    hit(M, at, "bandpass", 2600, 0.5, 0.07, 0.03, 0.18);
+    hit(M, at, "highpass", 8000, 1, 0.04, 0.001, 0.04);
+  }
+  // Rhodes: the "Charleston" (one, and the and of two)
+  if (s === 0 || s === 6) {
+    const f = filt("lowpass", 2400, 0.7);
+    for (const m of J_CHORDS[bar]) {
+      osc("sine", m, at, 0.9).connect(f);
+      osc("triangle", m + 12, at, 0.5, 4).connect(f);
+    }
+    voice(M, at, f, s ? 0.028 : 0.04, 0.012, s ? 0.4 : 0.75);
+  }
+  // the horn: on the second time round
+  const m = phrase ? J_MEL[bar][s] : 0;
+  if (m) {
+    const o = osc("sawtooth", m - 12, at, 0.5),
+      f = filt("bandpass", 1300, 1.4);
+    o.connect(f);
+    voice(M, at, f, 0.09, 0.05, 0.32);
+  }
+}
+// ---- pop (the karaoke bar's backing track): C G Am F, the tune on a lead
+const P_CHORDS = [
+  [60, 64, 67],
+  [59, 62, 67],
+  [57, 60, 64],
+  [57, 60, 65],
+];
+const P_ROOT = [36, 43, 45, 41];
+const P_MEL = [
+  [72, 0, 72, 0, 74, 0, 76, 0, 0, 0, 76, 0, 74, 0, 72, 0],
+  [71, 0, 0, 0, 67, 0, 0, 0, 74, 0, 72, 0, 71, 0, 0, 0],
+  [69, 0, 72, 0, 76, 0, 0, 0, 79, 0, 0, 0, 77, 0, 76, 0],
+  [77, 0, 0, 0, 76, 0, 74, 0, 72, 0, 0, 0, 0, 0, 0, 0],
+];
+function popStep(M, step, at) {
+  const s = step % 16,
+    bar = Math.floor(step / 16) % 4;
+  if (s === 0 || s === 8 || s === 10) {
+    const o = ctx.createOscillator();
+    o.frequency.setValueAtTime(130, at);
+    o.frequency.exponentialRampToValueAtTime(45, at + 0.12);
+    voice(M, at, o, 0.8, 0.004, 0.25);
+    o.start(at);
+    o.stop(at + 0.3);
+  }
+  if (s === 4 || s === 12) hit(M, at, "bandpass", 1800, 0.8, 0.4, 0.002, 0.16);
+  if (s % 2 === 0) hit(M, at, "highpass", 8000, 0.7, 0.05, 0.002, 0.04);
+  if (s % 2 === 0) {
+    const o = osc("sawtooth", P_ROOT[bar], at, 0.25),
+      f = filt("lowpass", 380, 3);
+    o.connect(f);
+    voice(M, at, f, 0.28, 0.006, 0.2);
+  }
+  if (s % 4 === 0) {
+    const f = filt("lowpass", 2600, 0.7);
+    for (const m of P_CHORDS[bar]) osc("triangle", m, at, 0.5).connect(f);
+    voice(M, at, f, 0.06, 0.006, 0.4);
+  }
+  const m = P_MEL[bar][s];
+  if (m) {
+    const f = filt("lowpass", 3000, 1);
+    osc("square", m, at, 0.4).connect(f);
+    osc("square", m, at, 0.4, 9).connect(f);
+    voice(M, at, f, 0.035, 0.02, 0.3);
+  }
+}
+// ---- a busker on Scarlet Row: a fingerpicked guitar
+const B_ARP = [
+  [45, 52, 57, 60, 64, 60, 57, 52],
+  [41, 48, 53, 57, 60, 57, 53, 48],
+  [48, 55, 60, 64, 67, 64, 60, 55],
+  [43, 50, 55, 59, 62, 59, 55, 50],
+];
+function buskStep(B, step, at) {
+  const bar = Math.floor(step / 8) % 4,
+    m = B_ARP[bar][step % 8];
+  const f = filt("lowpass", 2200, 0.8);
+  osc("triangle", m, at, 0.9).connect(f);
+  osc("sine", m + 12, at, 0.5).connect(f);
+  voice(B, at, f, step % 8 === 0 ? 0.22 : 0.13, 0.004, 0.75);
+}
+// countdown beeps (go = the long high one)
+export function raceBeep(go = false) {
+  if (!ensure()) return;
+  tone({ type: "square", f: go ? 1318 : 659, peak: 0.07, attack: 0.005, decay: go ? 0.6 : 0.22 });
+}
+// a neon tag picked up / a checkpoint: a quick rising arpeggio
+export function chime(high = false) {
+  if (!ensure()) return;
+  const b = high ? 1046 : 784;
+  [1, 1.26, 1.5, 2].forEach((k, i) =>
+    tone({ type: "triangle", f: b * k, peak: 0.045, attack: 0.004, decay: 0.16, at: i * 0.055 }),
+  );
+}
+
 function makeLoops() {
   const windN = noise(true),
     windB = filt("lowpass", 400, 0.5),
@@ -1132,6 +1385,109 @@ export function update(dt, s) {
     if (L.tPan.pan)
       L.tPan.pan.setTargetAtTime(clamp(tr.pan, -0.9, 0.9), t, 0.1);
   } else L.tG.gain.setTargetAtTime(0, t, 0.2);
+
+  // ---- police siren (the nearest unit on a chase): a slow wail far off, a
+  // fast yelp up close
+  if (s.siren && !s.inside) {
+    if (!L.siren) L.siren = makeSiren();
+    const S = L.siren,
+      k = clamp(1 - s.siren.dist / 240, 0, 1),
+      yelp = s.siren.dist < 40;
+    S.g.gain.setTargetAtTime(k * k * 0.1, t, 0.2);
+    S.lfo.frequency.setTargetAtTime(yelp ? 3.4 : 0.3, t, 0.4);
+    S.lp.frequency.setTargetAtTime(1100 + k * 2600, t, 0.2);
+    if (S.pan.pan) S.pan.pan.setTargetAtTime(clamp(s.siren.pan, -0.9, 0.9), t, 0.1);
+  } else if (L.siren) L.siren.g.gain.setTargetAtTime(0, t, 0.3);
+
+  // ---- a rooftop party's music: louder and clearer the closer you are
+  const pa = s.party && !s.inside ? s.party : null,
+    pk = pa ? clamp(1 - pa.dist / 210, 0, 1) : 0;
+  if (pk > 0 || (L.music && L.music.on)) {
+    if (!L.music) L.music = makeMusic();
+    const M = L.music;
+    if (pk > 0 && !M.on) {
+      M.on = true;
+      M.next = t + 0.05;
+    }
+    M.bus.gain.setTargetAtTime(pk * pk * 0.42, t, 0.3);
+    M.lp.frequency.setTargetAtTime((350 + pk * pk * 9000) * (pa && pa.below ? 0.3 : 1), t, 0.3);
+    if (M.pan.pan && pa) M.pan.pan.setTargetAtTime(clamp(pa.pan * (1 - pk * 0.6), -0.8, 0.8), t, 0.2);
+    if (pk <= 0 && M.bus.gain.value < 0.002) M.on = false;
+    if (M.on) {
+      if (M.next < t) M.next = t + 0.02; // (the tab was in the background: pick up the beat again)
+      while (M.next < t + 0.18) {
+        musicStep(M, M.step++, M.next);
+        M.next += STEP16;
+      }
+    }
+  }
+
+  // ---- Scarlet Row: each kind of music from its nearest door, muffled by
+  // the walls (or all round you, inside); one player per style
+  const want = {};
+  for (const c of s.club || []) want[c.style] = c;
+  if (!L.clubs) L.clubs = {};
+  for (const style of ["house", "jazz", "pop"]) {
+    const c = want[style] || null,
+      ck = c ? (c.inside ? 1 : clamp(1 - c.dist / 75, 0, 1)) : 0;
+    let M = L.clubs[style];
+    if (ck <= 0 && !(M && M.on)) continue;
+    if (!M) M = L.clubs[style] = makeMusic(style);
+    if (ck > 0 && !M.on) {
+      M.on = true;
+      M.next = t + 0.05;
+    }
+    M.bus.gain.setTargetAtTime(c && c.inside ? c.vol ?? 0.5 : ck * ck * 0.38, t, c && c.inside ? 0.15 : 0.3);
+    M.lp.frequency.setTargetAtTime(c && c.inside ? 14000 : 260 + ck * ck * 1500, t, 0.3);
+    if (M.pan.pan) M.pan.pan.setTargetAtTime(c && !c.inside ? clamp(c.pan * (1 - ck * 0.5), -0.8, 0.8) : 0, t, 0.2);
+    if (ck <= 0 && M.bus.gain.value < 0.002) M.on = false;
+    if (M.on) {
+      if (M.next < t) M.next = t + 0.02;
+      while (M.next < t + 0.2) {
+        musicStep(M, M.step++, M.next);
+        M.next += M.step16;
+      }
+    }
+  }
+  // a room full of people talking (inside a venue)
+  const inClub = (s.club || []).some((c) => c.inside);
+  if (inClub || L.murmur) {
+    if (!L.murmur) {
+      const n = noise(true),
+        b = filt("bandpass", 520, 0.6),
+        g = gain(0),
+        lfo = ctx.createOscillator(),
+        lg = gain(0.012);
+      lfo.frequency.value = 0.31;
+      chain(lfo, lg, g.gain);
+      chain(n, b, g, master);
+      n.start();
+      lfo.start();
+      L.murmur = g;
+    }
+    L.murmur.gain.setTargetAtTime(inClub ? 0.045 : 0, t, 0.4);
+  }
+  // the busker
+  const bk = s.busk ? clamp(1 - s.busk.dist / 32, 0, 1) : 0;
+  if (bk > 0 || (L.busk && L.busk.on)) {
+    if (!L.busk) L.busk = { ...makeMusic("house"), step16: 60 / 84 / 2 };
+    const B = L.busk;
+    if (bk > 0 && !B.on) {
+      B.on = true;
+      B.next = t + 0.05;
+    }
+    B.bus.gain.setTargetAtTime(bk * bk * 0.5, t, 0.3);
+    B.lp.frequency.setTargetAtTime(1200 + bk * 6000, t, 0.3);
+    if (B.pan.pan && s.busk) B.pan.pan.setTargetAtTime(clamp(s.busk.pan * (1 - bk * 0.5), -0.8, 0.8), t, 0.2);
+    if (bk <= 0 && B.bus.gain.value < 0.002) B.on = false;
+    if (B.on) {
+      if (B.next < t) B.next = t + 0.02;
+      while (B.next < t + 0.2) {
+        buskStep(B, B.step++, B.next);
+        B.next += B.step16 * (B.step % 2 ? 1.12 : 0.88); // (a lilt)
+      }
+    }
+  }
 
   // ---- ambience: city hum, birds (day), crickets (night); muffled indoors
   L.humG.gain.setTargetAtTime(s.inside ? 0.01 : s.night ? 0.03 : 0.05, t, 0.5);

@@ -274,12 +274,43 @@ export function spawnFallenRider(x, z, vx = 0, vz = 0, look = null) {
   p.root.rotation.x = -Math.PI / 2 + 0.08;
   return p;
 }
+// Someone standing at (x, z) in their own clothes (look: customLook's
+// options; key: its cache name), an ordinary person otherwise: they live on
+// the nearest street, and can be drawn into a fist fight (melee.js).
+const streetLooks = {};
+export function spawnStreetPed(x, z, look, key, heading = 0) {
+  initTemplates();
+  const ne = nearestEdge(x, z), e = ne ? ne.e : edges[0];
+  const lk = streetLooks[key] || (streetLooks[key] = customLook("street_" + key, look));
+  const p = makePed(e, lk);
+  let bs = 0, bd = Infinity;
+  for (let s = 0; s <= e.len; s += 1.5) {
+    const q = pathAt(e, s, {}), d = (q.x - x) ** 2 + (q.z - z) ** 2;
+    if (d < bd) { bd = d; bs = s; }
+  }
+  p.s = clamp(bs, 1, e.len - 1);
+  const q = pathAt(e, p.s, {});
+  p.side = (x - q.x) * q.tz - (z - q.z) * q.tx >= 0 ? p.dir : -p.dir;
+  p.persona.nightOwl = true;
+  p.persona.elderly = false;
+  p.persona.jogger = false;
+  p.x = x; p.z = z; p.heading = heading;
+  p.state = "work"; p.pose = "argue"; p.speed = 0; p.faceYaw = heading;
+  p.root.position.set(x, terrainH(x, z), z);
+  p.root.rotation.y = heading;
+  return p;
+}
 export function removeGoon(p) {
   const i = peds.indexOf(p);
   if (i >= 0) peds.splice(i, 1);
   p.root.dispose(false, false);
 }
 
+// People nobody else runs (a club's crowd, while the city isn't updated):
+// their caller moves them, this poses them.
+export function animateGoons(list, dt) {
+  for (const p of list) animate(p, dt, 0);
+}
 export function placePed(p) { p.push = 0; place(p, 0, true); p.heading = Math.atan2(p.fx, p.fz); }
 export function fleePed(p, x, z) { p.threat = { x, z }; startFlee(p, rr(4, 7)); }
 export function sideHeading(p, towardRoad) {
@@ -872,7 +903,7 @@ function animate(p, dt, d) {
   const run = p.speed > 2.2;
   const t = performance.now() / 1000;
   let legSw = moving ? Math.sin(p.phase) * (run ? 0.75 : 0.45) : 0;
-  let crouch = 0, lean = run ? 0.12 : p.persona.elderly ? 0.1 : 0;
+  let crouch = 0, lean = run ? 0.12 : p.persona.elderly ? 0.1 : 0, twist = 0;
   const sw = Math.sin(p.phase) * (run ? 0.9 : 0.35);
   let L = [sw, -sw, 0.08, 0.08];                         // natural arm swing, opposite the legs
   if (run && !["flee"].includes(p.state)) L = [sw * 0.7 + 1.1, -sw * 0.7 + 1.1, 0.15, 0.15];   // jogger: bent arms
@@ -890,6 +921,22 @@ function animate(p, dt, d) {
     case "cower": L = [2.5, 2.5, -0.9, -0.9]; crouch = 0.45; lean = 0.35; legSw = 0; break;
     case "flee": L = [sw * 1.2 + 0.4, -sw * 1.2 + 0.4, 0.5 + Math.sin(t * 9) * 0.2, 0.5 + Math.cos(t * 9) * 0.2]; break;
     case "dodge": L = [1.8, 1.8, 0.8, 0.8]; lean = -0.25; break;
+    case "dance": {
+      // to the beat (124 bpm: nightlife.js's music): a bounce on every beat,
+      // a sway every two; each dancer has their own move
+      const w = t * (p.beatW || 12.985) + (p.beatOff || 0), b = Math.abs(Math.sin(w / 2)), sw2 = Math.sin(w / 2);
+      switch (p.danceStyle || 0) {
+        case 0: L = [0.35, 2.55 + Math.sin(w) * 0.4, 0.1, 0.15]; break;                        // fist pump
+        case 1: L = [2.75 + sw2 * 0.18, 2.75 - sw2 * 0.18, 0.35 + sw2 * 0.25, 0.35 - sw2 * 0.25]; break;   // hands up
+        case 2: L = [0.95 + Math.sin(w) * 0.35, 0.95 - Math.sin(w) * 0.35, -0.2, -0.2]; legSw = sw2 * 0.22; break;   // groove
+        case 3: L = [1.15, 2.35, -0.35, -0.65]; break;                                          // the DJ: a hand on the decks, one on the headphones
+        default: L = [0.6 + b * 0.5, 0.6 + (1 - b) * 0.5, 0.2, 0.2];
+      }
+      crouch = 0.03 + 0.07 * b;
+      twist = (p.danceStyle === 3 ? 0.08 : 0.28) * sw2;
+      p.nod = 0.06 + 0.16 * b;
+      break;
+    }
     case "annoyed": L = [0.1, 2.3 + Math.sin(t * 14) * 0.35, 0.05, -0.15]; break;
     case "wave": L = [0.05, 2.7, 0.05, 0.35 + Math.sin(t * 9) * 0.35]; break;
     case "watch": L = p.phone.isEnabled() ? [0.6, 1.55, -0.2, -0.25] : [0.2, 0.2, 0.1, 0.1]; break;
@@ -918,8 +965,13 @@ function animate(p, dt, d) {
         case "paint": L = [0.9, 1.45 + Math.sin(k * 2.1) * 0.35, -0.2, 0.15 + Math.sin(k * 1.3) * 0.15]; break;
         case "inspect": L = [-0.45, -0.45, -0.12, -0.12]; break;                           // hands behind the back
         case "beg": L = [0.1, 1.2, 0.05, 0.1]; lean = 0.12; break;
+        case "argue": L = [0.3 + Math.max(0, Math.sin(k * 3.1)) * 0.6, 2.1 + Math.sin(k * 13) * 0.35, 0.1, -0.15]; lean = 0.1 + Math.sin(k * 2) * 0.05; break;
         case "sleep": L = [0.8, 0.8, -0.5, -0.5]; crouch = 0.55; lean = 0.35; legSw = 0; break;
         case "stretch": L = [3.0, 3.0, 0.3, 0.3]; lean = -0.1; break;
+        // seated (on a stool / a banquette: p.yOff puts the hips on the seat), a
+        // glass raised now and then
+        case "sit": { const up = Math.max(0, Math.sin(k * 0.6)) ** 6; L = [0.55, 0.55 + up * 1.1, -0.2, -0.2 - up * 0.3]; legSw = 0; break; }
+        case "cheer": L = [2.6 + Math.sin(k * 7) * 0.25, 2.6 - Math.sin(k * 7) * 0.25, 0.3, 0.3]; break;
         default: L = [0.05, 0.05, 0.08, 0.08];
       }
       break;
@@ -964,13 +1016,14 @@ function animate(p, dt, d) {
   p.crouch += (crouch - p.crouch) * Math.min(1, dt * 8);
   const brawl = p.state === "brawl";
   p.lean += (lean - p.lean) * Math.min(1, dt * (brawl ? 16 : 6));
-  if (p.crouch > 0.2) { p.legs[0].rotation.x = -1.3 * p.crouch / 0.55; p.legs[1].rotation.x = 0.5; }
+  if (p.state === "work" && p.pose === "sit") { p.legs[0].rotation.x = -1.42; p.legs[1].rotation.x = -1.5; }
+  else if (p.crouch > 0.2) { p.legs[0].rotation.x = -1.3 * p.crouch / 0.55; p.legs[1].rotation.x = 0.5; }
   else { p.legs[0].rotation.x = legSw; p.legs[1].rotation.x = -legSw; }
   if (brawl && p.bKick) p.legs[1].rotation.x = -p.bKick;
   const bob = p.bob = moving ? Math.abs(Math.cos(p.phase)) * (run ? 0.07 : 0.04) : 0;
   // (yOff: standing on something that isn't the ground — a boat's deck)
   p.root.position.set(p.x, (p.yOff ?? terrainH(p.x, p.z)) + bob - p.crouch * 0.6 + (brawl ? p.bLift || 0 : 0), p.z);
-  p.root.rotation.y = p.heading + (brawl ? p.bTwist || 0 : 0);
+  p.root.rotation.y = p.heading + (brawl ? p.bTwist || 0 : 0) + twist;
   p.root.rotation.x = p.lean;
   if (brawl) p.root.rotation.z = p.bRoll || 0;
 }

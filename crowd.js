@@ -449,9 +449,12 @@ export async function loadCrowd(scene, opts) {
 function undress(p) {
   const m = p.model;
   p.model = null;
-  p.phone.parent = p.arms[1];
-  p.phone.position.set(PHONE.x, PHONE.y, PHONE.z);
-  p.phone.rotation.x = PHONE.rx;
+  const ph = p.phone.mesh;     // (people.js's phone slot: the mesh while they're rigged)
+  if (ph && p.arms) {
+    ph.parent = p.arms[1];
+    ph.position.set(PHONE.x, PHONE.y, PHONE.z);
+    ph.rotation.x = PHONE.rx;
+  }
   m.kind.takeOff(m);
   m.kind.used--;
   worn--;
@@ -462,9 +465,12 @@ function dress(p, i) {
   const kind = kinds[(p.look3d ??= i) % kinds.length], m = kind.wear(p);
   if (!m) return;
   p.model = m;
-  p.phone.parent = m.hand;
-  p.phone.position.set(0, -0.1, 0.03);
-  p.phone.rotation.x = 0;
+  const ph = p.phone.mesh;
+  if (ph) {
+    ph.parent = m.hand;
+    ph.position.set(0, -0.1, 0.03);
+    ph.rotation.x = 0;
+  }
   kind.used++;
   worn++;
   showParts(p);
@@ -478,10 +484,11 @@ function choose(pos, camera) {
   const { max, near } = LEVELS[level], cam = camera.globalPosition, ahead = camera.getForwardRay(1).direction;
   cands.length = 0;
   people.forEach((p, i) => {
-    // (not story characters or enemies: they have looks of their own)
+    // (not story characters or enemies: they have looks of their own; and only
+    // someone rigged — people.js rigs those near the player)
     if (!p.far || p.char || p.goon) return;
     let d = Infinity;
-    if (max && !p.dormant && p.state !== "away" && p.root.isEnabled()) {
+    if (max && p.body && !p.dormant && p.state !== "away" && p.root.isEnabled()) {
       const at = p.root.position;
       d = Math.hypot(at.x - pos.x, at.y - pos.y, at.z - pos.z);
       if (d > (p.model ? near + 4 : near)) d = Infinity;

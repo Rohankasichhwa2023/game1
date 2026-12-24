@@ -25,19 +25,27 @@ import { edges, pathAt, nearestEdge } from "./roads.js";
 
 export const peds = [];
 const MB = BABYLON.MeshBuilder;
-let torsoTs = [], headTs = [], legTs = [], armTs = {}, farTs = {}, phoneT = null, templatesMade = false;
+let torsoTs = [], headTs = [], legTs = [], armTs = {}, phoneT = null, templatesMade = false;
 const SHOULDER_Y = 1.47, SHOULDER_X = 0.25;
-// Beyond FAR_LOD metres a person is drawn as one low-poly figure (same shirt
-// and skin) instead of six animated parts; back to full detail when closer.
-const FAR_LOD = 50, NEAR_LOD = 44;
+// Two ways of drawing an everyday person (see "the crowd" below):
+//   rigged   within RIG_IN m of the player: a body, head, arms, legs and a
+//            phone, each a node (what crowd.js's Mixamo models and anything
+//            held hang off); handed back past RIG_OUT m
+//   crowd    everyone else awake: one copy of a single mesh, all of them in
+//            one draw, posed on the graphics card from a few numbers each
+// Story characters, gunmen and others in their own clothes are always rigged.
+const RIG_IN = 30, RIG_OUT = 36, RIG_MAX = 36;
+const SKIN_HEX = ["#e0b08c", "#c08462", "#8d5a3c", "#5c3a26"];
+const HAIR_HEX = ["#2a1d14", "#5a3a20", "#b08a50", "#111111", "#7a7a7a"];
+const SHIRT_HEX = ["#c0392b", "#2c3e50", "#ecf0f1", "#27ae60", "#f1c40f", "#8e44ad", "#3d6fa8", "#d35400", "#1d1d1d", "#7f8c8d"];
+const PANTS_HEX = ["#2b3a55", "#1d1d1d", "#b8a27a", "#4a4a4a"];
 
 function initTemplates() {
   if (templatesMade) return;
   templatesMade = true;
-  const skins = ["#e0b08c", "#c08462", "#8d5a3c", "#5c3a26"].map((h, i) => litMat("skin" + i, hex(h), 0.15));
-  const hairs = ["#2a1d14", "#5a3a20", "#b08a50", "#111111", "#7a7a7a"].map((h, i) => litMat("hair" + i, hex(h)));
-  const shirtHex = ["#c0392b", "#2c3e50", "#ecf0f1", "#27ae60", "#f1c40f", "#8e44ad", "#3d6fa8", "#d35400", "#1d1d1d", "#7f8c8d"];
-  const shirts = shirtHex.map((h, i) => litMat("shirt" + i, hex(h), 0.05));
+  const skins = SKIN_HEX.map((h, i) => litMat("skin" + i, hex(h), 0.15));
+  const hairs = HAIR_HEX.map((h, i) => litMat("hair" + i, hex(h)));
+  const shirts = SHIRT_HEX.map((h, i) => litMat("shirt" + i, hex(h), 0.05));
   torsoTs = shirts.map((shirt, i) => {
     const t = MB.CreateCapsule("t", { radius: 0.19, height: 0.66, tessellation: 10, subdivisions: 1 }, scene);
     t.position.y = 1.2; t.scaling.set(1.1, 1, 0.72);
@@ -53,7 +61,7 @@ function initTemplates() {
     nose.position.set(0, 0.11, 0.115);
     const neck = MB.CreateCylinder("n", { diameter: 0.1, height: 0.12, tessellation: 6 }, scene);
     neck.position.y = -0.01;
-    headTs.push({ tpl: colorTemplate(`pedHead${si}_${hi}`, [{ mesh: head, mat: skin }, { mesh: hr, mat: hair }, { mesh: nose, mat: skin }, { mesh: neck, mat: skin }]), si });
+    headTs.push({ tpl: colorTemplate(`pedHead${si}_${hi}`, [{ mesh: head, mat: skin }, { mesh: hr, mat: hair }, { mesh: nose, mat: skin }, { mesh: neck, mat: skin }]), si, hi });
   }));
   // arms pivot at the shoulder and hang down -y
   shirts.forEach((shirt, i) => skins.forEach((skin, si) => {
@@ -63,22 +71,11 @@ function initTemplates() {
     hand.position.y = -0.6;
     armTs[`${i}_${si}`] = colorTemplate(`pedArm${i}_${si}`, [{ mesh: arm, mat: shirt }, { mesh: hand, mat: skin }]);
   }));
-  legTs = ["#2b3a55", "#1d1d1d", "#b8a27a", "#4a4a4a"].map((h, i) => {
+  legTs = PANTS_HEX.map((h, i) => {
     const leg = MB.CreateCapsule("leg", { radius: 0.082, height: 0.88, tessellation: 8, subdivisions: 1 }, scene);
     leg.position.y = -0.44;
     return colorTemplate("pedLeg" + i, [{ mesh: leg, mat: litMat("pants" + i, hex(h)) }]);
   });
-  // far-away figures: legs, body and head in one mesh per shirt / skin colour
-  const pants = litMat("farPants", hex("#2b3348"));
-  shirts.forEach((shirt, i) => skins.forEach((skin, si) => {
-    const legs = MB.CreateCapsule("fl", { radius: 0.15, height: 0.95, tessellation: 6, capSubdivisions: 2 }, scene);
-    legs.position.y = 0.47; legs.scaling.set(1.35, 1, 0.9);
-    const body = MB.CreateCapsule("fb", { radius: 0.21, height: 0.75, tessellation: 6, capSubdivisions: 2 }, scene);
-    body.position.y = 1.22; body.scaling.set(1.15, 1, 0.75);
-    const head = MB.CreateSphere("fh", { diameter: 0.25, segments: 4 }, scene);
-    head.position.y = 1.67;
-    farTs[`${i}_${si}`] = colorTemplate(`pedFar${i}_${si}`, [{ mesh: legs, mat: pants }, { mesh: body, mat: shirt }, { mesh: head, mat: skin }]);
-  }));
   const ph = MB.CreateBox("phone", { width: 0.075, height: 0.14, depth: 0.015 }, scene);
   const scr = MB.CreateBox("phoneScr", { width: 0.065, height: 0.12, depth: 0.004 }, scene);
   scr.position.z = 0.009;
@@ -119,28 +116,26 @@ function customLook(id, o) {
   return { torso, head: headT, armT, legT };
 }
 
+// The phone a person holds: whether it's out, and (while they're rigged) the
+// mesh showing it. (p.phone.setEnabled / isEnabled as for a mesh.)
+class PhoneSlot {
+  constructor() { this.on = false; this.mesh = null; }
+  setEnabled(v) { this.on = !!v; if (this.mesh) this.mesh.setEnabled(this.on); }
+  isEnabled() { return this.on; }
+}
+
 function makePed(e, look = null) {
+  // (the same random picks, in the same order, as ever: the seeded city after
+  // this is unchanged)
   const torso = look ? look.torso : pick(torsoTs), head = look ? look.head : pick(headTs);
   const root = new BABYLON.TransformNode("ped", scene);
-  const body = torso.tpl.createInstance("pt"); body.parent = root;
-  const headPivot = new BABYLON.TransformNode("pedHeadPivot", scene);
-  headPivot.parent = root; headPivot.position.y = 1.55;
-  const headM = head.tpl.createInstance("ph"); headM.parent = headPivot;
   const armT = look ? look.armT : armTs[`${torso.si}_${head.si}`];
-  const arms = [-1, 1].map((sx) => {
-    const a = armT.createInstance("pa"); a.parent = root;
-    a.position.set(sx * SHOULDER_X, SHOULDER_Y, 0);
-    return a;
-  });
-  const phone = phoneT.createInstance("pp");
-  phone.parent = arms[1]; phone.position.set(0, -0.62, 0.06); phone.rotation.x = Math.PI / 2;
-  phone.setEnabled(false);
   const legT = look ? look.legT : pick(legTs);
-  const legs = [-0.1, 0.1].map((x) => { const l = legT.createInstance("pl"); l.parent = root; l.position.set(x, 0.9, 0); return l; });
-
-  // far-away stand-in (not for story characters, who always keep full detail)
-  let far = null;
-  if (!look) { far = farTs[`${torso.si}_${head.si}`].createInstance("pf"); far.parent = root; far.setEnabled(false); }
+  let col = null;
+  if (!look) {
+    const c = [SHIRT_HEX[torso.si], PANTS_HEX[legTs.indexOf(legT)], SKIN_HEX[head.si], HAIR_HEX[head.hi]].map(hex);
+    col = new Float32Array([c[0].r, c[0].g, c[0].b, c[1].r, c[1].g, c[1].b, c[2].r, c[2].g, c[2].b, c[3].r, c[3].g, c[3].b]);
+  }
   const persona = {
     brave: rand(), social: rand(), curious: rand(), phoneAddict: rand() < 0.3,
     jogger: rand() < 0.07, elderly: rand() < 0.1, nightOwl: rand() < 0.35,
@@ -148,16 +143,279 @@ function makePed(e, look = null) {
   if (persona.jogger) persona.elderly = false;
   const walk = persona.jogger ? rr(2.7, 3.2) : persona.elderly ? rr(0.75, 1.0) : rr(1.1, 1.6);
   const p = {
-    root, body, headPivot, arms, legs, phone, persona, far, lod: 0,
+    // far: an everyday person (drawn in the crowd when not rigged); kit: the
+    // templates their rig is made from; col: their colours for the crowd
+    root, body: null, headM: null, headPivot: null, arms: null, legs: null, phone: new PhoneSlot(), persona, far: !look,
+    kit: { torso, head, armT, legT }, col, legL: 0, legR: 0,
     e, dir: rand() < 0.5 ? 1 : -1, s: rr(2, e.len - 2), side: 1,
     lat: rr(0.35, 0.65), walk, speed: walk, phase: rand() * 6,
     state: "walk", act: null, timer: 0, cool: rr(3, 20), x: 0, z: 0, heading: 0, vx: 0, vz: 0, push: 0,
     look: 0, nod: 0, crouch: 0, lean: 0, ax: [0, 0], az: [0, 0],
     threat: null, partner: null, leader: null, cross: null, fx: 0, fz: 1,
   };
+  if (look) rig(p);
   place(p, 0, true);
   peds.push(p);
+  listIn(p);
   return p;
+}
+
+// ---------------------------------------------------------------- rigs
+// A rig's parts are instances of the person's templates. Handed back, they wait
+// (switched off) in a pool per template for the next person who looks the same
+// part, so walking or driving through a crowd doesn't make and throw away
+// thousands of meshes.
+const pools = new Map(), pivots = [];
+let rigCount = 0;
+function take(tpl, name) {
+  const l = pools.get(tpl), m = l && l.pop();
+  return m || tpl.createInstance(name);
+}
+function give(m) {
+  if (!m) return;
+  m.setEnabled(false);
+  m.parent = null;
+  let l = pools.get(m.sourceMesh);
+  if (!l) pools.set(m.sourceMesh, (l = []));
+  l.push(m);
+}
+function rig(p) {
+  if (p.body) return;
+  const k = p.kit, root = p.root;
+  const put = (m, parent, x = 0, y = 0, z = 0) => {
+    m.parent = parent;
+    m.position.set(x, y, z);
+    m.rotation.set(0, 0, 0);
+    m.setEnabled(true);
+    return m;
+  };
+  p.body = put(take(k.torso.tpl, "pt"), root);
+  const hp = pivots.pop() || new BABYLON.TransformNode("pedHeadPivot", scene);
+  p.headPivot = put(hp, root, 0, 1.55, 0);
+  p.headM = put(take(k.head.tpl, "ph"), hp);
+  p.arms = [-1, 1].map((sx) => put(take(k.armT, "pa"), root, sx * SHOULDER_X, SHOULDER_Y, 0));
+  const ph = put(take(phoneT, "pp"), p.arms[1], 0, -0.62, 0.06);
+  ph.rotation.x = Math.PI / 2;
+  ph.setEnabled(p.phone.on);
+  p.phone.mesh = ph;
+  p.legs = [-0.1, 0.1].map((x) => put(take(k.legT, "pl"), root, x, 0.9, 0));
+  if (p.far) rigCount++;
+  posePartsOf(p);
+}
+function unrig(p) {
+  if (!p.body || p.model) return;
+  give(p.phone.mesh);
+  give(p.headM);
+  for (const a of p.arms) give(a);
+  for (const l of p.legs) give(l);
+  give(p.body);
+  p.headPivot.setEnabled(false);
+  p.headPivot.parent = null;
+  pivots.push(p.headPivot);
+  p.body = p.headM = p.headPivot = p.arms = p.legs = p.phone.mesh = null;
+  if (p.far) rigCount--;
+}
+// (p's pose, worked out by animate, onto its rig's parts)
+function posePartsOf(p) {
+  const a = p.arms;
+  a[0].rotation.x = -p.ax[0]; a[0].rotation.z = -p.az[0];
+  a[1].rotation.x = -p.ax[1]; a[1].rotation.z = p.az[1];
+  p.headPivot.rotation.y = p.look;
+  p.headPivot.rotation.x = p.state === "cower" ? 0.5 : p.nod;
+  p.legs[0].rotation.x = p.legL;
+  p.legs[1].rotation.x = p.legR;
+}
+// Rigged or not, by how far they are from the player (d, metres).
+function rigFor(p, d) {
+  if (p.body) { if (d > RIG_OUT && !p.brawl) unrig(p); }
+  else if (d < RIG_IN && (rigCount < RIG_MAX || d < 10)) rig(p);
+}
+
+// ---------------------------------------------------------------- the crowd
+// Everyone awake and not rigged is drawn as one mesh with a copy per person
+// (Babylon "thin instances"): a single draw call and no scene nodes, however
+// many there are. The mesh is the rig's own shapes merged, each vertex marked
+// with its part (leg, arm, head ...) and which of the person's four colours it
+// takes; per copy the card gets where they stand and how they're turned, their
+// colours, and the angles of their legs, arms and head (what animate works
+// out for everyone). The vertex shader turns each part about its joint as the
+// rig's nodes would be turned, so a person looks the same either way.
+class CrowdFig extends BABYLON.MaterialPluginBase {
+  constructor(material) {
+    super(material, "CrowdFig", 210, { CROWDFIG: false });
+    this._enable(true);
+  }
+  prepareDefines(defines) { defines.CROWDFIG = true; }
+  getClassName() { return "CrowdFig"; }
+  getAttributes(attributes) { attributes.push("crowdPart", "crowdC0", "crowdC1", "crowdC2", "crowdP0", "crowdP1"); }
+  getCustomCode(shaderType) {
+    if (shaderType === "vertex")
+      return {
+        CUSTOM_VERTEX_DEFINITIONS: `attribute float crowdPart;
+attribute vec4 crowdC0;
+attribute vec4 crowdC1;
+attribute vec4 crowdC2;
+attribute vec4 crowdP0;
+attribute vec4 crowdP1;
+varying vec3 vCrowdCol;
+vec3 crX(vec3 v, float a) { float c = cos(a), s = sin(a); return vec3(v.x, v.y * c - v.z * s, v.y * s + v.z * c); }
+vec3 crY(vec3 v, float a) { float c = cos(a), s = sin(a); return vec3(v.x * c + v.z * s, v.y, v.z * c - v.x * s); }
+vec3 crZ(vec3 v, float a) { float c = cos(a), s = sin(a); return vec3(v.x * c - v.y * s, v.x * s + v.y * c, v.z); }`,
+        // (parts: 0 / 1 legs, 2 body, 3 / 4 arms, 5 head; colours: shirt,
+        // trousers, skin, hair. Turned as Babylon turns a node: z, then x, then y.)
+        CUSTOM_VERTEX_UPDATE_POSITION: `
+float crPart = floor(crowdPart * 0.25 + 0.01), crSlot = crowdPart - crPart * 4.0;
+vec3 crP = vec3(0.0);
+if (crPart < 1.5) {
+  crP = vec3(crPart < 0.5 ? -0.1 : 0.1, 0.9, 0.0);
+  float a = crPart < 0.5 ? crowdP0.x : crowdP0.y;
+  positionUpdated = crX(positionUpdated - crP, a) + crP;
+#ifdef NORMAL
+  normalUpdated = crX(normalUpdated, a);
+#endif
+} else if (crPart > 2.5 && crPart < 4.5) {
+  bool crL = crPart < 3.5;
+  crP = vec3(crL ? -${SHOULDER_X.toFixed(3)} : ${SHOULDER_X.toFixed(3)}, ${SHOULDER_Y.toFixed(3)}, 0.0);
+  float rx = crL ? crowdP1.x : crowdP1.z, rz = crL ? crowdP1.y : crowdP1.w;
+  positionUpdated = crX(crZ(positionUpdated - crP, rz), rx) + crP;
+#ifdef NORMAL
+  normalUpdated = crX(crZ(normalUpdated, rz), rx);
+#endif
+} else if (crPart > 4.5) {
+  crP = vec3(0.0, 1.55, 0.0);
+  positionUpdated = crY(crX(positionUpdated - crP, crowdP0.w), crowdP0.z) + crP;
+#ifdef NORMAL
+  normalUpdated = crY(crX(normalUpdated, crowdP0.w), crowdP0.z);
+#endif
+}
+vCrowdCol = crSlot < 0.5 ? crowdC0.rgb : crSlot < 1.5 ? vec3(crowdC0.a, crowdC1.rg) : crSlot < 2.5 ? vec3(crowdC1.ba, crowdC2.r) : crowdC2.gba;
+`,
+      };
+    return {
+      CUSTOM_FRAGMENT_DEFINITIONS: "varying vec3 vCrowdCol;",
+      CUSTOM_FRAGMENT_UPDATE_DIFFUSE: "diffuseColor = vCrowdCol;",
+    };
+  }
+}
+let crowd = null;
+const CROWD_KINDS = [["matrix", 16], ["crowdC0", 4], ["crowdC1", 4], ["crowdC2", 4], ["crowdP0", 4], ["crowdP1", 4]];
+function crowdMesh() {
+  if (crowd) return crowd;
+  // the rig's shapes (a little coarser: no one in the crowd is close), in the
+  // body's frame, each with its part * 4 + colour
+  const pos = [], nrm = [], idx = [], code = [];
+  const add = (m, part, slot, x, y, z) => {
+    m.position.x += x; m.position.y += y; m.position.z += z;
+    m.bakeCurrentTransformIntoVertices();
+    const P = m.getVerticesData(BABYLON.VertexBuffer.PositionKind), N = m.getVerticesData(BABYLON.VertexBuffer.NormalKind), I = m.getIndices();
+    const base = pos.length / 3;
+    for (let i = 0; i < P.length; i++) { pos.push(P[i]); nrm.push(N[i]); }
+    for (let i = 0; i < I.length; i++) idx.push(I[i] + base);
+    for (let i = 0; i < P.length / 3; i++) code.push(part * 4 + slot);
+    m.dispose();
+  };
+  const SHIRT = 0, PANTS = 1, SKIN = 2, HAIR = 3;
+  [-0.1, 0.1].forEach((x, i) => {
+    const leg = MB.CreateCapsule("cl", { radius: 0.082, height: 0.88, tessellation: 6, capSubdivisions: 2 }, scene);
+    leg.position.y = -0.44;
+    add(leg, i, PANTS, x, 0.9, 0);
+  });
+  const t = MB.CreateCapsule("ct", { radius: 0.19, height: 0.66, tessellation: 8, capSubdivisions: 3 }, scene);
+  t.position.y = 1.2; t.scaling.set(1.1, 1, 0.72);
+  add(t, 2, SHIRT, 0, 0, 0);
+  [-1, 1].forEach((sx, i) => {
+    const arm = MB.CreateCapsule("ca", { radius: 0.058, height: 0.6, tessellation: 6, capSubdivisions: 2 }, scene);
+    arm.position.y = -0.28;
+    add(arm, 3 + i, SHIRT, sx * SHOULDER_X, SHOULDER_Y, 0);
+    const hand = MB.CreateSphere("chd", { diameter: 0.1, segments: 3 }, scene);
+    hand.position.y = -0.6;
+    add(hand, 3 + i, SKIN, sx * SHOULDER_X, SHOULDER_Y, 0);
+  });
+  const head = MB.CreateSphere("ch", { diameter: 0.23, segments: 6 }, scene);
+  head.position.y = 0.12;
+  add(head, 5, SKIN, 0, 1.55, 0);
+  const hr = MB.CreateSphere("chr", { diameter: 0.25, segments: 6, slice: 0.55 }, scene);
+  hr.position.y = 0.14;
+  add(hr, 5, HAIR, 0, 1.55, 0);
+  const nose = MB.CreateBox("cn", { width: 0.04, height: 0.05, depth: 0.05 }, scene);
+  nose.position.set(0, 0.11, 0.115);
+  add(nose, 5, SKIN, 0, 1.55, 0);
+  const neck = MB.CreateCylinder("cnk", { diameter: 0.1, height: 0.12, tessellation: 5 }, scene);
+  neck.position.y = -0.01;
+  add(neck, 5, SKIN, 0, 1.55, 0);
+  const mesh = new BABYLON.Mesh("pedCrowd", scene);
+  const vd = new BABYLON.VertexData();
+  vd.positions = pos; vd.normals = nrm; vd.indices = idx;
+  vd.applyToMesh(mesh, false);
+  mesh.setVerticesData("crowdPart", new Float32Array(code), false, 1);
+  const mat = litMat("pedCrowdM", new BABYLON.Color3(1, 1, 1), 0.08);   // (as the rigs' vertex-colour material)
+  new CrowdFig(mat);
+  mesh.material = mat;
+  mesh.isPickable = false;
+  mesh.alwaysSelectAsActiveMesh = true;   // (it's everywhere: never culled as one)
+  mesh.doNotSyncBoundingInfo = true;
+  crowd = { mesh, cap: 0, n: 0, fresh: false, buf: {} };
+  growCrowd(256);
+  mesh.isVisible = false;
+  // a frame the crowd wasn't brought up to date (indoors, another world): none of it
+  scene.onBeforeRenderObservable.add(() => {
+    if (!crowd.fresh) mesh.isVisible = false;
+    crowd.fresh = false;
+  });
+  return crowd;
+}
+function growCrowd(cap) {
+  const C = crowd;
+  for (const [kind, stride] of CROWD_KINDS) {
+    const b = new Float32Array(cap * stride);
+    if (C.buf[kind]) b.set(C.buf[kind]);
+    C.buf[kind] = b;
+    C.mesh.thinInstanceSetBuffer(kind, b, stride, false);
+  }
+  C.cap = cap;
+}
+const crQ = new BABYLON.Quaternion(), crM = new BABYLON.Matrix();
+// Everyone to draw in the crowd this frame: where they are and how they stand
+// (as animate left them; people updated every 2nd / 4th frame keep theirs).
+function drawCrowd() {
+  const C = crowdMesh(), cam = scene.activeCamera;
+  let n = 0;
+  if (cam) {
+    const at = cam.globalPosition, cx = at.x, cz = at.z;
+    const fog = scene.fogMode === BABYLON.Scene.FOGMODE_LINEAR ? scene.fogEnd + 2 : Infinity;
+    const planes = scene.frustumPlanes && scene.frustumPlanes.length === 6 ? scene.frustumPlanes : null;
+    let B = C.buf;
+    people: for (let i = 0; i < awakePeds.length; i++) {
+      const p = awakePeds[i];
+      if (p.body || !p.far || p.dormant || p.state === "away") continue;
+      const r = p.root;
+      if (!r.isEnabled(false)) continue;
+      const q = r.position, dx = q.x - cx, dz = q.z - cz;
+      if (dx * dx + dz * dz > fog * fog) continue;                 // in the fog
+      // out of view (as the last frame saw it; a sphere round the person)
+      if (planes) for (let k = 0; k < 6; k++) {
+        const pl = planes[k], nn = pl.normal;
+        if (nn.x * q.x + nn.y * (q.y + 0.9) + nn.z * q.z + pl.d <= -1.3) continue people;
+      }
+      if (n === C.cap) { growCrowd(C.cap * 2); B = C.buf; }
+      const rot = r.rotation;
+      BABYLON.Quaternion.RotationYawPitchRollToRef(rot.y, rot.x, rot.z, crQ);
+      BABYLON.Matrix.ComposeToRef(r.scaling, crQ, q, crM);
+      crM.copyToArray(B.matrix, n * 16);
+      const c = p.col, o = n * 4;
+      B.crowdC0[o] = c[0]; B.crowdC0[o + 1] = c[1]; B.crowdC0[o + 2] = c[2]; B.crowdC0[o + 3] = c[3];
+      B.crowdC1[o] = c[4]; B.crowdC1[o + 1] = c[5]; B.crowdC1[o + 2] = c[6]; B.crowdC1[o + 3] = c[7];
+      B.crowdC2[o] = c[8]; B.crowdC2[o + 1] = c[9]; B.crowdC2[o + 2] = c[10]; B.crowdC2[o + 3] = c[11];
+      B.crowdP0[o] = p.legL; B.crowdP0[o + 1] = p.legR; B.crowdP0[o + 2] = p.look; B.crowdP0[o + 3] = p.state === "cower" ? 0.5 : p.nod;
+      B.crowdP1[o] = -p.ax[0]; B.crowdP1[o + 1] = -p.az[0]; B.crowdP1[o + 2] = -p.ax[1]; B.crowdP1[o + 3] = p.az[1];
+      n++;
+    }
+  }
+  C.n = n;
+  C.fresh = true;
+  C.mesh.thinInstanceCount = n;
+  C.mesh.isVisible = n > 0;
+  if (n) for (const [kind] of CROWD_KINDS) C.mesh.thinInstanceBufferUpdated(kind);
 }
 
 // An extra crowd that lives in one district (Kathmandu's busy lanes). They
@@ -303,6 +561,8 @@ export function spawnStreetPed(x, z, look, key, heading = 0) {
 export function removeGoon(p) {
   const i = peds.indexOf(p);
   if (i >= 0) peds.splice(i, 1);
+  listOut(p);
+  p.__li = -1;
   p.root.dispose(false, false);
 }
 
@@ -421,7 +681,7 @@ export function enterBrawl(p) {
   endSocial(p);
   p.cross = null; p.crossAt = undefined; p.act = null; p.threat = null;
   p.phone.setEnabled(false);
-  if (p.lod) setLod(p, 0);
+  rig(p);
   p.state = "brawl"; p.brawl = true; p.speed = 0;
 }
 function clearBrawl(p) {
@@ -505,6 +765,58 @@ const ck = (x, z) => (Math.floor(x / CELL) + 4000) * 16384 + (Math.floor(z / CEL
 let lastPX = null, lastPZ = 0, playerSpeed = 0;
 let awayCheck = 0;
 
+// Everyone is in one of two lists. awake: updated (each frame near the player,
+// every 2nd / 4th further out). asleep: far off (dormant) or gone home for the
+// night — hidden and not moved; a slice of them is looked at each frame, so
+// each is seen every SLEEP_SLICE frames, to wake those the player has come
+// near (or bring people back out in the morning). Thousands are asleep at any
+// time; this way a frame doesn't even walk past them all.
+export const awakePeds = [];
+const awake = awakePeds, asleep = [];
+const SLEEP_SLICE = 8;
+let sleepAt = 0;
+function listIn(p) { p.__sl = false; p.__li = awake.length; awake.push(p); }
+function listOut(p) {
+  const L = p.__sl ? asleep : awake, i = p.__li;
+  if (L[i] !== p) return;
+  const last = L.pop();
+  if (last !== p) { L[i] = last; last.__li = i; }
+}
+function sleep(p, on) {
+  if (!!p.__sl === on) return;
+  listOut(p);
+  const L = on ? asleep : awake;
+  p.__sl = on; p.__li = L.length; L.push(p);
+}
+function visitSleepers(pos) {
+  const n = Math.ceil(asleep.length / SLEEP_SLICE), now = performance.now();
+  for (let k = 0; k < n && asleep.length; k++) {
+    if (sleepAt >= asleep.length) sleepAt = 0;
+    const p = asleep[sleepAt];
+    let woke = false;
+    if (p.state === "away") {
+      // gone home: back out in the day, somewhere out of sight (about every
+      // 6 s each, as when they were looked at every half second at 0.08)
+      const el = Math.min(2, (now - (p.seen || now)) / 1000);
+      p.seen = now;
+      if (!world.night && rand() < 0.16 * el) {
+        const e = pickEdge(p.home), s = rr(2, e.len - 2), q = pathAt(e, s, Q);
+        if (Math.hypot(q.x - pos.x, q.z - pos.z) > 80) {
+          p.e = e; p.s = s; p.side = 1; p.push = 0; p.root.setEnabled(true);
+          toWalk(p); p.x = q.x; p.z = q.z; place(p, 0, true);
+          p.dormant = false; p.acc = 0;
+          woke = true;
+        }
+      }
+    } else if (Math.max(Math.abs(p.x - pos.x), Math.abs(p.z - pos.z)) <= 140) {
+      p.dormant = false; p.root.setEnabled(true); p.acc = 0;
+      woke = true;
+    }
+    if (woke) sleep(p, false);          // (the last one is swapped into this place: seen next)
+    else sleepAt++;
+  }
+}
+
 // ctx: { pos, vehicle, vehicleSpeed, traffic, armed, aimYaw }
 const cellPool = [];
 let frameNo = 0;
@@ -521,7 +833,8 @@ export function updatePeds(dtFrame, ctx) {
   // (cell arrays are pooled: a fresh array per cell per frame was steady GC churn)
   for (const c of cells.values()) { c.length = 0; cellPool.push(c); }
   cells.clear();
-  for (const p of peds) {
+  for (let i = 0; i < awake.length; i++) {
+    const p = awake[i];
     if (p.state === "down" || p.state === "away" || p.dormant) continue;
     const k = ck(p.x, p.z);
     let c = cells.get(k);
@@ -534,12 +847,12 @@ export function updatePeds(dtFrame, ctx) {
   const checkAway = awayCheck <= 0;
   if (checkAway) awayCheck = 0.5;
 
-  for (let pi = 0; pi < peds.length; pi++) {
-    const p = peds[pi];
-    // (asleep far off: looked at every 8th frame only, each on its own frame —
-    // thousands of them, and in 8 frames even a fast car covers a few metres
-    // of the 10 m between waking and dozing off)
-    if (p.dormant && ((pi + frameNo) & 7) && p.state !== "away" && !p.goon && !p.brawl && !p.char) continue;
+  // the asleep (far off, or gone home): a few each frame, to see who wakes
+  visitSleepers(pos);
+
+  // (backwards: someone dozing off is swapped out for the last, already done)
+  for (let pi = awake.length - 1; pi >= 0; pi--) {
+    const p = awake[pi];
     if (p.goon && p.state !== "down") {                 // mission gunmen: the mission moves them, we animate
       animate(p, dtFrame, 0);                           // (places the body at x / z / heading too)
       continue;
@@ -550,20 +863,14 @@ export function updatePeds(dtFrame, ctx) {
       continue;
     }
     const far = Math.abs(p.x - pos.x) > 70 || Math.abs(p.z - pos.z) > 70;
-    if (checkAway && !p.char) {
-      if (p.state === "away") {
-        if (!world.night && rand() < 0.08) {
-          const e = pickEdge(p.home), s = rr(2, e.len - 2), q = pathAt(e, s, Q);
-          if (Math.hypot(q.x - pos.x, q.z - pos.z) > 80) {
-            p.e = e; p.s = s; p.side = 1; p.push = 0; p.root.setEnabled(true);
-            toWalk(p); p.x = q.x; p.z = q.z; place(p, 0, true);
-          }
-        }
-        continue;
-      }
-      if (world.night && !p.persona.nightOwl && far && rand() < 0.04 && ["walk", "act", "follow"].includes(p.state)) {
+    if (!p.char) {
+      // (gone home: with the asleep, who come back in the morning)
+      if (p.state === "away") { if (p.body) unrig(p); sleep(p, true); continue; }
+      if (checkAway && world.night && !p.persona.nightOwl && far && rand() < 0.04 && ["walk", "act", "follow"].includes(p.state)) {
         endSocial(p);
         p.state = "away"; p.root.setEnabled(false); p.x = p.z = 1e6;
+        if (p.body) unrig(p);
+        sleep(p, true);
         continue;
       }
     }
@@ -572,11 +879,13 @@ export function updatePeds(dtFrame, ctx) {
     // they're specks in the haze out there, and this keeps the crowds cheap.
     // Story characters always stay awake.
     const qd = Math.max(Math.abs(p.x - pos.x), Math.abs(p.z - pos.z));
-    if (!p.char) {
-      // a little hysteresis so people right at the edge don't flicker on/off
-      const dormant = p.dormant ? qd > 140 : qd > 150;
-      if (dormant !== !!p.dormant) { p.dormant = dormant; p.root.setEnabled(!dormant); p.acc = 0; }
-      if (dormant) continue;
+    if (!p.char && qd > 150) {
+      // (a little hysteresis: they wake at 140 m, so people right at the
+      // edge don't flicker on and off)
+      p.dormant = true; p.root.setEnabled(false); p.acc = 0;
+      if (p.body && p.far) unrig(p);
+      sleep(p, true);
+      continue;
     }
     // Level of detail in time: people close to you update every frame; further
     // out every 2nd / 4th frame with the skipped time added up, so they still
@@ -589,10 +898,8 @@ export function updatePeds(dtFrame, ctx) {
     }
     const dt = Math.min(p.acc, 0.2);
     p.acc = 0;
-    if (p.far) {
-      const lod = p.lod ? (qd > NEAR_LOD ? 1 : 0) : (qd > FAR_LOD ? 1 : 0);
-      if (lod !== p.lod) setLod(p, lod);
-    }
+    if (p.far && qd < RIG_OUT + 8) rigFor(p, Math.hypot(p.x - pos.x, p.z - pos.z));
+    else if (p.body && p.far) unrig(p);
 
     // ---- knocked down
     if (p.state === "down") {
@@ -603,7 +910,8 @@ export function updatePeds(dtFrame, ctx) {
       p.root.rotation.x += (-Math.PI / 2 + 0.08 - p.root.rotation.x) * Math.min(1, dt * 10);
       p.root.rotation.y = p.heading;
       poseArms(p, dt, -0.4, -0.4, 1.2, 1.2);
-      p.headPivot.rotation.set(0, 0, 0);
+      p.look = p.nod = 0;
+      if (p.headPivot) p.headPivot.rotation.set(0, 0, 0);
       p.bob = 0;
       if (p.dead) continue;                // killed: stays where they fell
       if (p.timer <= 0) {
@@ -876,20 +1184,17 @@ export function updatePeds(dtFrame, ctx) {
 
     animate(p, dt, d);
   }
+  drawCrowd();
 }
 
-function setLod(p, lod) {
-  p.lod = lod;
-  showParts(p);
-}
-// Show the parts for how far away they are — or none of them while crowd.js
-// has put a Mixamo model on them (p.model).
+// Show the rig's parts — or none of them while crowd.js has put a Mixamo model
+// on them (p.model).
 export function showParts(p) {
-  const near = !p.lod && !p.model;
-  p.body.setEnabled(near); p.headPivot.setEnabled(near);
-  for (const a of p.arms) a.setEnabled(near);      // (the phone hangs off an arm)
-  for (const l of p.legs) l.setEnabled(near);
-  if (p.far) p.far.setEnabled(!!p.lod && !p.model);
+  if (!p.body) return;
+  const show = !p.model;
+  p.body.setEnabled(show); p.headPivot.setEnabled(show);
+  for (const a of p.arms) a.setEnabled(show);      // (the phone hangs off an arm)
+  for (const l of p.legs) l.setEnabled(show);
 }
 
 // ---------------------------------------------------------------- animation
@@ -899,8 +1204,10 @@ function poseArms(p, dt, axL, axR, azL, azR, rate = 10) {
   const k = Math.min(1, dt * rate);
   p.ax[0] += (axL - p.ax[0]) * k; p.ax[1] += (axR - p.ax[1]) * k;
   p.az[0] += (azL - p.az[0]) * k; p.az[1] += (azR - p.az[1]) * k;
-  p.arms[0].rotation.x = -p.ax[0]; p.arms[0].rotation.z = -p.az[0];
-  p.arms[1].rotation.x = -p.ax[1]; p.arms[1].rotation.z = p.az[1];
+  if (p.arms) {
+    p.arms[0].rotation.x = -p.ax[0]; p.arms[0].rotation.z = -p.az[0];
+    p.arms[1].rotation.x = -p.ax[1]; p.arms[1].rotation.z = p.az[1];
+  }
 }
 function animate(p, dt, d) {
   const moving = p.speed > 0.15;
@@ -1014,17 +1321,19 @@ function animate(p, dt, d) {
   // only bother with fine arm/head animation near the player
   if (d < 90) {
     poseArms(p, dt, ...L, p.state === "brawl" ? 26 : 10);   // punches are quick
-    p.headPivot.rotation.y = p.look;
-    p.headPivot.rotation.x = p.nod;
-    if (p.state === "cower") p.headPivot.rotation.x = 0.5;
+    if (p.headPivot) {
+      p.headPivot.rotation.y = p.look;
+      p.headPivot.rotation.x = p.state === "cower" ? 0.5 : p.nod;
+    }
   }
   p.crouch += (crouch - p.crouch) * Math.min(1, dt * 8);
   const brawl = p.state === "brawl";
   p.lean += (lean - p.lean) * Math.min(1, dt * (brawl ? 16 : 6));
-  if (p.state === "work" && p.pose === "sit") { p.legs[0].rotation.x = -1.42; p.legs[1].rotation.x = -1.5; }
-  else if (p.crouch > 0.2) { p.legs[0].rotation.x = -1.3 * p.crouch / 0.55; p.legs[1].rotation.x = 0.5; }
-  else { p.legs[0].rotation.x = legSw; p.legs[1].rotation.x = -legSw; }
-  if (brawl && p.bKick) p.legs[1].rotation.x = -p.bKick;
+  if (p.state === "work" && p.pose === "sit") { p.legL = -1.42; p.legR = -1.5; }
+  else if (p.crouch > 0.2) { p.legL = -1.3 * p.crouch / 0.55; p.legR = 0.5; }
+  else { p.legL = legSw; p.legR = -legSw; }
+  if (brawl && p.bKick) p.legR = -p.bKick;
+  if (p.legs) { p.legs[0].rotation.x = p.legL; p.legs[1].rotation.x = p.legR; }
   const bob = p.bob = moving ? Math.abs(Math.cos(p.phase)) * (run ? 0.07 : 0.04) : 0;
   // (yOff: standing on something that isn't the ground — a boat's deck)
   p.root.position.set(p.x, (p.yOff ?? terrainH(p.x, p.z)) + bob - p.crouch * 0.6 + (brawl ? p.bLift || 0 : 0), p.z);

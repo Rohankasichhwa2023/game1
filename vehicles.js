@@ -2942,6 +2942,16 @@ function gridAdd(g, k, o) {
   if (!c) g.set(k, (c = cellPool.pop() || []));
   c.push(o);
 }
+// Is (qx,qz) in the lane box in front of traffic vehicle aT (facing aFx, aFz)?
+// (one function for every car, not a new one for each car each frame)
+let aT = null, aFx = 0, aFz = 1;
+function ahead(qx, qz, halfW, near, far) {
+  const dx = qx - aT.vx,
+    dz = qz - aT.vz;
+  const fwd = dx * aFx + dz * aFz,
+    lat = dx * aFz - dz * aFx;
+  return fwd > near && fwd < far && Math.abs(lat) < aT.spec.hw + halfW + 0.25;
+}
 // ctx: { pos, vehicle, peds }
 export function updateTraffic(dtFrame, now, ctx) {
   for (let i = traffic.length - 1; i >= 0; i--)
@@ -2956,10 +2966,8 @@ export function updateTraffic(dtFrame, now, ctx) {
     // the time saved up, so they still drive at the right speed)
     const far =
       Math.abs(t.vx - ctx.pos.x) > 200 || Math.abs(t.vz - ctx.pos.z) > 200;
-    // way out in the haze: keep driving, but don't make the renderer look at it
-    const hide =
-      Math.abs(t.vx - ctx.pos.x) > 420 || Math.abs(t.vz - ctx.pos.z) > 420;
-    if (hide === t.mesh.isEnabled(false)) t.mesh.setEnabled(!hide);
+    // (whether its mesh is drawn, or it's drawn far off with the others like
+    // it, or not at all: farTraffic, below, once everyone has moved)
     t.acc = (t.acc || 0) + dtFrame;
     if (far && !t.ctl && (t.tick = (t.tick || 0) + 1) & 3) continue;
     const dt = Math.min(t.acc, 0.25);
@@ -3004,17 +3012,9 @@ export function updateTraffic(dtFrame, now, ctx) {
       if (!t.gone) settle(t, dt, h0);
       continue;
     }
-    const fx = Math.sin(t.heading),
-      fz = Math.cos(t.heading),
-      sp = t.spec;
-    // Is (qx,qz) in the lane box in front of this vehicle?
-    const ahead = (qx, qz, halfW, near, far) => {
-      const dx = qx - t.vx,
-        dz = qz - t.vz;
-      const fwd = dx * fx + dz * fz,
-        lat = dx * fz - dz * fx;
-      return fwd > near && fwd < far && Math.abs(lat) < sp.hw + halfW + 0.25;
-    };
+    const sp = t.spec;
+    aT = t; aFx = Math.sin(t.heading); aFz = Math.cos(t.heading);
+    const fx = aFx, fz = aFz;
     let blocked = now < t.stopUntil;
     if (!blocked && ctx.pos.y < 2) {
       const ohd = pSpec ? pSpec.hd : 0.4,
@@ -3096,8 +3096,114 @@ export function updateTraffic(dtFrame, now, ctx) {
     v.mesh.freezeWorldMatrix();
   }
   fallenBikes.length = 0;
+  farTraffic(ctx.pos);
 }
 const fallenBikes = [];
+
+// ---------------------------------------------------------------- far traffic
+// Past LOD_NEAR a traffic vehicle is drawn by its model's far level (one
+// vertex-coloured mesh). Rather than an instance each — a node Babylon has to
+// place, pick a level for and test against the view every frame — every car
+// of one model at one level is a copy ("thin instance") of one mesh: a draw
+// call per model and level, and nothing to look at per car but its place.
+// Within LOD_NEAR (where it can be hit, stolen, shot) it's its own mesh again.
+// Ones something else drives or dresses (police units, beacons, a knocked car)
+// always keep their own mesh.
+const farTwins = new Map(), fQ = new BABYLON.Quaternion(), fM = new BABYLON.Matrix();
+let farFresh = false;
+function farLevels(tpl) {
+  if (tpl.__far !== undefined) return tpl.__far;
+  const lv = tpl.getLODLevels ? tpl.getLODLevels() : [];
+  const a = lv.find((l) => l.distanceOrScreenCoverage === LOD_NEAR),
+    b = lv.find((l) => l.distanceOrScreenCoverage === LOD_MID);
+  return (tpl.__far = a && a.mesh && b && b.mesh ? [a.mesh, b.mesh] : null);
+}
+function twinOf(lv) {
+  let w = farTwins.get(lv);
+  if (w) return w;
+  const m = new BABYLON.Mesh(lv.name + "Far", scene);
+  lv.geometry.applyToMesh(m);
+  m.subMeshes = [];
+  for (const sm of lv.subMeshes)
+    new BABYLON.SubMesh(sm.materialIndex, sm.verticesStart, sm.verticesCount, sm.indexStart, sm.indexCount, m);
+  m.material = lv.material;
+  m.isPickable = false;
+  m.alwaysSelectAsActiveMesh = true; // (one mesh all over the map: never culled as one)
+  m.doNotSyncBoundingInfo = true;
+  w = { mesh: m, buf: new Float32Array(16 * 8), n: 0 };
+  m.thinInstanceSetBuffer("matrix", w.buf, 16, false);
+  m.isVisible = false;
+  if (!farTwins.size)
+    // a frame the traffic wasn't brought up to date (indoors, another world): none of it
+    scene.onBeforeRenderObservable.add(() => {
+      if (!farFresh) for (const x of farTwins.values()) x.mesh.isVisible = false;
+      farFresh = false;
+    });
+  farTwins.set(lv, w);
+  return w;
+}
+function farPush(lv, M) {
+  const w = twinOf(lv);
+  if ((w.n + 1) * 16 > w.buf.length) {
+    const b = new Float32Array(w.buf.length * 2);
+    b.set(w.buf);
+    w.buf = b;
+    w.mesh.thinInstanceSetBuffer("matrix", b, 16, false);
+  }
+  M.copyToArray(w.buf, w.n * 16);
+  w.n++;
+}
+function thinnable(t) {
+  if (t.ctl || t.beacon || t.knockT > 0 || t.fallen || !farLevels(t.tpl)) return false;
+  const kids = t.mesh._children ? t.mesh._children.length : 0;
+  if (kids > (t.rider ? 1 : 0)) return false; // (something hung on it)
+  return !t.rider || !!farLevels(t.rider.sourceMesh);
+}
+// (a sphere against the view as the last frame drew it)
+function inView(x, y, z, r) {
+  const planes = scene.frustumPlanes;
+  if (!planes || planes.length < 6) return true;
+  for (let k = 0; k < 6; k++) {
+    const p = planes[k], n = p.normal;
+    if (n.x * x + n.y * y + n.z * z + p.d <= -r) return false;
+  }
+  return true;
+}
+function farTraffic(pos) {
+  for (const w of farTwins.values()) w.n = 0;
+  const cam = scene.activeCamera;
+  if (cam) {
+    const at = cam.globalPosition, cx = at.x, cy = at.y, cz = at.z;
+    const fog = scene.fogMode === BABYLON.Scene.FOGMODE_LINEAR ? scene.fogEnd + 8 : Infinity;
+    for (const t of traffic) {
+      const m = t.mesh, P = m.position;
+      let want; // 0: its own mesh, 1: drawn far, 2: not drawn
+      if (!thinnable(t))
+        // (as ever: drawn unless way out in the haze)
+        want = Math.abs(t.vx - pos.x) > 420 || Math.abs(t.vz - pos.z) > 420 ? 2 : 0;
+      else {
+        const dx = P.x - cx, dy = P.y + 1 - cy, dz = P.z - cz, d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        want = d < LOD_NEAR ? 0 : d >= LOD_FAR || d > fog ? 2 : 1;
+        if (want === 1 && inView(P.x, P.y + 1, P.z, t.spec.hd + 1)) {
+          const r = m.rotation;
+          BABYLON.Quaternion.RotationYawPitchRollToRef(r.y, r.x, r.z, fQ);
+          BABYLON.Matrix.ComposeToRef(m.scaling, fQ, P, fM);
+          const lv = farLevels(t.tpl), k = d < LOD_MID ? 0 : 1;
+          farPush(lv[k], fM);
+          if (t.rider && t.rider.isEnabled(false)) farPush(farLevels(t.rider.sourceMesh)[k], fM);
+        }
+      }
+      const on = want === 0;
+      if (on !== m.isEnabled(false)) m.setEnabled(on);
+    }
+  }
+  for (const w of farTwins.values()) {
+    w.mesh.thinInstanceCount = w.n;
+    w.mesh.isVisible = w.n > 0;
+    if (w.n) w.mesh.thinInstanceBufferUpdated("matrix");
+  }
+  farFresh = true;
+}
 // Put a moved traffic vehicle down: mesh on the ground, a bike leaning into
 // its turn (h0 = its heading before this step), hit box where it now is.
 function settle(t, dt = 0, h0 = t.heading) {

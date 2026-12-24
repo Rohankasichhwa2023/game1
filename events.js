@@ -815,6 +815,7 @@ function buildHud() {
   c.style.cssText =
     "position:fixed;left:34px;top:62px;padding:4px 12px;border-radius:6px;background:rgba(20,22,26,.55);color:#9fe39a;font:700 19px system-ui,sans-serif;letter-spacing:1px;z-index:15;pointer-events:none;font-variant-numeric:tabular-nums;transition:transform .15s";
   document.body.appendChild(c);
+  c.id = "cashHud";
   hud.cash = c;
   hud.cash.textContent = "$" + cash.toLocaleString();
 }

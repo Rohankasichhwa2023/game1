@@ -206,6 +206,7 @@ import {
   spawnDistrictPeds,
   updatePeds,
   peds,
+  awakePeds,
   knockDown,
   scare as pedScare,
   pedHooks,
@@ -232,6 +233,7 @@ import {
   AIRPORT_RESPAWN,
 } from "./planes.js";
 import { perfBegin, perfEnd, togglePerfOverlay, setPerfNote } from "./perf.js";
+import { TOUCH, initTouch } from "./touch.js";
 import {
   makeCityMap,
   bakeCityMap,
@@ -1615,7 +1617,9 @@ let weapon = "gun",
   zipHeld = false;
 const handToHand = () => weapon === "fists" || weapon === "sword";
 const swordReady = () => !!(hero && hero.sword);
-const locked = () => document.pointerLockElement === canvas;
+// (on a touch screen there's no mouse to capture: the game is always "locked",
+// and touch.js looks round, shoots and aims through initTouch, below)
+const locked = () => TOUCH || document.pointerLockElement === canvas;
 // Pointer events (Babylon's preventDefault on pointerdown suppresses mouse
 // events). Buttons come from the bitmask so left+right together works.
 // The click that captures the mouse must not also shoot / fire a web: its
@@ -1624,7 +1628,7 @@ let swallowClick = false,
   fistLeft = false,
   mouseLeft = false; // (held: on the dragon, it breathes fire)
 const syncButtons = (e) => {
-  if (!locked()) return;
+  if (!locked() || TOUCH) return;
   if (swallowClick) {
     if (e.buttons === 0) swallowClick = false;
     return;
@@ -1709,6 +1713,7 @@ const weaponLabel = () =>
         : `Fists · ${meleeStyle()} <small><kbd>G</kbd> style · <kbd>F</kbd> switch</small>`;
 gun.setEnabled(weapon === "gun");
 canvas.addEventListener("pointerdown", (e) => {
+  if (TOUCH) return;
   if (!locked()) {
     swallowClick = true;
     firing = false;
@@ -1738,7 +1743,7 @@ document.addEventListener("pointerlockchange", () => {
   }
 });
 document.addEventListener("pointermove", (e) => {
-  if (!locked()) return;
+  if (!locked() || TOUCH) return;
   syncButtons(e);
   const sens = aiming ? 0.0013 : 0.0025;
   yaw += e.movementX * sens;
@@ -1755,6 +1760,52 @@ canvas.addEventListener(
   },
   { passive: false },
 );
+if (TOUCH) document.getElementById("clickToPlay").style.display = "none";
+// Touch: a finger dragged on the right of the screen looks round (as the
+// mouse does), the big button is the left mouse button, the one by it the
+// right (a toggle for the gun's sights: a thumb can't hold it and drag too).
+initTouch({
+  look(dx, dy) {
+    const k = (aiming ? 1.6 : 3.4) / Math.max(innerWidth, 1);
+    yaw += dx * k;
+    pitch = clamp(pitch + dy * k * 0.8, -1.45, 1.25);
+    const now = performance.now();
+    if (Math.abs(dx) > 0.5) lastMouseAt = now;
+    if (Math.abs(dy) > 0.5) lastMouseYAt = now;
+  },
+  fire(on) {
+    mouseLeft = on;
+    if (vehicle) return;
+    if (handToHand()) {
+      if (on && !fistLeft) meleeQueued = true;
+      fistLeft = on;
+    } else if (weapon === "gun") firing = on;
+    else {
+      if (on && !webHeld) swingQueued = true;
+      webHeld = on;
+    }
+  },
+  alt(on) {
+    if (vehicle) return;
+    if (handToHand()) {
+      if (on && !fistRight) counterQueued = true;
+      fistRight = on;
+      meleeBlock(on || !!keys.KeyR);
+    } else if (weapon === "gun") {
+      if (on) aiming = !aiming;
+    } else {
+      if (on && !zipHeld) zipQueued = true;
+      zipHeld = on;
+    }
+  },
+  mode: () => ({
+    playing: !document.getElementById("loading") && !bigMapOpen && !playerDead,
+    veh: vehicle ? vehicle.kind : null,
+    weapon,
+    aiming,
+  }),
+  unlock: () => sfx.unlock(),
+});
 
 // ---------------------------------------------------------------- on-foot physics
 const RADIUS = 0.4,
@@ -8327,7 +8378,9 @@ function updateSprintTip(dt, walking, running) {
   if (walkStreak >= 3) {
     markSprintTip();
     toast(
-      "HOLD SHIFT TO SPRINT<small>Keep Shift held while walking to run faster</small>",
+      TOUCH
+        ? "PUSH FURTHER TO SPRINT<small>Drag the stick well past its edge to run faster</small>"
+        : "HOLD SHIFT TO SPRINT<small>Keep Shift held while walking to run faster</small>",
       5000,
     );
   }
@@ -10322,7 +10375,7 @@ engine.runRenderLoop(() => {
     firing = false;
     aiming = false;
   }
-  if (!home && !realm) updateTraffic(dt, now, { pos, vehicle, peds });
+  if (!home && !realm) updateTraffic(dt, now, { pos, vehicle, peds: awakePeds }); // (the asleep are far off: no car meets them)
   // the wanted level: units steer (inside updateTraffic), search, spawn
   if (!realm)
     updatePolice(dt, now, { pos, vehicle, vel: playerVel(), hidden: !!home });

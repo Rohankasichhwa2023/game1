@@ -21,6 +21,10 @@
 // When there's clear headroom again it steps back up, more slowly. The two
 // thresholds are far apart, so it settles instead of see-sawing, and a
 // single slow second (a hitch) never triggers it: it needs two in a row.
+// A lower resolution that didn't make frames faster is undone, and the
+// resolution is left alone after that. A resolution change is applied at
+// the top of a frame, before it's drawn: resizing the canvas wipes it, and
+// done after the draw that showed as a one-frame blink.
 // ?nogov switches it off.
 //
 // (main.js and himalaya.js also read state.viewK, a view-distance factor;
@@ -46,6 +50,20 @@ let detailI = 0,
   slowRun = 0,
   fastRun = 0,
   holdT = 0;
+// A resolution change resizes the canvas, which wipes it: done after the
+// frame was drawn, the browser shows that blank canvas for a frame (a blink).
+// So it's queued here and applied at the top of the next frame, before the draw.
+let pendingRes = null;
+// After lowering the resolution: how long the frames were before (to see if
+// it helped), and how long until it may go back up (no see-sawing).
+let resBefore = 0,
+  resJudge = false,
+  resUpLock = 0,
+  resUseless = false; // (lowering it didn't help: CPU-bound, leave it at full)
+function setRes(i) {
+  resI = i;
+  pendingRes = RES_STEPS[i];
+}
 // over budget: below ~50 fps; headroom: work under half a 60 Hz frame
 const SLOW_MS = 20,
   FAST_WORK_MS = 8.5,
@@ -73,14 +91,30 @@ export function togglePerfOverlay() {
 }
 
 export function perfBegin() {
+  if (pendingRes !== null) {
+    engine.setHardwareScalingLevel(pendingRes);
+    pendingRes = null;
+  }
   t0 = performance.now();
 }
 
 function govern(avgDt, avgWork) {
   if (!GOV) return;
+  if (resUpLock > 0) resUpLock--;
   if (holdT > 0) {
     holdT--;
     return;
+  }
+  // did the last drop in resolution actually help? If not, the GPU wasn't the
+  // limit: put it back and don't touch the resolution again this session
+  if (resJudge) {
+    resJudge = false;
+    if (avgDt > resBefore * 0.88) {
+      resUseless = true;
+      setRes(0);
+      holdT = 2;
+      return;
+    }
   }
   if (avgDt > SLOW_MS) {
     fastRun = 0;
@@ -88,11 +122,13 @@ function govern(avgDt, avgWork) {
     slowRun = 0;
     // GPU-bound: the frame is much longer than the work we did for it
     const gpu = avgWork < avgDt * 0.5;
-    if (gpu && resI < RES_STEPS.length - 1) {
-      resI++;
-      engine.setHardwareScalingLevel(RES_STEPS[resI]);
+    if (gpu && !resUseless && resI < RES_STEPS.length - 1) {
+      resBefore = avgDt;
+      resJudge = true;
+      setRes(resI + 1);
+      resUpLock = 20; // (stays down at least 20 s)
       holdT = 2; // (a resize: let it settle before judging again)
-    } else if (!gpu && detailI < DETAIL_STEPS.length - 1) {
+    } else if ((!gpu || resUseless) && detailI < DETAIL_STEPS.length - 1) {
       // (CPU-bound: fewer pixels wouldn't help, so resolution is left alone)
       detailI++;
       setDetailLevel(DETAIL_STEPS[detailI]);
@@ -103,8 +139,8 @@ function govern(avgDt, avgWork) {
     fastRun = 0;
     // resolution back first (it shows more), then detail
     if (resI > 0) {
-      resI--;
-      engine.setHardwareScalingLevel(RES_STEPS[resI]);
+      if (resUpLock > 0) return;
+      setRes(resI - 1);
       holdT = 2;
     } else if (detailI > 0) {
       detailI--;

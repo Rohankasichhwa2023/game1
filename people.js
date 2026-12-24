@@ -534,7 +534,12 @@ export function updatePeds(dtFrame, ctx) {
   const checkAway = awayCheck <= 0;
   if (checkAway) awayCheck = 0.5;
 
-  for (const p of peds) {
+  for (let pi = 0; pi < peds.length; pi++) {
+    const p = peds[pi];
+    // (asleep far off: looked at every 8th frame only, each on its own frame —
+    // thousands of them, and in 8 frames even a fast car covers a few metres
+    // of the 10 m between waking and dozing off)
+    if (p.dormant && ((pi + frameNo) & 7) && p.state !== "away" && !p.goon && !p.brawl && !p.char) continue;
     if (p.goon && p.state !== "down") {                 // mission gunmen: the mission moves them, we animate
       animate(p, dtFrame, 0);                           // (places the body at x / z / heading too)
       continue;

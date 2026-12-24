@@ -112,7 +112,7 @@ function useTile(x, z) {
 // The accumulator for a material in the current tile.
 function A(key) {
   const t = tiles[cur];
-  if (!t.accs[key]) { const [mat, tw, th] = M[key]; t.accs[key] = makeAcc(`ktm_${key}_${cur}`, mat, tw, th); }
+  if (!t.accs[key]) { const [mat, tw, th] = M[key]; t.accs[key] = makeAcc(`ktm_${key}_${cur}`, mat, tw, th); t.accs[key].mergeGroup = "ktm" + cur; }
   return t.accs[key];
 }
 const sides = (acc) => (d) => (d === "+y" || d === "-y" ? null : acc);

@@ -16,6 +16,8 @@
 // unlock() from those events. N toggles mute.
 let ctx = null,
   master = null,
+  uwF = null, // the underwater muffle
+  outBus = null, // (after the muffle: the underwater hum goes straight here)
   noiseBuf = null,
   muted = false;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -32,8 +34,15 @@ function ensure() {
   comp.ratio.value = 4;
   master = ctx.createGain();
   master.gain.value = 0.85;
-  master.connect(comp);
+  // (under water everything goes through a low-pass: see setUnderwater)
+  uwF = ctx.createBiquadFilter();
+  uwF.type = "lowpass";
+  uwF.frequency.value = 22000;
+  uwF.Q.value = 0.5;
+  master.connect(uwF);
+  uwF.connect(comp);
   comp.connect(ctx.destination);
+  outBus = comp;
   const N = ctx.sampleRate * 2;
   noiseBuf = ctx.createBuffer(1, N, ctx.sampleRate);
   const d = noiseBuf.getChannelData(0);
@@ -574,6 +583,175 @@ export function npcTalk(dist = 0, pan = 0) {
   const k = clamp(1 - dist / 8, 0.4, 1);
   playShot("talk" + talkBag.pop(), 0.75 * k, { rate: 0.95 + Math.random() * 0.1, pan });
 }
+// ---------------------------------------------------------------- under water
+// k: 0 (in the air) … 1 (head right under). Every sound is low-passed down
+// to a dull thud, and a deep, slowly swelling hum of the sea fades in.
+let uwK = 0, uwSrc = null, uwG = null, uwLfo = null;
+export function setUnderwater(k) {
+  if (!live() || !uwF) return;
+  k = clamp(k, 0, 1);
+  if (Math.abs(k - uwK) < 0.01) return;
+  uwK = k;
+  const t = ctx.currentTime;
+  uwF.frequency.setTargetAtTime(22000 * Math.pow(420 / 22000, k), t, 0.08);
+  if (!uwSrc && k > 0) {
+    uwSrc = noise(true);
+    const lp = filt("lowpass", 240, 0.9);
+    uwG = gain(0);
+    // a slow swell in the hum
+    uwLfo = ctx.createOscillator();
+    uwLfo.frequency.value = 0.13;
+    const depth = gain(0.035);
+    chain(uwLfo, depth, uwG.gain);
+    uwLfo.start();
+    chain(uwSrc, lp, uwG, outBus);
+    uwSrc.start(0, Math.random() * 1.5);
+  }
+  if (uwG) uwG.gain.setTargetAtTime(muted ? 0 : 0.11 * k, t, 0.25);
+}
+// a breath let out under water: a few bubbles glugging up (big = a lot of them)
+export function bubbles(big = false) {
+  if (!live()) return;
+  const n = big ? 9 : 3 + Math.floor(Math.random() * 3);
+  for (let i = 0; i < n; i++) {
+    const f = 260 + Math.random() * (big ? 380 : 520);
+    tone({ type: "sine", f, to: f * (1.6 + Math.random() * 0.8), peak: (big ? 0.09 : 0.06) * (0.6 + Math.random() * 0.4), attack: 0.004, decay: 0.05 + Math.random() * 0.05, at: i * (big ? 0.05 : 0.09) + Math.random() * 0.04, pan: (Math.random() - 0.5) * 0.4 });
+  }
+}
+// one stroke of the arms under water: a soft rush of water
+export function strokeUnder(strong = false) {
+  if (!live()) return;
+  burst({ type: "lowpass", f: 700, peak: strong ? 0.2 : 0.12, attack: 0.08, decay: 0.45, sweepTo: 250 });
+}
+// ---------------------------------------------------------------- down in the sewers
+// Everything echoes off the brick (a convolver fed from the master bus, its
+// tail straight out), water runs in the channel, drips fall here and there,
+// and now and then something gurgles in the dark. sewerK: 0 (up in the
+// street) … 1 (down there).
+let echoIn = null, sewerK = 0, sw = null;
+function makeEcho() {
+  const conv = ctx.createConvolver(), len = Math.floor(ctx.sampleRate * 2.6), ir = ctx.createBuffer(2, len, ctx.sampleRate);
+  for (let c = 0; c < 2; c++) {
+    const d = ir.getChannelData(c);
+    for (let i = 0; i < len; i++) {
+      const t = i / ctx.sampleRate;
+      d[i] = (Math.random() * 2 - 1) * Math.exp(-t * 2.1) * Math.min(1, t / 0.01) * 0.5;
+    }
+    // (the first slaps back off the barrel's walls)
+    for (const [at, a] of [[0.027, 0.55], [0.049, 0.4], [0.083, 0.3], [0.121, 0.2]]) d[Math.floor((at + c * 0.004) * ctx.sampleRate)] += a;
+  }
+  conv.buffer = ir;
+  echoIn = gain(0);
+  master.connect(echoIn);
+  chain(echoIn, conv, filt("lowpass", 3600, 0.5), gain(0.8), uwF);
+}
+function makeSewerLoops() {
+  const n = noise(true), bp = filt("bandpass", 800, 0.45), lp = filt("lowpass", 2600, 0.5), g = gain(0);
+  // (the water's rush swells and falls a little)
+  const lfo = ctx.createOscillator(), depth = gain(0.012);
+  lfo.frequency.value = 0.21;
+  chain(lfo, depth, g.gain);
+  lfo.start();
+  chain(n, bp, lp, g, master);
+  n.start(0, Math.random() * 1.5);
+  sw = { g, bp, dripT: 0.5, gurgT: 3 };
+}
+function drip() {
+  const f = 1300 + Math.random() * 1700, pan = Math.random() * 1.6 - 0.8, peak = 0.015 + Math.random() * 0.045;
+  tone({ type: "sine", f, to: f * (1.4 + Math.random() * 0.5), peak, attack: 0.002, decay: 0.05 + Math.random() * 0.05, pan });
+  if (Math.random() < 0.4) tone({ type: "sine", f: f * 1.7, to: f * 2.2, peak: peak * 0.35, attack: 0.002, decay: 0.03, pan, at: 0.06 + Math.random() * 0.05 });
+}
+function gurgle(k) {
+  const n = 3 + Math.floor(Math.random() * 5), pan = Math.random() * 1.4 - 0.7;
+  for (let i = 0; i < n; i++) {
+    const f = 140 + Math.random() * 260;
+    tone({ type: "sine", f, to: f * (1.5 + Math.random()), peak: (0.025 + Math.random() * 0.03) * (0.5 + k), attack: 0.01, decay: 0.06 + Math.random() * 0.08, pan, at: i * (0.07 + Math.random() * 0.08) });
+  }
+}
+// w: { water, sky } from sewers.js, or null (not down there)
+function sewerAmbience(dt, w) {
+  const t = ctx.currentTime, k = w ? 1 : 0;
+  if (k && !echoIn) makeEcho();
+  if (echoIn && k !== sewerK) echoIn.gain.setTargetAtTime(0.6 * k, t, k ? 0.15 : 0.4);
+  sewerK = k;
+  if (!w) {
+    if (sw) sw.g.gain.setTargetAtTime(0, t, 0.3);
+    return;
+  }
+  if (!sw) makeSewerLoops();
+  sw.g.gain.setTargetAtTime(muted ? 0 : 0.025 + 0.075 * w.water, t, 0.5);
+  sw.bp.frequency.setTargetAtTime(520 + 520 * w.water, t, 0.6);
+  if ((sw.dripT -= dt) <= 0) {
+    sw.dripT = 0.25 + Math.random() * 1.5;
+    drip();
+  }
+  if ((sw.gurgT -= dt) <= 0) {
+    sw.gurgT = 4 + Math.random() * 9;
+    gurgle(w.water);
+  }
+}
+// a rat: a few quick high squeaks (dist: how far off, m)
+export function squeak(dist = 5, pan = 0) {
+  if (!live()) return;
+  const k = clamp(1 - dist / 28, 0.05, 1), n = 2 + Math.floor(Math.random() * 3);
+  for (let i = 0; i < n; i++) {
+    const f = 3300 + Math.random() * 1900;
+    tone({ type: "triangle", f, to: f * (0.8 + Math.random() * 0.35), peak: 0.05 * k, attack: 0.004, decay: 0.045 + Math.random() * 0.05, at: i * (0.06 + Math.random() * 0.04), pan });
+  }
+  // (and the patter of its feet)
+  for (let i = 0; i < 5; i++) burst({ type: "bandpass", f: 3800, q: 2, peak: 0.012 * k, decay: 0.012, at: 0.05 + i * 0.035, pan });
+}
+// ---------------------------------------------------------------- sea life
+// (the calls only heard under water go straight out, past the muffle)
+function outTone(dest, { type = "sine", f, to = null, mid = null, peak, attack, decay, at = 0, vib = 0, pan = 0 }) {
+  const t0 = ctx.currentTime + at, o = ctx.createOscillator(), g = gain(), p = panner(pan);
+  o.type = type;
+  o.frequency.setValueAtTime(f, t0);
+  if (mid) o.frequency.linearRampToValueAtTime(mid, t0 + (attack + decay) * 0.45);
+  if (to) o.frequency.exponentialRampToValueAtTime(to, t0 + attack + decay);
+  if (vib) {
+    const l = ctx.createOscillator(), lg = gain(vib);
+    l.frequency.value = 5.5;
+    chain(l, lg, o.frequency);
+    l.start(t0);
+    l.stop(t0 + attack + decay + 0.1);
+  }
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.exponentialRampToValueAtTime(Math.max(peak, 0.0002), t0 + attack);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + attack + decay);
+  chain(o, g, p, dest);
+  o.start(t0);
+  o.stop(t0 + attack + decay + 0.1);
+}
+// kind: "song" (a whale, far off and low), "dolphin" (clicks and a whistle),
+// "blow" (a whale breathing out at the surface), "splash" (a dolphin's leap)
+export function seaSound(kind, dist = 20) {
+  if (!live()) return;
+  if (kind === "song") {
+    const k = clamp(1 - dist / 230, 0.08, 1) * 0.16, f = 110 + Math.random() * 90;
+    outTone(outBus, { f, mid: f * (1.6 + Math.random() * 0.6), to: f * (1.05 + Math.random() * 0.3), peak: k, attack: 1.2, decay: 2.6, vib: 4 });
+    outTone(outBus, { f: f * 2, mid: f * 3.2, to: f * 2.2, peak: k * 0.35, attack: 1.3, decay: 2.4, vib: 6 });
+    if (Math.random() < 0.6) outTone(outBus, { f: f * 1.4, to: f * 0.7, peak: k * 0.7, attack: 0.6, decay: 1.8, at: 3.6, vib: 3 });
+  } else if (kind === "dolphin") {
+    const k = clamp(1 - dist / 50, 0.1, 1) * 0.07, pan = (Math.random() - 0.5) * 0.8;
+    const n = 6 + Math.floor(Math.random() * 10);
+    for (let i = 0; i < n; i++) outTone(outBus, { type: "square", f: 2600 + Math.random() * 800, peak: k * 0.5, attack: 0.001, decay: 0.012, at: i * 0.035, pan });
+    const f = 4200 + Math.random() * 2000;
+    outTone(outBus, { f, mid: f * 1.5, to: f * 0.9, peak: k, attack: 0.05, decay: 0.55, at: n * 0.035 + 0.1, vib: 300, pan });
+  } else if (kind === "blow") {
+    const k = clamp(1 - dist / 160, 0.05, 1);
+    burst({ type: "bandpass", f: 900, q: 0.6, peak: 0.35 * k, attack: 0.05, decay: 1.3, sweepTo: 500 });
+  } else if (kind === "splash") {
+    const k = clamp(1 - dist / 90, 0.05, 1);
+    burst({ type: "lowpass", f: 1800, peak: 0.3 * k, attack: 0.005, decay: 0.45, sweepTo: 400 });
+  }
+}
+// a shark's bite: a heavy wet crunch
+export function sharkBite() {
+  if (!live()) return;
+  burst({ type: "lowpass", f: 900, peak: 0.7, attack: 0.004, decay: 0.35, sweepTo: 120 });
+  tone({ type: "sawtooth", f: 90, to: 45, peak: 0.25, attack: 0.005, decay: 0.25 });
+}
 // Landing in water; speed = how fast you were falling.
 export function splash(speed = 8) {
   if (!live()) return;
@@ -603,6 +781,8 @@ export function webShot(strength = 1) {
 }
 export function footstep(running) {
   if (!live()) return;
+  // (down in the sewers: a wet slap on the stone)
+  if (sewerK > 0.5) burst({ type: "highpass", f: 1400, peak: running ? 0.06 : 0.035, attack: 0.002, decay: 0.06 });
   burst({
     type: "lowpass",
     f: running ? 900 : 650,
@@ -1261,7 +1441,7 @@ function cricket(pan) {
 // ---------------------------------------------------------------- per frame
 // s = {
 //   vehicle: { name, speed, max, throttle 0..1, boost } | null,
-//   windSpeed, horn, night, inside,
+//   windSpeed, horn, night, inside, sewer ({ water, sky }: down in the sewers),
 //   traffic: { dist, speed, pan } | null,
 // }
 export function update(dt, s) {
@@ -1490,7 +1670,9 @@ export function update(dt, s) {
   }
 
   // ---- ambience: city hum, birds (day), crickets (night); muffled indoors
-  L.humG.gain.setTargetAtTime(s.inside ? 0.01 : s.night ? 0.03 : 0.05, t, 0.5);
+  // (down in the sewers: the street only comes down the grates)
+  L.humG.gain.setTargetAtTime(s.sewer ? 0.006 + 0.06 * s.sewer.sky : s.inside ? 0.01 : s.night ? 0.03 : 0.05, t, 0.5);
+  sewerAmbience(dt, s.sewer || null);
   if (!s.inside && !v) {
     L.chirpT -= dt;
     L.cricketT -= dt;

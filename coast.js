@@ -13,6 +13,7 @@ import { makeWaterMat, updateWater } from "./waterMat.js";
 import { noiseTex } from "./textures.js";
 import { landSdf, seaAt, onBridge, bridgeSpans, SEA_BOX } from "./water.js";
 import { TERRAIN_BOX } from "./terrain.js";
+import { seabedH } from "./underwater.js";
 
 const CELL = 4;
 export const SEA_Y = 0.045;   // the water surface (just over the district ground plates)
@@ -123,7 +124,8 @@ export function buildBridgeStructures() {
       if (lo > 2.2 && sincePier > 24 && p.wet && q.wet) {
         sincePier = 0;
         const w = hw - 1.2;
-        for (const sd of [-1, 1]) solidBox(sd * w - 0.6, -4, -0.6, sd * w + 0.6, lo - T, 0.6, dark);
+        const bed = Math.min(-4, seabedH(mx, mz) - 0.5); // (down into the sea floor)
+        for (const sd of [-1, 1]) solidBox(sd * w - 0.6, bed, -0.6, sd * w + 0.6, lo - T, 0.6, dark);
       }
       clearXF();
     }
@@ -144,7 +146,7 @@ export function buildDocks(wanted) {
     const yaw = Math.atan2(nx, nz), LEN = 16, HW = 1.4, TOP = 0.38;
     setXF(makeXF(x + nx * (LEN / 2 - 3), z + nz * (LEN / 2 - 3), yaw));
     solidBox(-HW, TOP - 0.12, -LEN / 2, HW, TOP, LEN / 2, (d) => (d === "-y" ? null : plank));
-    for (let zz = -LEN / 2 + 1; zz <= LEN / 2; zz += 3) for (const sd of [-1, 1]) addBox(sd * HW - 0.12, -1.5, zz - 0.12, sd * HW + 0.12, TOP + 0.5, zz + 0.12, post);
+    for (let zz = -LEN / 2 + 1; zz <= LEN / 2; zz += 3) for (const sd of [-1, 1]) addBox(sd * HW - 0.12, -4.5, zz - 0.12, sd * HW + 0.12, TOP + 0.5, zz + 0.12, post);
     clearXF();
     // moorings either side of the jetty, bows pointing out to sea
     const sideX = -nz, sideZ = nx;

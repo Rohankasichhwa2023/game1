@@ -165,9 +165,20 @@ export function terrainH(x, z) {
   const d = deckAt(x, z);
   return d > 0 ? Math.max(d, landH(x, z)) : landH(x, z);
 }
+// The sewers' floors (set by sewers.js once they're planned:
+// (x, z, y) → the floor height if y is down in a sewer there, else null).
+let sewerGround = null;
+export function setSewerGround(fn) {
+  sewerGround = fn;
+}
 // The same, for something at height y: under a bridge you're on the water,
-// not on the deck above you.
+// not on the deck above you (and down in a sewer, on its floor).
 export function groundAt(x, z, y) {
+  // down in the sewers (sewers.js): their floor
+  if (sewerGround) {
+    const t = sewerGround(x, z, y);
+    if (t !== null) return t;
+  }
   const d = deckAt(x, z), g = landH(x, z);
   if (d > g && y >= d - 1.6) return d;
   return g;

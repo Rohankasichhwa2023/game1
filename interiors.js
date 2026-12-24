@@ -19,7 +19,9 @@ import { homes, furnishWith } from "./buildings.js";
 
 export const WORLD_MASK = 0x0fffffff;
 export const INSIDE_MASK = 0x10000000;
-export const BOTH_MASK = WORLD_MASK | INSIDE_MASK;
+export const SEWER_MASK = 0x20000000; // (the sewers, sewers.js: drawn only while you're down in them)
+// (seen wherever you are: you, your shadow, what you carry)
+export const BOTH_MASK = WORLD_MASK | INSIDE_MASK | SEWER_MASK;
 const ORIGIN = { x: 24000, z: 24000 };
 // Gameplay (collisions, player position) lives out at ORIGIN, but 32-bit GPU
 // floats only resolve ~2-5 mm out there, so thin layered surfaces (screens,

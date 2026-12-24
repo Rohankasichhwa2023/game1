@@ -758,9 +758,33 @@ function model(specKey, name, colors, partsFn) {
   t.addLODLevel(LOD_MID, build(name + "Lo2", M, partsFn, false, 2));
   t.specKey = specKey;
   t.burnKey = specKey + ":" + name.replace(/\d+$/, "");
-  t.buildBurnt = () =>
-    build(name + "Burnt", mats(name, colors, true), partsFn, false);
+  t.buildBurnt = () => burntCopy(t, M, mats(name, colors, true), name + "Burnt", partsFn);
   return t;
+}
+// A burnt wreck of template t (materials M): its geometry shared, each part
+// given its burnt material (B: same keys as M; null → the part is gone, the
+// lights). Building the wreck from scratch took ~190 ms the first time a
+// model was wrecked: the crash froze the game for a moment.
+function burntCopy(t, M, B, name, partsFn) {
+  const subs = t.material && t.material.subMaterials;
+  if (!subs) return build(name, B, partsFn, false);
+  const m = new BABYLON.Mesh(name, scene);
+  t.geometry.applyToMesh(m);
+  m.subMeshes = [];
+  const mm = new BABYLON.MultiMaterial(name + "M", scene);
+  for (const sm of t.subMeshes) {
+    const orig = subs[sm.materialIndex];
+    const key = Object.keys(M).find((k) => M[k] === orig);
+    const mat = key ? B[key] : orig;
+    if (!mat) continue;
+    let i = mm.subMaterials.indexOf(mat);
+    if (i < 0) { mm.subMaterials.push(mat); i = mm.subMaterials.length - 1; }
+    new BABYLON.SubMesh(i, sm.verticesStart, sm.verticesCount, sm.indexStart, sm.indexCount, m);
+  }
+  m.material = mm;
+  m.setEnabled(false);
+  m.addLODLevel(LOD_FAR, null); // (not drawn beyond LOD_FAR, as the model itself)
+  return m;
 }
 
 // ---- cars (sedan / hatch / taxi / SUV / supercar / van share one body generator) ----
@@ -2171,8 +2195,8 @@ const OUTFITS = [
 const riderTpls = {};
 let riderN = 0;
 // A rider template for this kind of bike (outfits taken in turn).
-function riderTemplate(kind, outfit = null) {
-  const o = outfit ? "o" + outfit.join("").replace(/#/g, "") : riderN++ % OUTFITS.length,
+function riderTemplate(kind, outfit = null, idx = -1) {
+  const o = outfit ? "o" + outfit.join("").replace(/#/g, "") : idx >= 0 ? idx : riderN++ % OUTFITS.length,
     key = kind + o;
   if (!riderTpls[key]) {
     const [jacket, helmet, pants, skin] = outfit || OUTFITS[o];
@@ -2191,6 +2215,34 @@ function riderTemplate(kind, outfit = null) {
     riderTpls[key] = { tpl: t, look: outfit || OUTFITS[o] };
   }
   return riderTpls[key];
+}
+
+// Build every rider a bike can be given at load: done lazily, the first
+// bike of a kind with a new outfit (a bag snatcher, a police bike, a night
+// courier) built three meshes mid-drive, a ~170 ms freeze. extra: outfits
+// other modules hand to spawnOnRoad, as [kind, outfit].
+export function prewarmRiders(extra = []) {
+  const kinds = new Set();
+  for (const k in SPECS) if (SPECS[k].kind === "bike" && RIDE[k]) kinds.add(k);
+  for (const k of kinds) for (let i = 0; i < OUTFITS.length; i++) riderTemplate(k, null, i);
+  if (POLICE.bike) riderTemplate(POLICE.bike.specKey, POLICE.bike.riderLook);
+  for (const [k, o] of extra) if (RIDE[k]) riderTemplate(k, o);
+}
+
+// Every model's burnt wreck made at load (cheap: they share the model's
+// geometry), and the burnt materials' shaders compiled for instances: the
+// first wreck used to compile them mid-game.
+export function prewarmWrecks() {
+  const seen = new Set();
+  for (const pool of Object.values(T))
+    for (const t of Array.isArray(pool) ? pool : Object.values(pool || {})) {
+      if (!t || !t.buildBurnt || !t.burnKey || seen.has(t.burnKey)) continue;
+      seen.add(t.burnKey);
+      if (!burntCache[t.burnKey]) burntCache[t.burnKey] = t.buildBurnt();
+    }
+  for (const P of [POLICE.car, POLICE.bike]) if (P && !burntCache[P.burnKey]) burntCache[P.burnKey] = P.buildBurnt();
+  const any = Object.values(burntCache)[0];
+  if (any) for (const m of [burntM, burntGlassM, tyreM]) if (m && m.forceCompilation) m.forceCompilation(any, undefined, { useInstances: true });
 }
 
 // Pools (weighted by repetition).
@@ -2249,7 +2301,7 @@ function initPoliceTemplates() {
     t.addLODLevel(LOD_MID, build(name + "Lo2", M, partsFn, false, 2));
     t.specKey = specKey;
     t.burnKey = specKey + ":" + name;
-    t.buildBurnt = () => build(name + "Burnt", mats(name, colors, true), partsFn, false);
+    t.buildBurnt = () => burntCopy(t, M, mats(name, colors, true), name + "Burnt", partsFn);
     return t;
   };
   POLICE.car = polModel("car", "policeCar", { body: "#eeeeea" }, policeCarParts());

@@ -567,7 +567,8 @@ function chunkAcc(acc, x, z) {
   const k = Math.floor(x / CHUNK) * 4096 + Math.floor(z / CHUNK);
   let s = acc.subs.get(k);
   if (!s) {
-    s = { name: acc.name + "_" + k, mat: acc.mat, tw: acc.tw, th: acc.th, pos: [], nrm: [], uv: [], idx: [], mesh: null, parent: acc, feat: 0 };
+    s = { name: acc.name + "_" + k, mat: acc.mat, tw: acc.tw, th: acc.th, pos: [], nrm: [], uv: [], idx: [], mesh: null, parent: acc, feat: 0,
+      cx: Math.floor(x / CHUNK), cz: Math.floor(z / CHUNK) };
     acc.subs.set(k, s);
     accs.push(s);
   }
@@ -697,7 +698,224 @@ export function addFlatQuad(acc0, a, b, c, d, y, uvs) {
   }
   acc.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
 }
+// Far-off chunks are drawn in blocks. From the street most of the draw calls
+// were far-off chunks of the same few dozen materials, ten or more of each.
+// So the chunks of one world accumulator are made into one mesh per block of
+// HL2×HL2 chunks, laid out quarter by quarter (HL×HL chunks each). Each chunk
+// is a submesh, drawn and culled on its own when you're near, as before; a
+// quarter is also one submesh, drawn as one draw call instead of its chunks
+// once it's HL_FAR m or more away; and so is the whole block, past HL2_FAR.
+// The geometry isn't copied: a far draw just spans more of the same buffers.
+// (The choice is made in getActiveSubMeshCandidates, below.)
+const HL = 2, HL2 = 4;
+const HL_FAR = 300, HL2_FAR = 700;
+const boxOf = (bi) => [bi.boundingBox.minimumWorld.x, bi.boundingBox.minimumWorld.z, bi.boundingBox.maximumWorld.x, bi.boundingBox.maximumWorld.z];
+const boxUnion = (bs) => [Math.min(...bs.map((b) => b[0])), Math.min(...bs.map((b) => b[1])), Math.max(...bs.map((b) => b[2])), Math.max(...bs.map((b) => b[3]))];
+// Plain colours merged. Most materials of the world's geometry are a plain
+// colour (roofs, cornices, doors, stone, painted walls...): one draw call
+// each per chunk, a hundred and more a frame. Accumulators whose materials
+// differ only in diffuse colour are drawn as one (G below: a "merge group"):
+// the colour goes into the vertices, and the shared material reads it as its
+// diffuse colour (VcDiffuse: exactly what the separate material did, the
+// lighting maths is unchanged). Materials the game recolours at night or
+// flickers (flatMats, interiorMats, anything marked __noMerge) stay apart; if
+// a merged one's colour is changed later anyway, its vertices follow
+// (plainFollow, below).
+// (the specular strength, grey, comes per vertex too: "plainSpec")
+class VcDiffuse extends BABYLON.MaterialPluginBase {
+  constructor(material) {
+    super(material, "VcDiffuse", 200, { VCDIFFUSE: false });
+    this._enable(true);
+  }
+  prepareDefines(defines) { defines.VCDIFFUSE = true; }
+  getClassName() { return "VcDiffuse"; }
+  getAttributes(attributes) { attributes.push("plainSpec"); }
+  getCustomCode(shaderType) {
+    if (shaderType === "vertex")
+      return { CUSTOM_VERTEX_DEFINITIONS: "attribute float plainSpec;\nvarying float vPlainSpec;", CUSTOM_VERTEX_MAIN_END: "vPlainSpec = plainSpec;" };
+    return {
+      CUSTOM_FRAGMENT_DEFINITIONS: "varying float vPlainSpec;",
+      CUSTOM_FRAGMENT_UPDATE_DIFFUSE: "diffuseColor = baseColor.rgb; baseColor.rgb = vec3(1.0);",
+      // (specularColor is declared from the uniform just after this point: the
+      // macro makes that the vertex's grey; it doesn't expand inside itself,
+      // so the glossiness still comes from the uniform)
+      CUSTOM_FRAGMENT_BEFORE_LIGHTS: "#define vSpecularColor vec4(vec3(vPlainSpec), vSpecularColor.a)",
+    };
+  }
+}
+const TEX_SLOTS = ["_diffuseTexture", "_emissiveTexture", "_opacityTexture", "_bumpTexture", "_ambientTexture", "_specularTexture", "_lightmapTexture", "_reflectionTexture", "_refractionTexture"];
+let noMergeSet = new Set();
+function refreshNoMerge() {
+  for (const f of flatMats) noMergeSet.add(f.m);
+  for (const m of interiorMats) noMergeSet.add(m);
+}
+// (?nomerge switches the merging off: for comparing)
+const MERGE = !/[?&]nomerge\b/.test(location.search);
+function plainKey(m) {
+  if (!MERGE || !m || m.getClassName() !== "StandardMaterial" || m.__noMerge || noMergeSet.has(m)) return null;
+  for (const t of TEX_SLOTS) if (m[t]) return null;
+  if (m.disableLighting || m.alpha < 1 || m.fogEnabled === false || m.wireframe || m.zOffset || m.pointsCloud || m.disableDepthWrite ||
+      m.needDepthPrePass || m.useLogarithmicDepth || m.transparencyMode > 0) return null;
+  const e = m.emissiveColor;
+  if (e.r + e.g + e.b > 0.003) return null;
+  if (m.pluginManager && m.pluginManager._plugins && m.pluginManager._plugins.some((p) => p.isEnabled)) return null;
+  for (const f of ["diffuseFresnelParameters", "opacityFresnelParameters", "reflectionFresnelParameters", "refractionFresnelParameters", "emissiveFresnelParameters"])
+    if (m[f] && m[f].isEnabled) return null;
+  const q = (v) => Math.round(v * 64), sp = m.specularColor, am = m.ambientColor;
+  if (Math.abs(sp.r - sp.g) > 0.004 || Math.abs(sp.g - sp.b) > 0.004) return null;   // (grey specular only: it goes per vertex)
+  return [Math.round(m.specularPower), q(am.r), q(am.g), q(am.b), +m.backFaceCulling, +m.twoSidedLighting, m.maxSimultaneousLights, m.roughness].join(",");
+}
+const plainGroups = new Map();
+function plainGroup(group, key, like) {
+  const k = group + "|" + key;
+  let G = plainGroups.get(k);
+  if (!G) {
+    const m = new BABYLON.StandardMaterial("plainM" + plainGroups.size, scene);
+    m.diffuseColor = new C3(1, 1, 1);
+    m.specularColor = new C3(1, 1, 1);   // (× the per-vertex grey, VcDiffuse)
+    m.specularPower = like.specularPower;
+    m.ambientColor = like.ambientColor.clone();
+    m.backFaceCulling = like.backFaceCulling;
+    m.twoSidedLighting = like.twoSidedLighting;
+    m.maxSimultaneousLights = like.maxSimultaneousLights;
+    m.roughness = like.roughness;
+    m.__vcd = new VcDiffuse(m);
+    plainGroups.set(k, (G = { name: "plain" + plainGroups.size, mat: m, meshes: [], mesh: null, isSyn: true }));
+  }
+  return G;
+}
+// merged materials: where their colour lives, to follow later changes
+const plainFollow = new Map();   // material → { m, r, g, b, key, warned, ranges: [mesh, vertexStart, vertexCount, ...] }
+function followPlain(m, mesh, vs, vc) {
+  let f = plainFollow.get(m);
+  if (!f) {
+    const c = m.diffuseColor;
+    plainFollow.set(m, (f = { m, r: c.r, g: c.g, b: c.b, key: plainKey(m), warned: false, ranges: [] }));
+  }
+  f.ranges.push(mesh, vs, vc);
+}
+{
+  const list = [];
+  let at = 0;
+  scene.onBeforeRenderObservable.add(() => {
+    if (list.length !== plainFollow.size) { list.length = 0; for (const f of plainFollow.values()) list.push(f); }
+    // a few a frame: a recolour shows within a few frames
+    for (let n = 0; n < 12 && list.length; n++) {
+      const f = list[at++ % list.length], c = f.m.diffuseColor;
+      if (c.r !== f.r || c.g !== f.g || c.b !== f.b) {
+        f.r = c.r; f.g = c.g; f.b = c.b;
+        for (let i = 0; i < f.ranges.length; i += 3) {
+          const mesh = f.ranges[i], vs = f.ranges[i + 1], vc = f.ranges[i + 2], col = new Float32Array(vc * 4);
+          for (let k = 0; k < vc; k++) { col[k * 4] = c.r; col[k * 4 + 1] = c.g; col[k * 4 + 2] = c.b; col[k * 4 + 3] = 1; }
+          const vb = mesh.getVertexBuffer(BABYLON.VertexBuffer.ColorKind);
+          if (vb) vb.updateDirectly(col, vs * 4);
+        }
+      }
+      // (anything else about it changing can't be shown merged: say so, for the developer)
+      if (!f.warned && (n & 3) === 0) {
+        const m = f.m, e = m.emissiveColor;
+        let bad = m.alpha < 1 || m.disableLighting || e.r + e.g + e.b > 0.003;
+        for (const t of TEX_SLOTS) if (m[t]) bad = true;
+        if (bad) { f.warned = true; console.warn("merged material " + m.name + " changed in a way the merge can't show: mark it __noMerge"); }
+      }
+    }
+  });
+}
+function flushBlock(list, G) {
+  const qk = (a) => Math.floor(a.cx / HL) * 4096 + Math.floor(a.cz / HL);
+  const ck = (a) => (a.cx + 32768) * 65536 + (a.cz + 32768);
+  list.sort((p, q) => qk(p) - qk(q) || ck(p) - ck(q));
+  const syn = !!G.isSyn;
+  let nv = 0, ni = 0;
+  for (const a of list) { nv += a.pos.length / 3; ni += a.idx.length; }
+  const pos = new Float32Array(nv * 3), nrm = new Float32Array(nv * 3), uv = new Float32Array(nv * 2);
+  const idx = nv < 65535 ? new Uint16Array(ni) : new Uint32Array(ni);
+  const col = syn ? new Float32Array(nv * 4) : null, spec = syn ? new Float32Array(nv) : null, ranges = [];
+  const parts = [];   // one per chunk (in a merge group: all its accumulators' there)
+  let v0 = 0, i0 = 0, feat = 0;
+  for (const a of list) {
+    pos.set(a.pos, v0 * 3); nrm.set(a.nrm, v0 * 3); uv.set(a.uv, v0 * 2);
+    for (let k = 0; k < a.idx.length; k++) idx[i0 + k] = a.idx[k] + v0;
+    const n = a.pos.length / 3, f = a.feat > 0 ? a.feat : Infinity;
+    if (syn) {
+      const c = a.mat.diffuseColor;
+      for (let k = v0 * 4, e = (v0 + n) * 4; k < e; k += 4) { col[k] = c.r; col[k + 1] = c.g; col[k + 2] = c.b; col[k + 3] = 1; }
+      spec.fill(a.mat.specularColor.g, v0, v0 + n);
+      ranges.push([a.mat, v0, n]);
+    }
+    const last = parts[parts.length - 1];
+    if (last && last.c === ck(a)) { last.vc += n; last.ic += a.idx.length; last.feat = Math.max(last.feat, f); }
+    else parts.push({ q: qk(a), c: ck(a), vs: v0, vc: n, is: i0, ic: a.idx.length, feat: f });
+    if (a.feat > feat) feat = a.feat;
+    v0 += n; i0 += a.idx.length;
+  }
+  const head = list[0];
+  const mesh = new BABYLON.Mesh((syn ? G.name : head.parent.name) + "_b" + Math.floor(head.cx / HL2) + "_" + Math.floor(head.cz / HL2), scene);
+  const vd = new BABYLON.VertexData();
+  vd.positions = pos; vd.normals = nrm; vd.uvs = uv; vd.indices = idx;
+  new BABYLON.Geometry(BABYLON.Geometry.RandomId(), scene, vd, false, mesh);
+  if (syn) {
+    mesh.setVerticesData(BABYLON.VertexBuffer.ColorKind, col, true, 4);
+    mesh.setVerticesData("plainSpec", spec, false, 1);
+    mesh.hasVertexAlpha = false;
+    for (const [m, vs, vc] of ranges) followPlain(m, mesh, vs, vc);
+  }
+  mesh.material = syn ? G.mat : head.mat;
+  mesh.subMeshes = [];
+  // a span of chunks as one submesh (one of the mesh's own, or a spare one
+  // that isn't in mesh.subMeshes, so nothing else draws it as well)
+  const span = (ps, own) => {
+    const p0 = ps[0], p1 = ps[ps.length - 1];
+    const sm = new BABYLON.SubMesh(0, p0.vs, p1.vs + p1.vc - p0.vs, p0.is, p1.is + p1.ic - p0.is, mesh, undefined, true, own);
+    sm.__feat = Math.max(...ps.map((p) => p.feat));
+    sm.__box = boxOf(sm.getBoundingInfo());
+    return sm;
+  };
+  const quads = [];
+  for (const p of parts) {
+    p.sm = span([p], true);
+    let q = quads[quads.length - 1];
+    if (!q || q.key !== p.q) quads.push((q = { key: p.q, ps: [] }));
+    q.ps.push(p);
+  }
+  for (const q of quads) {
+    q.kids = q.ps.map((p) => p.sm);
+    q.sm = q.ps.length > 1 ? span(q.ps, false) : q.kids[0];
+    q.box = q.sm.__box;
+    q.ps = null;
+  }
+  mesh.__q = quads;
+  mesh.__all = quads.length > 1 ? span(parts, false) : quads[0].sm;
+  mesh.__pick = { data: [], length: 0 };
+  mesh.__box = boxOf(mesh.getBoundingInfo());
+  mesh.freezeWorldMatrix();
+  mesh.isPickable = false;
+  if (feat > 0) mesh.__size = feat;
+  // (each accumulator lists the meshes its geometry went into)
+  const owners = new Set();
+  for (const a of list) { a.mesh = mesh; a.pos = a.nrm = a.uv = a.idx = null; owners.add(a.parent); }
+  for (const P of owners) { P.meshes.push(mesh); if (!P.mesh) P.mesh = mesh; }
+  if (syn) { G.meshes.push(mesh); if (!G.mesh) G.mesh = mesh; }
+  if (mesh.material.forceCompilation) mesh.material.forceCompilation(mesh);
+}
 export function flushAccs() {
+  // chunks of world accumulators: grouped into blocks (and plain colours
+  // into their merge groups)
+  refreshNoMerge();
+  const blocks = new Map();
+  for (const a of accs) {
+    if (a.mesh || !a.pos.length || !a.parent || a.cx === undefined) continue;
+    const P = a.parent;
+    if (P.__G === undefined) { const k = plainKey(P.mat); P.__G = k ? plainGroup(P.mergeGroup || "world", k, P.mat) : null; }
+    const G = P.__G || P;
+    const k = Math.floor(a.cx / HL2) * 4096 + Math.floor(a.cz / HL2);
+    let byG = blocks.get(G);
+    if (!byG) blocks.set(G, (byG = new Map()));
+    let list = byG.get(k);
+    if (!list) byG.set(k, (list = []));
+    list.push(a);
+  }
+  for (const [G, byG] of blocks) for (const list of byG.values()) if (list.length > 1 || G.isSyn) flushBlock(list, G);
   for (const a of accs) {
     if (a.mesh || !a.pos.length) continue;
     const mesh = new BABYLON.Mesh(a.name, scene);
@@ -760,7 +978,7 @@ export function staticInstance(tpl, x, y, z, ry = 0, scale = 1, rx = 0, rz = 0) 
   }
   const k = tpl.uniqueId * 1e7 + Math.floor(x / CHUNK) * 4096 + Math.floor(z / CHUNK);
   let b = staticBuckets.get(k);
-  if (!b) staticBuckets.set(k, (b = { tpl, m: [], s: 0 }));
+  if (!b) staticBuckets.set(k, (b = { tpl, m: [], s: 0, cx: Math.floor(x / CHUNK), cz: Math.floor(z / CHUNK) }));
   b.s = Math.max(b.s, Math.abs(sx), Math.abs(sy), Math.abs(sz));
   const M = BABYLON.Matrix.Compose(
     new BABYLON.Vector3(sx, sy, sz),
@@ -770,32 +988,103 @@ export function staticInstance(tpl, x, y, z, ry = 0, scale = 1, rx = 0, rz = 0) 
   b.m.push(M);
   return null;
 }
+// A template of several plain colours (a tree: trunk and leaves; a water
+// tower; a phone box) is drawn in one go too, like the merged accumulators:
+// its parts' colours go into its vertices (VcDiffuse). Else each chunk of
+// them was a draw call per colour. null: not a template this applies to.
+function thinPlainPlan(tpl) {
+  const mm = tpl.material;
+  if (!mm || !mm.subMaterials || tpl.subMeshes.length < 2 || glowIncluded().includes(tpl.uniqueId)) return null;
+  let key = null;
+  for (const sm of tpl.subMeshes) {
+    const k = plainKey(mm.subMaterials[sm.materialIndex]);
+    if (!k || (key && k !== key)) return null;
+    key = k;
+  }
+  const n = tpl.getTotalVertices(), col = new Float32Array(n * 4), spec = new Float32Array(n), ranges = [];
+  for (const sm of tpl.subMeshes) {
+    const m = mm.subMaterials[sm.materialIndex], c = m.diffuseColor;
+    for (let v = sm.verticesStart; v < sm.verticesStart + sm.verticesCount; v++) { col[v * 4] = c.r; col[v * 4 + 1] = c.g; col[v * 4 + 2] = c.b; col[v * 4 + 3] = 1; spec[v] = m.specularColor.g; }
+    ranges.push([m, sm.verticesStart, sm.verticesCount]);
+  }
+  return { G: plainGroup("thin", key, mm.subMaterials[tpl.subMeshes[0].materialIndex]), col, spec, ranges, n, ni: tpl.getTotalIndices() };
+}
+function thinMesh(tpl, buf, s, name) {
+  // (its size for distance culling: one copy's, not the whole chunk's)
+  const tplSize = 2 * tpl.getBoundingInfo().boundingSphere.radius * s;
+  const mesh = tpl.clone(name, null, true, false);
+  // own geometry: the instance matrices live in vertex buffers on the
+  // geometry, so chunks sharing the template's would overwrite each other
+  mesh.makeGeometryUnique();
+  if (tpl.__plain === undefined) { refreshNoMerge(); tpl.__plain = thinPlainPlan(tpl); }
+  const P = tpl.__plain;
+  if (P) {
+    mesh.setVerticesData(BABYLON.VertexBuffer.ColorKind, P.col, true, 4);
+    mesh.setVerticesData("plainSpec", P.spec, false, 1);
+    mesh.hasVertexAlpha = false;
+    mesh.subMeshes = [];
+    new BABYLON.SubMesh(0, 0, P.n, 0, P.ni, mesh);
+    mesh.material = P.G.mat;
+    for (const [m, vs, vc] of P.ranges) followPlain(m, mesh, vs, vc);
+  }
+  mesh.setEnabled(true);
+  mesh.position.setAll(0);
+  mesh.rotation.setAll(0);
+  mesh.scaling.setAll(1);
+  mesh.thinInstanceSetBuffer("matrix", buf, 16, true);
+  mesh.thinInstanceRefreshBoundingInfo(false);
+  mesh.isPickable = false;
+  mesh.freezeWorldMatrix();
+  mesh.__size = tplSize;
+  if (glowIncluded().includes(tpl.uniqueId)) glow.addIncludedOnlyMesh(mesh);
+  let list = staticByTpl.get(tpl);
+  if (!list) staticByTpl.set(tpl, (list = []));
+  list.push(mesh);
+  if (mesh.material && mesh.material.forceCompilation) mesh.material.forceCompilation(mesh);
+  return mesh;
+}
 export function flushStatic() {
   staticOn = false;
-  for (const { tpl, m, s } of staticBuckets.values()) {
-    // (its size for distance culling: one copy's, not the whole chunk's)
-    const tplSize = 2 * tpl.getBoundingInfo().boundingSphere.radius * s;
-    const mesh = tpl.clone(tpl.name + "_thin", null, true, false);
-    // own geometry: the instance matrices live in vertex buffers on the
-    // geometry, so chunks sharing the template's would overwrite each other
-    mesh.makeGeometryUnique();
-    mesh.setEnabled(true);
-    mesh.position.setAll(0);
-    mesh.rotation.setAll(0);
-    mesh.scaling.setAll(1);
+  const made = [];
+  for (const { tpl, m, s, cx, cz } of staticBuckets.values()) {
     const buf = new Float32Array(m.length * 16);
     m.forEach((M, i) => M.copyToArray(buf, i * 16));
-    mesh.thinInstanceSetBuffer("matrix", buf, 16, true);
-    mesh.thinInstanceRefreshBoundingInfo(false);
-    mesh.isPickable = false;
-    mesh.freezeWorldMatrix();
-    mesh.__size = tplSize;
-    if (glowIncluded().includes(tpl.uniqueId)) glow.addIncludedOnlyMesh(mesh);
-    let list = staticByTpl.get(tpl);
-    if (!list) staticByTpl.set(tpl, (list = []));
-    list.push(mesh);
-    if (mesh.material && mesh.material.forceCompilation) mesh.material.forceCompilation(mesh);
+    made.push({ tpl, s, cx, cz, buf, mesh: thinMesh(tpl, buf, s, tpl.name + "_thin") });
   }
+  // Far-off chunks in blocks, as with the accumulators (flushBlock): one
+  // more thin-instance mesh per quarter (HL×HL chunks) and per block
+  // (HL2×HL2) of a template's chunks, with all their copies. The culler
+  // (getActiveMeshCandidates) draws the block's mesh past HL2_FAR, else a
+  // quarter's past HL_FAR, else the chunks'. (Only the matrices are copied.)
+  const group = (n, role) => {
+    const g = new Map();
+    for (const e of made) {
+      const k = e.tpl.uniqueId * 1e7 + Math.floor(e.cx / n) * 4096 + Math.floor(e.cz / n);
+      let l = g.get(k);
+      if (!l) g.set(k, (l = []));
+      l.push(e);
+    }
+    for (const l of g.values()) {
+      const o = { box: boxUnion(l.map((e) => boxOf(e.mesh.getBoundingInfo()))), mesh: null, f: -1, v: false };
+      if (l.length > 1) {
+        const buf = new Float32Array(l.reduce((a, e) => a + e.buf.length, 0));
+        let at = 0;
+        for (const e of l) { buf.set(e.buf, at); at += e.buf.length; }
+        o.mesh = thinMesh(l[0].tpl, buf, Math.max(...l.map((e) => e.s)), l[0].tpl.name + (role === 1 ? "_thinQ" : "_thinB"));
+        o.mesh.__hrole = role;
+        if (role === 1) o.mesh.__hq = o;
+        else o.mesh.__hs = o;
+        o.kids = l;
+      }
+      for (const e of l) {
+        e.mesh.__hrole = 0;
+        if (role === 1) { e.mesh.__hq = o; e.q = o; }
+        else { e.mesh.__hs = o; if (e.q && e.q.mesh) e.q.mesh.__hs = o; }
+      }
+    }
+  };
+  group(HL, 1);
+  group(HL2, 2);
   staticBuckets.clear();
   for (const f of staticHooks) f();
 }
@@ -869,6 +1158,22 @@ export function setDetailLevel(k) {
   let size = new Float32Array(0);       // ... and the size of their biggest piece (m; Infinity: never size-culled)
   const cand = { data: [], length: 0 };
   let sinceBuild = 0, gen = 0;
+  // A static mesh culled for distance can't come back before the camera has
+  // moved (or the fog drawn back) by its margin: skip[i] = how far the camera
+  // must have travelled (travel) before it's looked at again. Most of the
+  // world is out past the fog at any moment; this way it costs nothing.
+  let skip = new Float64Array(0), travel = 0, lastCx = NaN, lastCy = 0, lastCz = 0, lastFog = Infinity, lastDK = NaN, lastDM = NaN;
+  let dynFrame = 0, glowSet = new Set();
+  // is a block / quarter (its xz box) further than D from the camera? (once a frame)
+  const hlFar = (o, D, frame, cx, cz) => {
+    if (o.f !== frame) {
+      const b = o.box, dx = Math.max(b[0] - cx, 0, cx - b[2]), dz = Math.max(b[1] - cz, 0, cz - b[3]);
+      o.f = frame;
+      o.v = dx * dx + dz * dz > D * D;
+    }
+    return o.v;
+  };
+  const DYN_RECHECK = 8;
   // Things switching on, appearing or going away all update the list in
   // place (a full rebuild each time — every web shot's puffs, every person
   // switching detail level as you fly over town — was a steady run of small
@@ -914,15 +1219,18 @@ export function setDetailLevel(k) {
       }
       sph = new Float32Array(stat.length * 4);
       size = new Float32Array(stat.length);
+      skip = new Float64Array(stat.length);
       // lights: glowing, or unlit and not dimmed at night (flat unlit
       // surfaces — roads, lane lines, lawns — are in flatMats: they dim)
       const glowing = new Set(glowIncluded()), dimmed = new Set(flatMats.map((f) => f.m));
+      glowSet = glowing;
       stat.forEach((m, i) => {
         const b = m.getBoundingInfo().boundingSphere;
         sph[i * 4] = b.centerWorld.x; sph[i * 4 + 1] = b.centerWorld.y; sph[i * 4 + 2] = b.centerWorld.z; sph[i * 4 + 3] = b.radiusWorld;
         const mat = m.material;
         const s = m.__size > 0 ? m.__size : m.hasThinInstances ? Infinity : 2 * b.radiusWorld;
         size[i] = glowing.has(m.uniqueId) || (mat && mat.disableLighting && !dimmed.has(mat)) ? s * LIGHT_K : s;
+        m.__lk = size[i] > s ? LIGHT_K : 1;
       });
     }
     const planes = this.frustumPlanes, out = cand.data;
@@ -933,14 +1241,69 @@ export function setDetailLevel(k) {
     // how far away a 1 m piece is DETAIL_PX pixels tall (follows zoom and resolution)
     const detailK = cam && cam.fov > 0 ? this.getEngine().getRenderHeight() / (2 * Math.tan(cam.fov / 2) * DETAIL_PX) : Infinity;
     out.length = 0;
-    for (let i = 0; i < dyn.length; i++) out.push(dyn[i]);
+    if (cam) {
+      if (lastCx === lastCx) travel += Math.hypot(cx - lastCx, cy - lastCy, cz - lastCz);
+      lastCx = cx; lastCy = cy; lastCz = cz;
+      if (fogEnd > lastFog) travel += fogEnd - lastFog;
+      lastFog = fogEnd;
+      if (detailK !== lastDK || DETAIL_MIN !== lastDM) { skip.fill(0); lastDK = detailK; lastDM = DETAIL_MIN; }
+    }
+    // Moving things (people, cars, animals, trains, pods) are culled by
+    // distance too, with the same rule as the static ones: past the fog, or
+    // too small to see. Ones drawn last frame are tested against the bounding
+    // sphere Babylon worked out then; ones culled are only looked at again
+    // every DYN_RECHECK frames (their world matrix isn't kept up to date
+    // while hidden, so it's worked out here then): far off they move a few
+    // metres in that time, deep in the fog.
+    const frame = ++dynFrame, canCull = cam && planes && (fogEnd < Infinity || detailK < Infinity);
+    for (let i = 0; i < dyn.length; i++) {
+      const m = dyn[i];
+      if (!m.isEnabled()) continue;                     // (switched off since the last tidy-up)
+      if (!canCull || m.__dnc === gen) { out.push(m); continue; }
+      if (m.__dnc !== -gen - 1) {                       // first look this build: can it be culled?
+        const mat = m.material;
+        if (m.alwaysSelectAsActiveMesh || m.hasThinInstances || m.infiniteDistance || m.applyFog === false || !m.getBoundingInfo ||
+            (mat && mat.fogEnabled === false) || m.renderingGroupId > 1) { m.__dnc = gen; out.push(m); continue; }
+        m.__dnc = -gen - 1;
+        m.__dlk = mat && (mat.disableLighting || glowSet.has(m.uniqueId) || (mat.emissiveColor && mat.emissiveColor.r + mat.emissiveColor.g + mat.emissiveColor.b > 0.6)) ? LIGHT_K : 1;
+        // past its last LOD level nothing is drawn (a parked car past
+        // LOD_FAR): still a world matrix, a LOD pick and a frustum test a
+        // frame each, for hundreds of them — cull it here instead
+        m.__dnull = Infinity;
+        const src = m.sourceMesh || m, lv = !src.useLODScreenCoverage && src.getLODLevels ? src.getLODLevels() : null;
+        if (lv && lv.length) {
+          let top = lv[0];
+          for (const l of lv) if (l.distanceOrScreenCoverage > top.distanceOrScreenCoverage) top = l;
+          if (!top.mesh) m.__dnull = top.distanceOrScreenCoverage;
+        }
+      }
+      if (m.__dskip > frame) continue;
+      if (m.__dskip !== 0) m.computeWorldMatrix(true);   // new, or was hidden: bring it up to date
+      const b = m.getBoundingInfo().boundingSphere, c = b.centerWorld, r = b.radiusWorld;
+      const far = Math.min(fogEnd + r, Math.max(DETAIL_MIN, 2 * r * m.__dlk * detailK) + r, m.__dnull);
+      const dx = c.x - cx, dy = c.y - cy, dz = c.z - cz;
+      if (dx * dx + dy * dy + dz * dz > far * far) { m.__dskip = frame + DYN_RECHECK - ((m.uniqueId & 3)); continue; }
+      m.__dskip = 0;
+      out.push(m);
+    }
     for (let i = 0; i < stat.length; i++) {
+      if (skip[i] > travel) continue;
       const m = stat[i];
       if (!m.isWorldMatrixFrozen) { dirty = true; out.push(m); continue; }   // unfrozen since: re-sort next frame
+      if (m.__hrole !== undefined) {   // a thin-instance chunk, quarter or block (flushStatic)
+        const S = m.__hs, sFar = S && S.mesh ? hlFar(S, HL2_FAR, frame, cx, cz) : false;
+        if (m.__hrole === 2) { if (!sFar) continue; }
+        else {
+          if (sFar) continue;
+          const q = m.__hq, qFar = q && q.mesh ? hlFar(q, HL_FAR, frame, cx, cz) : false;
+          if (m.__hrole === 1 ? !qFar : qFar) continue;
+        }
+      } else if (m.__hrole > 0) continue;
       if (planes) {
         const x = sph[i * 4], y = sph[i * 4 + 1], z = sph[i * 4 + 2], r = sph[i * 4 + 3];
         const far = Math.min(fogEnd, Math.max(DETAIL_MIN, size[i] * detailK)) + r;
-        if ((x - cx) * (x - cx) + (y - cy) * (y - cy) + (z - cz) * (z - cz) > far * far) continue;
+        const d2 = (x - cx) * (x - cx) + (y - cy) * (y - cy) + (z - cz) * (z - cz);
+        if (d2 > far * far) { skip[i] = travel + Math.sqrt(d2) - far; continue; }
         let inside = true;
         for (let k = 0; k < 6; k++) {
           const p = planes[k], n = p.normal;
@@ -951,7 +1314,36 @@ export function setDetailLevel(k) {
       out.push(m);
     }
     cand.length = out.length;
+    hlCam = cam; hlFog = fogEnd; hlDetail = detailK;
     return cand;
+  };
+  // A block mesh (see flushBlock): the whole block in one draw once it's far,
+  // else each quarter in one draw once that's far, else its chunks — each
+  // culled by distance, size and the frustum as above.
+  let hlCam = null, hlFog = Infinity, hlDetail = Infinity;
+  const sub0 = scene.getActiveSubMeshCandidates;
+  scene.getActiveSubMeshCandidates = function (mesh) {
+    const quads = mesh.__q;
+    if (!quads || !hlCam) return sub0.call(this, mesh);
+    const P = hlCam.globalPosition, cx = P.x, cy = P.y, cz = P.z, out = mesh.__pick, planes = this.frustumPlanes;
+    const lk = mesh.__lk || 1;
+    out.length = 0;
+    const d2 = (b) => { const dx = Math.max(b[0] - cx, 0, cx - b[2]), dz = Math.max(b[1] - cz, 0, cz - b[3]); return dx * dx + dz * dz; };
+    const take = (sm) => {
+      const s = sm.getBoundingInfo().boundingSphere, c = s.centerWorld, r = s.radiusWorld;
+      const far = Math.min(hlFog, Math.max(DETAIL_MIN, sm.__feat * lk * hlDetail)) + r;
+      const ex = c.x - cx, ey = c.y - cy, ez = c.z - cz;
+      if (ex * ex + ey * ey + ez * ez > far * far) return;
+      if (planes) for (let k = 0; k < 6; k++) { const p = planes[k], n = p.normal; if (n.x * c.x + n.y * c.y + n.z * c.z + p.d <= -r) return; }
+      out.data[out.length++] = sm;
+    };
+    if (d2(mesh.__box) > HL2_FAR * HL2_FAR) { take(mesh.__all); return out; }
+    for (let i = 0; i < quads.length; i++) {
+      const q = quads[i];
+      if (d2(q.box) > HL_FAR * HL_FAR) take(q.sm);
+      else for (let j = 0; j < q.kids.length; j++) take(q.kids[j]);
+    }
+    return out;
   };
 }
 
@@ -1013,7 +1405,7 @@ function freezable(m) {
   for (const f of ["diffuseFresnelParameters", "opacityFresnelParameters", "reflectionFresnelParameters", "refractionFresnelParameters", "emissiveFresnelParameters"])
     if (m[f] && m[f].isEnabled) return false;
   // (every StandardMaterial carries Babylon's detail-map plugin, off: only one in use counts)
-  if (m.pluginManager && m.pluginManager._plugins && m.pluginManager._plugins.some((p) => p.isEnabled)) return false;
+  if (m.pluginManager && m.pluginManager._plugins && m.pluginManager._plugins.some((p) => p.isEnabled && !(p instanceof VcDiffuse))) return false;
   return true;
 }
 function manage(m) {
@@ -1083,9 +1475,9 @@ export const frozenCount = () => [fzList.filter((f) => f.frozen).length, fzList.
       ambR = a.r; ambG = a.g; ambB = a.b;
       thawAllMaterials();
     }
-    // (half the list each frame: a change reaches the screen a frame later at most)
-    const dt = 2 * Math.min(0.1, engine.getDeltaTime() / 1000);
-    for (let i = renderN & 1; i < fzList.length; i += 2) {
+    // (a quarter of the list each frame: a change reaches the screen 3 frames later at most)
+    const dt = 4 * Math.min(0.1, engine.getDeltaTime() / 1000);
+    for (let i = renderN & 3; i < fzList.length; i += 4) {
       const f = fzList[i], snap = f.snap;
       const n = readMat(f.m, fzScratch);
       let same = n === f.n;

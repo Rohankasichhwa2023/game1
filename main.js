@@ -81,6 +81,7 @@ import {
   atExit,
   WORLD_MASK,
   INSIDE_MASK,
+  SEWER_MASK,
   BOTH_MASK,
   RENDER_SHIFT,
 } from "./interiors.js";
@@ -162,6 +163,10 @@ function scare(x, z, r) {
 }
 import { TERRAIN_BOX } from "./terrain.js";
 import { buildBridges, seaAt, deckAt, landSdf, onBridge } from "./water.js";
+import { buildUnderwater, updateUnderwater, underwaterNow, seabedH, waterDepth, breathe, SURF_Y } from "./underwater.js";
+import { setUnderSky } from "./waterMat.js";
+import { planSewers, buildSewers, setSewerShown, setSewerSky, updateSewers, sewerFloor, sewerHere, manholeNear, ladderNear, sewerDebug, sewerPoint, sewerChamber, sewerSound, shafts as sewerShafts } from "./sewers.js";
+import { buildSeaLife, updateSeaLife } from "./sealife.js";
 import {
   buildCoast,
   buildBridgeStructures,
@@ -192,6 +197,9 @@ import {
   driveVehicle,
   knockTraffic,
   trafficHooks,
+  dropTraffic,
+  prewarmRiders,
+  prewarmWrecks,
 } from "./vehicles.js";
 import {
   spawnPeds,
@@ -450,6 +458,9 @@ for (const q of landmarks.ktmSquares || [])
 if (landmarks.ktmDurbar)
   addTerrainFlat(landmarks.ktmDurbar.x, landmarks.ktmDurbar.z, 46, 75);
 for (const q of landmarks.hillSquares || []) addTerrainFlat(q.x, q.z, q.r + 4, 45); // (the hill town's)
+// the sewers: their routes and depths (sewers.js), off the road network (once
+// the ground's final: the manholes sit on it)
+planSewers();
 
 // The old start point in the middle of Saint-Clair: no longer where you spawn,
 // but still the reference for which Midtown towers get interiors and where the
@@ -580,7 +591,10 @@ mapBuildings.push(...buildSwayambhu().map);
 // islands: sea, beaches, bridges, and jetties with boats round the bay
 await loadStep(73, "The sea and the islands");
 buildCoast();
+buildUnderwater(); // (the sea floor, light shafts, bubbles: only drawn while you're under)
+buildSeaLife(); // (kelp, coral, fish, sharks, dolphins, a whale)
 buildBridgeStructures();
+buildSewers(); // (the brick sewers and the Cistern: only drawn while you're down in them)
 // Saint-Clair airport, on its island off Saint-Clair's west shore (planes.js)
 buildAirport();
 mapBuildings.push(...airportMap);
@@ -590,6 +604,7 @@ const MOORINGS = buildDocks([
   { x: -150, z: 470 }, // Midtown's north-west corner
 ]);
 await loadStep(80, "Putting it all together");
+for (const b of bulbMats) b.m.__noMerge = true; // (lit at night: kept apart from the plain-colour merge, engine.js)
 flushAccs();
 flushStatic();
 initKathmanduCulling();
@@ -607,6 +622,8 @@ spawnBoats(MOORINGS);
 spawnPlanes();
 spawnTraffic();
 spawnPatrols(); // (police cars and bikes in the traffic: police.js)
+prewarmRiders([["scooter", ["#141414", "#262626", "#1b1b1b", "#c08462"]]]); // (every rider a bike can get, incl. events.js's bag snatcher)
+prewarmWrecks(); // (and every model's burnt wreck)
 await loadStep(91, "People");
 spawnPeds(3000);
 spawnPlazaCrowd(landmarks.times); // Broadway plaza's crowd (its own cheap, instanced system)
@@ -1385,6 +1402,7 @@ function applyTimeOfDay() {
   sky = lerpC(sky, SUNSET, warmth * 0.75 * (0.35 + 0.65 * f));
   scene.clearColor = new BABYLON.Color4(sky.r, sky.g, sky.b, 1);
   scene.fogColor = sky;
+  setUnderSky(sky); // (what shows through the surface from under the water)
   // (state.viewK < 1: perf.js has pulled the view in to hold the frame rate)
   const vk = state.viewK ?? 1;
   scene.fogStart = (90 + 230 * f) * vk;
@@ -1450,6 +1468,8 @@ function applyTimeOfDay() {
   // in full daylight it was the biggest GPU cost for very little to see
   glow.isEnabled = lit > 0.02;
   if (inClub()) clubLight(); // (inside a club: its own light, not the sky's)
+  setSewerSky(f); // (what comes down through the grates)
+  if (home && home.sewer) sewerLight();
   document.body.classList.toggle("night", state.night);
 
   const hh = Math.floor(tod),
@@ -1535,7 +1555,8 @@ window.addEventListener("keydown", (e) => {
   }
   // Full map (M) — while it is open the game ignores movement keys.
   if (e.code === "KeyM" && !e.repeat) {
-    toggleBigMap();
+    if (home && home.sewer && !bigMapOpen) toast("No map down here<small>Find your own way — listen for the street through the grates</small>", 2200);
+    else toggleBigMap();
     return;
   }
   if (bigMapOpen) {
@@ -1759,7 +1780,7 @@ let pushX = 0,
   vehicle = null;
 
 // height of the player above the bare ground (not counting roofs etc.)
-const aboveGround = () => pos.y - terrainH(pos.x, pos.z);
+const aboveGround = () => pos.y - (sewerFloor(pos.x, pos.z, pos.y + 0.5) ?? terrainH(pos.x, pos.z));
 function supportHeight(x, z, y) {
   // the ground itself (hilly in Kathmandu), or a bridge deck if you're up on it
   let best = groundAt(x, z, y);
@@ -3412,6 +3433,18 @@ let swimming = false,
   swimMove = 0,
   swimPhase = 0,
   lastSplashAt = 0;
+// Diving: Space out in deep water takes you under (see updateDive).
+let diving = false,
+  breath = 1, // 1 = full lungs … 0 = out of air (AIR_TIME seconds of it)
+  divePitch = 0, // the body tipped head down (+) / up (−) the way you're swimming
+  diveArmed = false, // (Space has been let go since the dive: now it means "up")
+  bubbleT = 0,
+  strokeT = 0,
+  drownT = 0,
+  spaceHold = false; // (Space still down from the dive / surfacing: ignored until it's let go)
+const diveVel = new V3(0, 0, 0);
+const AIR_TIME = 45,
+  DIVE_SINK = 1.0; // (the hips sit this far up the body from its feet)
 let stepF = 1, // stepping forward (1) … back (-1), and right (1) … left (-1), of where we face
   stepR = 0,
   stepSlow = false; // squared up to something (aiming, blocking, fighting): side steps
@@ -3680,6 +3713,10 @@ function updatePlayer(dt) {
     swimming = false;
     return;
   }
+  if (diving) {
+    updateDive(dt);
+    if (diving) return;
+  }
   const wasSwimming = swimming;
   swimming = !home && onGround && pos.y < 0.3 && inWater(pos.x, pos.z);
   if (swimming) {
@@ -3896,7 +3933,13 @@ function updatePlayer(dt) {
     onGround && len > 0 && running && !swimming,
   );
 
-  if (onGround && keys.Space && !downed && !meleeLocked()) {
+  if (!keys.Space) spaceHold = false;
+  if (onGround && keys.Space && !spaceHold && !downed && !meleeLocked()) {
+    // out in deep water: under you go (by a wall or a jetty: up onto it)
+    if (swimming && diveSpot()) {
+      startDive();
+      return;
+    }
     vy = swimming ? 6.8 : 7.2;
     onGround = false;
   }
@@ -3933,7 +3976,7 @@ function updatePlayer(dt) {
     const ddx = pos.x - t.vx,
       ddz = pos.z - t.vz,
       d = Math.hypot(ddx, ddz);
-    if (d < 2.6 && d > 0.01 && aboveGround() < 1.5) {
+    if (d < 2.6 && d > 0.01 && aboveGround() < 1.5 && Math.abs(t.box.minY - pos.y) < 2.5) {
       pos.x += (ddx / d) * (2.6 - d);
       pos.z += (ddz / d) * (2.6 - d);
     }
@@ -4199,7 +4242,7 @@ function syncHero(dt, snapAim = false) {
   s.swimming = swimming && !s.busy;
   s.swimMove = swimMove;
   s.swimRate = keys.ShiftLeft || keys.ShiftRight ? 1.4 : 1;
-  s.sink = pos.y - player.position.y;
+  s.sink = diving ? DIVE_SINK : pos.y - player.position.y; // (diving: the body's tipped over, measure along it)
   s.air = wallClimb ? 0 : airT;
   s.vy = wallClimb ? 0 : vy;
   s.move = moveAmt;
@@ -4318,6 +4361,251 @@ function poseSwim(dt, moving, sprint) {
   legR.hip.rotation.x = -kick;
   legL.knee.rotation.x = 0.25 + Math.max(0, kick);
   legR.knee.rotation.x = 0.25 + Math.max(0, -kick);
+}
+
+// ---------------------------------------------------------------- diving
+// Out in water deeper than you are tall, Space takes you under. Then you swim
+// where you look (W / S, A / D to the side), Space up, C down, Shift faster;
+// let go and you drift slowly up. You've 45 s of air (less, sprinting): it
+// refills as soon as your head's out. Run out and the water starts to hurt;
+// stay down and you drown. Swim up to the surface, or into the shallows, and
+// you're swimming on top again.
+const airWrap = document.createElement("div");
+airWrap.style.cssText =
+  "position:fixed;left:34px;bottom:346px;width:230px;height:7px;background:rgba(0,0,0,.55);border-radius:4px;overflow:hidden;z-index:15;pointer-events:none;opacity:0;transition:opacity .4s;box-shadow:0 1px 6px rgba(0,0,0,.4)";
+const airBar = document.createElement("div");
+airBar.style.cssText = "height:100%;width:100%;background:#5cc8f0";
+airWrap.appendChild(airBar);
+const airLabel = document.createElement("div");
+airLabel.textContent = "AIR";
+airLabel.style.cssText =
+  "position:fixed;left:34px;bottom:356px;font:700 10px/1 system-ui,sans-serif;letter-spacing:.12em;color:#bfe9ff;text-shadow:0 1px 3px rgba(0,0,0,.7);z-index:15;pointer-events:none;opacity:0;transition:opacity .4s";
+document.body.appendChild(airWrap);
+document.body.appendChild(airLabel);
+let airShown = -1;
+function updateAirHud() {
+  const show = diving || breath < 0.999;
+  const o = show && !home && !realm ? "1" : "0";
+  if (airWrap.style.opacity !== o) airWrap.style.opacity = airLabel.style.opacity = o;
+  const v = Math.round(breath * 200) / 2;
+  if (v !== airShown) {
+    airShown = v;
+    airBar.style.width = v + "%";
+    airBar.style.background = v > 30 ? "#5cc8f0" : v > 12 ? "#e0b13a" : "#d8423a";
+  }
+}
+// Deep enough here to dive, and not right by something to climb out onto?
+function diveSpot() {
+  if (realm || home || vehicle || wallClimb) return false;
+  if (waterDepth(pos.x, pos.z) < 2.2) return false;
+  const ax = pos.x + Math.sin(facing) * 0.9,
+    az = pos.z + Math.cos(facing) * 0.9;
+  return supportHeight(ax, az, 1.2) <= pos.y + 0.25;
+}
+function startDive() {
+  diving = true;
+  diveArmed = false;
+  swimming = true;
+  onGround = true;
+  vy = 0;
+  pos.y = SURF_Y - 0.7;
+  // head first: down and on the way you were facing
+  diveVel.set(Math.sin(facing) * 1.4, -2.6, Math.cos(facing) * 1.4);
+  divePitch = 0.9;
+  bubbleT = 0.4;
+  sfx.splash(5);
+  breathe(pos.x, pos.y + 0.3, pos.z, true);
+}
+// surfaced: back to swimming on top (or a teleport / a fade took you away)
+function endDive(surfaced) {
+  diving = false;
+  divePitch = 0;
+  player.rotation.x = 0;
+  diveVel.set(0, 0, 0);
+  if (surfaced) {
+    spaceHold = true;
+    pos.y = 0; // (the water's surface: what you swim on — not the bridge deck over you)
+    if (breath < 0.6) sfx.bubbles(true); // (a gasp for air)
+  }
+}
+// how far you look up (−) or down (+) for swimming (the third-person camera
+// looks a little down at rest: that much is level)
+function diveLook() {
+  const p = fpActive() ? pitch : (pitch - 0.15) * 1.3;
+  const dz = fpActive() ? 0.05 : 0.12;
+  return clamp(Math.sign(p) * Math.max(0, Math.abs(p) - dz), -1.35, 1.35);
+}
+const _divePos = new V3();
+function updateDive(dt) {
+  // out of the water some other way (a teleport, a cutscene, a respawn)
+  if (home || realm || vehicle || pos.y > 0.2 || !inWater(pos.x, pos.z)) {
+    endDive(false);
+    return;
+  }
+  swimming = true;
+  onGround = true;
+  vy = 0;
+  airVel.x = airVel.z = 0;
+  aiming = firing = false;
+  aimTimer = 0;
+  gun.setEnabled(false);
+  blob.setEnabled(false);
+  if (!keys.Space) diveArmed = true;
+  // which way you want to go
+  const lp = diveLook(),
+    cl = Math.cos(lp),
+    sl = Math.sin(lp);
+  const fx = Math.sin(yaw) * cl,
+    fy = -sl,
+    fz = Math.cos(yaw) * cl,
+    rx = Math.cos(yaw),
+    rz = -Math.sin(yaw);
+  let wx = 0,
+    wy = 0,
+    wz = 0;
+  if (downTimer <= 0) {
+    if (keys.KeyW || keys.ArrowUp) (wx += fx), (wy += fy), (wz += fz);
+    if (keys.KeyS || keys.ArrowDown) (wx -= fx), (wy -= fy), (wz -= fz);
+    if (keys.KeyD || keys.ArrowRight) (wx += rx), (wz += rz);
+    if (keys.KeyA || keys.ArrowLeft) (wx -= rx), (wz -= rz);
+    if (keys.Space && diveArmed) wy += 1;
+    if (keys.KeyC) wy -= 1;
+  }
+  const wl = Math.hypot(wx, wy, wz),
+    fast = keys.ShiftLeft || keys.ShiftRight,
+    spd = fast ? 4.4 : 2.7;
+  let tx = 0,
+    ty = 0.22, // (left alone, you float slowly up)
+    tz = 0;
+  if (wl > 0.01) {
+    tx = (wx / wl) * spd;
+    ty = (wy / wl) * spd;
+    tz = (wz / wl) * spd;
+  }
+  const k = 1 - Math.exp(-dt * (wl > 0.01 ? 2.4 : 1.3)); // (the water holds you back)
+  diveVel.x += (tx - diveVel.x) * k;
+  diveVel.y += (ty - diveVel.y) * k;
+  diveVel.z += (tz - diveVel.z) * k;
+  // across: never through a pier, never up onto land
+  const ox = pos.x,
+    oz = pos.z,
+    mx = diveVel.x * dt,
+    mz = diveVel.z * dt,
+    n = Math.max(1, Math.ceil(Math.hypot(mx, mz) / 0.15));
+  for (let i = 0; i < n; i++) {
+    pos.x += mx / n;
+    pos.z += mz / n;
+    _divePos.set(pos.x, pos.y - 0.55, pos.z);
+    collideHoriz(_divePos);
+    pos.x = _divePos.x;
+    pos.z = _divePos.z;
+  }
+  if (!inWater(pos.x, pos.z)) {
+    pos.x = ox;
+    pos.z = oz;
+    diveVel.x = diveVel.z = 0;
+  }
+  clampToWorld();
+  // up and down: not into the sea floor; at the top, out you come
+  pos.y += diveVel.y * dt;
+  const bed = seabedH(pos.x, pos.z) + 0.45;
+  if (pos.y < bed) {
+    pos.y = bed;
+    if (diveVel.y < 0) diveVel.y = 0;
+  }
+  if (pos.y > SURF_Y - 0.45 && diveVel.y > -0.2) {
+    endDive(true);
+    return;
+  }
+  // air
+  const moving = Math.hypot(diveVel.x, diveVel.y, diveVel.z) > 0.6;
+  breath = Math.max(0, breath - (dt / AIR_TIME) * (fast && wl > 0.01 ? 1.6 : 1));
+  const head = { x: pos.x + Math.sin(facing) * Math.cos(divePitch) * 0.55, y: pos.y + 0.35, z: pos.z + Math.cos(facing) * Math.cos(divePitch) * 0.55 };
+  if ((bubbleT -= dt) <= 0) {
+    bubbleT = 2.4 + Math.random() * 1.8;
+    breathe(head.x, head.y, head.z);
+    sfx.bubbles();
+  }
+  if (moving && (strokeT -= dt) <= 0) {
+    strokeT = fast ? 0.75 : 1.1;
+    sfx.strokeUnder(fast);
+  }
+  if (breath <= 0) {
+    if ((drownT += dt) > 1) {
+      drownT = 0;
+      breathe(head.x, head.y, head.z, true);
+      sfx.bubbles(true);
+      if (playerHP <= 12) die("YOU DROWNED");
+      else hurtPlayer(12);
+    }
+  } else drownT = 0;
+  poseDive(dt, moving, fast);
+}
+// The body: the swimming stroke laid along the way you're going (head down
+// diving, head up surfacing), or upright treading water when you stop. It's
+// turned about the hips, which stay where you are.
+function poseDive(dt, moving, fast) {
+  const hs = Math.hypot(diveVel.x, diveVel.z);
+  if (hs > 0.3) facing += angDiff(Math.atan2(diveVel.x, diveVel.z), facing) * Math.min(1, dt * 5);
+  const want = moving ? clamp(-Math.atan2(diveVel.y, Math.max(hs, 0.05)), -1.25, 1.25) : 0;
+  divePitch += (want - divePitch) * Math.min(1, dt * 3);
+  const k = Math.min(1, dt * 5);
+  swimMove += ((moving ? 1 : 0) - swimMove) * k;
+  swimPhase += dt * (moving ? (fast ? 7 : 5) : 1.6);
+  const off = DIVE_SINK + 0.05 - 0.27 * (1 - swimMove), // (treading, the hips hang lower)
+    sp = Math.sin(divePitch),
+    bob = moving ? 0 : Math.sin(performance.now() / 600) * 0.05;
+  player.position.set(
+    pos.x - sp * Math.sin(facing) * off,
+    pos.y - Math.cos(divePitch) * off + bob,
+    pos.z - sp * Math.cos(facing) * off,
+  );
+  player.rotation.set(divePitch, facing, 0);
+  body.position.y = 0;
+  airT = 0;
+  landT = 0;
+  visY = null;
+}
+// A shark's bite (sealife.js): it hurts, knocks you back, and it swims off.
+function sharkBite(n, sx, sz) {
+  const dx = pos.x - sx,
+    dz = pos.z - sz,
+    d = Math.hypot(dx, dz) || 1;
+  sfx.sharkBite();
+  breathe(pos.x, pos.y + 0.3, pos.z, true);
+  diveVel.x += (dx / d) * 3;
+  diveVel.z += (dz / d) * 3;
+  shake = Math.max(shake, 0.35);
+  toast("SHARK!<small>It's had a taste and swum off — keep clear of them, or get out of the water</small>", 2800);
+  if (playerHP <= n) die("TAKEN BY A SHARK");
+  else hurtPlayer(n, dx / d, dz / d);
+}
+// Once a frame: is the camera under the sea? Then the world is the sea's
+// (fog, colours, the floor, the light coming down); back up, the sky's again.
+const _toSun = new V3();
+let uwWas = false;
+function updateUnderwaterView(dt) {
+  const c = camera.position;
+  const city = !home && !realm;
+  const on = city && c.y < SURF_Y && seaAt(c.x, c.z);
+  const light = clamp((hemi.intensity - 0.3) / 0.48, 0, 1);
+  _toSun.copyFrom(sun.direction).scaleInPlace(-1).normalize();
+  updateUnderwater(dt, camera, on, light, _toSun);
+  if (uwWas && !on && !realm && !home) applyTimeOfDay();
+  updateSeaLife(dt, camera.position, {
+    city: !home && !realm,
+    under: on,
+    light,
+    player: pos,
+    diving,
+    bite: sharkBite,
+    sound: sfx.seaSound,
+  });
+  uwWas = on;
+  sfx.setUnderwater(on ? 1 : 0);
+  // air back as soon as your head's out
+  if (!diving && breath < 1) breath = Math.min(1, breath + dt * 0.3);
+  updateAirHud();
 }
 
 // ---------------------------------------------------------------- vehicles
@@ -4850,7 +5138,7 @@ function nearestUsable() {
   }
   for (const t of traffic) {
     const d = Math.hypot(t.vx - pos.x, t.vz - pos.z);
-    if (d < t.spec.hd + 1.6 && d < bestD && aboveGround() < 2) {
+    if (d < t.spec.hd + 1.6 && d < bestD && aboveGround() < 2 && Math.abs(t.box.minY - pos.y) < 2.5) {
       best = t;
       bestD = d;
     }
@@ -7183,7 +7471,7 @@ function updateFirstPersonCamera(dt) {
     sp = Math.hypot(hs, v.y);
   const airborne = !home && (!!swing || !!zip || !onGround);
   let eye = 1.66;
-  if (swimming) eye = 0.55;
+  if (swimming) eye = diving ? 0.3 : 0.55;
   if (downTimer > 0) eye = 0.35;
   eye -= landT * 0.32; // landing crouch
   fpEye += (eye - fpEye) * (1 - Math.exp(-dt * 10));
@@ -7192,6 +7480,7 @@ function updateFirstPersonCamera(dt) {
   const bob =
     airborne || swimming ? 0 : Math.abs(Math.cos(walkPhase)) * 0.04 * moveAmt;
   camera.position.set(pos.x, footY + fpEye + bob + meleeEyeY(), pos.z);
+  if (diving) camera.position.y = Math.min(camera.position.y, SURF_Y - 0.45); // (eyes under the water — and under the far sea's plane, nature.js, at −0.3)
   camTarget.copyFrom(camera.position);
   // keep the chase camera's state in step, so V back out blends smoothly
   camBase.copyFrom(camera.position);
@@ -7459,6 +7748,10 @@ function updateCamera(dt) {
     dist = 2.8;
     side = 0.85;
     h = 1.72;
+  } else if (diving) {
+    // under water: level with the body (it's lying along the way you swim)
+    h = 0.35;
+    side = 0.55;
   }
   const v = playerVel(),
     hs = Math.hypot(v.x, v.z),
@@ -7735,14 +8028,17 @@ function updateCamera(dt) {
   // keep clear of the ground under (and around) the camera, but ease the
   // lift in and out — following every bump of a hillside made the view judder
   const want = camTarget.y + dy * dd;
+  // (under water: the sea floor; down in a sewer: its floor)
+  const tunCam = diving ? null : sewerFloor(camTarget.x, camTarget.z, camTarget.y);
+  const gH = diving ? seabedH : tunCam !== null ? (x, z) => sewerFloor(x, z, camTarget.y) ?? tunCam : landH;
   const gnd = Math.max(
-    landH(cwx, cwz),
-    landH(cwx + 1.5, cwz),
-    landH(cwx - 1.5, cwz),
-    landH(cwx, cwz + 1.5),
-    landH(cwx, cwz - 1.5),
+    gH(cwx, cwz),
+    gH(cwx + 1.5, cwz),
+    gH(cwx - 1.5, cwz),
+    gH(cwx, cwz + 1.5),
+    gH(cwx, cwz - 1.5),
   );
-  const liftT = Math.max(0, gnd + 0.9 - want);
+  const liftT = Math.max(0, gnd + (diving ? 0.6 : 0.9) - want);
   camLift +=
     (liftT - camLift) * (1 - Math.exp(-dt * (liftT > camLift ? 9 : 3)));
   camWant.set(cwx, want + camLift, cwz);
@@ -7851,9 +8147,16 @@ function updateCamera(dt) {
     camOcc = Math.min(camOcc, d);
   }
   {
-    const gy =
-      landH(camera.position.x, camera.position.z) + (realm ? 0.6 : 0.15); // last-resort only
+    const gy = diving
+      ? seabedH(camera.position.x, camera.position.z) + 0.3
+      : tunCam !== null
+        ? (sewerFloor(camera.position.x, camera.position.z, camTarget.y) ?? tunCam) + 0.3
+        : landH(camera.position.x, camera.position.z) + (realm ? 0.6 : 0.15); // last-resort only
     if (camera.position.y < gy) camera.position.y = gy;
+    // diving, the camera stays under with you (from above, the surface hides
+    // everything below it)
+    // (and under the far sea's plane too: nature.js has it at −0.3)
+    if (diving && camera.position.y > SURF_Y - 0.45) camera.position.y = SURF_Y - 0.45;
   }
   // remember where the camera sits before the shake is added, so next frame
   // follows on from there (not from a shaken position)
@@ -8116,7 +8419,7 @@ function updateSound(dt) {
       }
     }
   }
-  const swim = swimming && !vehicle && !swing && !zip ? swimMove : rowing; // -1 = not in the water
+  const swim = swimming && !diving && !vehicle && !swing && !zip ? swimMove : rowing; // -1 = not in the water (or under it)
   sfx.update(dt, {
     vehicle: veh,
     windSpeed,
@@ -8124,6 +8427,7 @@ function updateSound(dt) {
     horn: !!(veh && keys.KeyH),
     night: state.night,
     inside: !!home || realm,
+    sewer: home && home.sewer ? sewerSound(pos.x, pos.z, pos.y) : null,
     traffic: traf,
     swim,
     party: home || realm ? null : partyAudio(),
@@ -8147,7 +8451,9 @@ function updateHud(dt) {
   let loc = home
     ? home.academy
       ? `Hogwarts Academy · ${home.label}`
-      : home.club
+      : home.sewer
+        ? sewerLoc()
+        : home.club
         ? `${home.label} · Scarlet Row`
         : `${home.typeLabel || home.label} · No. ${home.no}`
     : "";
@@ -8196,8 +8502,10 @@ function updateHud(dt) {
     loc = `On a broom · ${Math.round(r.speed * 3.6)} km/h · ${r.onGround ? "hovering" : Math.round(r.agl).toLocaleString() + " m above the ground"}`;
   }
   if (!loc && !vehicle && aboveGround() > 8 && onGround) loc = "Rooftop";
-  if (!loc && !vehicle && swimming)
-    loc = "Swimming · <kbd>Space</kbd> climb out";
+  if (!loc && !vehicle && diving)
+    loc = `Diving · <kbd>W</kbd> where you look · <kbd>Space</kbd> up · <kbd>C</kbd> down · ${Math.round(-pos.y)} m deep`;
+  else if (!loc && !vehicle && swimming)
+    loc = diveSpot() ? "Swimming · <kbd>Space</kbd> dive" : "Swimming · <kbd>Space</kbd> climb out";
   setHud("loc", locEl, loc);
   setHud(
     "speed",
@@ -8248,7 +8556,11 @@ function updateHud(dt) {
   else if (home)
     pr = home.academy
       ? academy.prompt()
-      : home.club
+      : home.sewer
+        ? ladderNear(pos.x, pos.y, pos.z)
+          ? "<kbd>E</kbd> Climb up the ladder"
+          : ""
+        : home.club
         ? clubPrompt(pos.x, pos.z)
         : atExit(pos.x, pos.z)
           ? "<kbd>E</kbd> Leave"
@@ -8294,8 +8606,9 @@ function updateHud(dt) {
     const u = nearestUsable(),
       hm = onGround ? nearestHome(pos.x, pos.z, pos.y) : null;
     if (alleyPrompt()) pr = alleyPrompt(); // (a gun on you comes first)
+    else if (!realm && onGround && !swing && manholeNear(pos.x, pos.y, pos.z)) pr = "<kbd>E</kbd> Climb down into the sewer";
     else if (u)
-      pr = `<kbd>E</kbd> ${u.e ? "Take the " + u.spec.name : u.spec.label}`;
+      pr = `<kbd>E</kbd> ${traffic.includes(u) ? "Take the " + u.spec.name : u.spec.label}`;
     else if (talkPrompt()) pr = talkPrompt();
     else if (nearAcademyDoors()) pr = "Walk through the great doors to enter <b>Hogwarts Academy</b>";
     else if (jobPrompt()) pr = jobPrompt();
@@ -8373,7 +8686,7 @@ function realmObjective() {
 }
 const MINI = 230; // its size on the page (px); it's drawn sharper on sharper screens
 function drawMinimap() {
-  mm.style.display = home ? "none" : "";
+  mm.style.display = home ? "none" : ""; // (and none down in the sewers: you find your own way)
   if (home) return;
   {
     const v = playerVel();
@@ -8701,7 +9014,7 @@ function drawMinimap() {
 // (navigate.js works out the route, navhud.js shows the arrow and the marker)
 initRoads(edges, (x, z) => !seaAt(x, z));
 // where you are on the map (inside a home — built far off the map — its front door)
-const mapSpot = () => (home ? { x: home.tx, z: home.tz } : pos);
+const mapSpot = () => (home && !home.sewer ? { x: home.tx, z: home.tz } : pos);
 const navState = {
   x: 0,
   z: 0,
@@ -8962,6 +9275,44 @@ window.__city = {
   get onGround() {
     return onGround;
   },
+  // (for tests: diving)
+  get diving() {
+    return diving;
+  },
+  get breath() {
+    return breath;
+  },
+  setPitch: (p) => (pitch = p),
+  setBreath: (b) => (breath = b),
+  get hp() {
+    return playerHP;
+  },
+  // (for tests: the sewers — down one at a point along a route, s m from its
+  // start, u to the right; or by the manhole at a route's start / end)
+  sewers: sewerDebug,
+  sewerAt: (id, s, u = 0) => {
+    const p = sewerPoint(id, s, u);
+    if (!p) return null;
+    if (!home) sewerSwitch(true);
+    pos.set(p.x, p.y + 0.05, p.z);
+    yaw = facing = p.h;
+    camera.position.set(pos.x, pos.y + 1.8, pos.z);
+    updateCamera(1);
+    return p;
+  },
+  manholes: () => sewerShafts.map((sh) => ({ route: sh.route.id, town: sh.name, x: sh.x, z: sh.z, top: sh.top, y: sh.y })),
+  sewerChamberAt: (i) => {
+    const c = sewerChamber(i);
+    if (!c) return null;
+    if (!home) sewerSwitch(true);
+    pos.set(c.x + 1.5, c.y + 0.05, c.z + 1.5);
+    camera.position.set(pos.x, pos.y + 1.8, pos.z);
+    updateCamera(1);
+    return c;
+  },
+  get pitch() {
+    return pitch;
+  },
 };
 yaw = START.yaw; // look out over the bay
 {
@@ -9087,6 +9438,68 @@ function clubTransition(entering, v) {
       }),
     );
   }, 380);
+}
+
+// ---------------------------------------------------------------- the sewers
+// Down a manhole (sewers.js), the sewer runs like a home: `home` is SEWER (so
+// the city sleeps, the police lose you, the street goes quiet, the camera
+// stays close), but it's where it is in the world — nothing is shifted for the
+// draw. There's no map down here (the minimap hides, M won't open it): it's a
+// maze. Only what's on SEWER_MASK is drawn, in the sewer's own light.
+const SEWER = { sewer: true, label: "Sewer", tx: 0, tz: 0 };
+function sewerSwitch(on) {
+  home = on ? SEWER : null;
+  camera.layerMask = on ? SEWER_MASK : WORLD_MASK;
+  setSewerShown(on);
+  applyTimeOfDay(); // (the sewer's light, or the sky's back)
+}
+// down the shaft at manhole sh (entering), or up its ladder
+function sewerTransition(entering, sh) {
+  if (homeBusy) return;
+  homeBusy = true;
+  sfx.door();
+  for (const k in keys) keys[k] = false;
+  firing = false;
+  aiming = false;
+  fadeEl.classList.add("on");
+  setTimeout(() => {
+    sewerSwitch(entering);
+    const at = entering ? sh.bot : sh.out;
+    pos.set(at.x, at.y + 0.02, at.z);
+    vy = 0;
+    onGround = true;
+    airVel.x = airVel.z = 0;
+    yaw = facing = sh.yaw;
+    camera.position.set(pos.x, pos.y + 1.8, pos.z);
+    updateCamera(1);
+    if (entering)
+      toast(`${sh.name.toUpperCase()}<small>No map down here — it's a maze · <kbd>E</kbd> at a ladder to climb out</small>`, 3400);
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        fadeEl.classList.remove("on");
+        homeBusy = false;
+      }),
+    );
+  }, 420);
+}
+// the light down here: the lamps' warm glow on you, the dark beyond them
+const SEWER_DARK = new C3(0.012, 0.01, 0.008);
+function sewerLight() {
+  hemi.intensity = 0.46;
+  hemi.diffuse = new C3(1, 0.8, 0.56);
+  hemi.groundColor = new C3(0.2, 0.15, 0.1);
+  sun.intensity = 0.03;
+  scene.fogColor = SEWER_DARK.clone();
+  scene.fogStart = 5;
+  scene.fogEnd = 44;
+  scene.clearColor = new BABYLON.Color4(SEWER_DARK.r, SEWER_DARK.g, SEWER_DARK.b, 1);
+  glow.isEnabled = true;
+  glow.intensity = 0.55;
+}
+function sewerLoc() {
+  const w = sewerHere(pos.x, pos.z, pos.y);
+  if (!w) return "The sewers";
+  return `${w.name} · ${w.depth} m ${w.sea ? "under the sea" : "down"}`;
 }
 
 // ---------------------------------------------------------------- Hogwarts Academy
@@ -9594,6 +10007,8 @@ function die(msg = "YOU WERE TAKEN DOWN") {
     player.setEnabled(true); // (hidden in a plane crash)
     blob.setEnabled(true);
     gun.setEnabled(weapon === "gun");
+    if (diving) endDive(false);
+    breath = 1;
     pos.set(r.x, terrainH(r.x, r.z) + 0.05, r.z);
     if (r.yaw !== undefined) yaw = facing = r.yaw;
     vy = 0;
@@ -9830,7 +10245,10 @@ engine.runRenderLoop(() => {
     if (homeBusy) {
       /* mid-fade */
     } else if (home) {
-      if (home.academy) academy.interact();
+      if (home.sewer) {
+        const sh = ladderNear(pos.x, pos.y, pos.z);
+        if (sh) sewerTransition(false, sh);
+      } else if (home.academy) academy.interact();
       else if (home.club) {
         if (clubInteract(pos.x, pos.z) === "leave") clubTransition(false);
       } else if (atExit(pos.x, pos.z)) homeTransition(false);
@@ -9844,10 +10262,13 @@ engine.runRenderLoop(() => {
       else exitVehicle(true);
     } else if (alleyInteract()) {
       /* handed it over to the mugger */
-    } else if (downTimer <= 0) {
+    } else if (!realm && downTimer <= 0 && !diving && onGround && !swing && manholeNear(pos.x, pos.y, pos.z)) {
+      sewerTransition(true, manholeNear(pos.x, pos.y, pos.z));
+    } else if (downTimer <= 0 && !diving) {
       const u = nearestUsable();
-      if (u && u.e) crime(u.police ? "jackCop" : "jack");
-      if (u) enterVehicle(u.e ? stealTraffic(u) : u);
+      const jack = u && traffic.includes(u);
+      if (jack) crime(u.police ? "jackCop" : "jack");
+      if (u) enterVehicle(jack ? stealTraffic(u) : u);
       else if (onGround && !swing) {
         const sd = scarletDoor(pos); // (a club's door comes before a flat's)
         if (jobInteract()) {
@@ -9867,7 +10288,7 @@ engine.runRenderLoop(() => {
   }
   if (meleeQueued) {
     meleeQueued = false;
-    meleeAttack();
+    if (!diving) meleeAttack();
   }
   if (counterQueued) {
     counterQueued = false;
@@ -9878,11 +10299,11 @@ engine.runRenderLoop(() => {
   updateHealth(dt);
   if (swingQueued) {
     swingQueued = false;
-    if (!vehicle && !homeBusy) startSwing();
+    if (!vehicle && !homeBusy && !diving) startSwing();
   }
   if (zipQueued) {
     zipQueued = false;
-    if (!vehicle && !homeBusy) startZip();
+    if (!vehicle && !homeBusy && !diving) startZip();
   }
 
   // up the pass north of Swayambhu → the Himalayas; down the trail from base camp → home
@@ -9948,6 +10369,7 @@ engine.runRenderLoop(() => {
     syncHero(dt); // (riding a bike / boat)
   }
   if (home && home.academy) academy.update(dt); // (its flames, people, puzzles)
+  if (home && home.sewer) updateSewers(dt, pos, panOf); // (the water flowing, the dust in the light, the rats)
   if (home && home.club) {
     updateClub(dt); // (its lights, its crowd)
     if (!state.night && !homeBusy) {
@@ -10007,6 +10429,7 @@ engine.runRenderLoop(() => {
   updateWebTargets(dt);
   updateTimeOfDay(dt);
   updateSky(dt);
+  updateUnderwaterView(dt);
   updateHimalaya(dt, camera, realm === "him");
   // the isles (their land, sea, sky and weather), and the sea mist on the way there
   updateIsleCrossing(realm === "isle" ? updateIsles(dt, camera) : 0);
@@ -10051,7 +10474,7 @@ engine.runRenderLoop(() => {
   // the map covers everything: no need to draw the world behind it (so it's smooth to use)
   if (bigMapOpen) {
     /* nothing to see */
-  } else if (home) home.academy ? academy.render(renderIndoors) : renderIndoors();
+  } else if (home) home.academy ? academy.render(renderIndoors) : home.sewer ? scene.render() : renderIndoors();
   else scene.render();
   perfEnd(homeBusy);
 });

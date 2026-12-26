@@ -1,7 +1,8 @@
 // events.js — things that happen in the city between missions.
 //
+// (Switched off: ORDER below is empty, so none of these starts by itself now.)
 // Every minute or so (while you're in the city, not wanted, not in a fight)
-// something kicks off near you, and you have about a minute to help:
+// something kicked off near you, and you have about a minute to help:
 //   • a purse snatcher on a scooter: stop them (ram, shoot, or catch up and
 //     tackle them off it), pick up the bag, take it back to its owner;
 //   • a car chase coming past: a getaway car with the police behind it — ram
@@ -50,8 +51,10 @@ export function addCash(n) {
 let ev = null; // { kind, title, time, stage, ... }
 const left = []; // what an event leaves behind: cleared once you're away / not looking
 let nextIn = 22; // seconds until the next one (the first comes soon)
-const ORDER = ["snatch", "stuck", "chase", "fire"];
-let orderN = Math.floor(Math.random() * ORDER.length);
+// (none of them comes along by itself any more: they crowded the screen. The
+// code stays, for __events.start(kind) and in case any comes back.)
+const ORDER = [];
+let orderN = 0;
 const KINDS = { snatch: startSnatch, chase: startChase, stuck: startStuck, fire: startFire };
 
 // Start one now (the console / tests: __events.start("fire")); true if it began.

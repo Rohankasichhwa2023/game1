@@ -1866,6 +1866,12 @@ initTouch({
       zipHeld = on;
     }
   },
+  // the phone's steering wheel: how far it's turned (−1 … 1), or null when it's
+  // not out; the cars read it in place of A / D (vehicles.js steerWheel)
+  steer(x) {
+    if (x === null) delete keys.__steer;
+    else keys.__steer = x;
+  },
   mode: () => ({
     playing: !document.getElementById("loading") && !bigMapOpen && !playerDead,
     veh: vehicle ? vehicle.kind : null,

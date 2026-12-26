@@ -3,13 +3,14 @@
 // On a touch screen (or with ?touch=1; ?touch=0 turns it off) the page gets the
 // class "touch" and an overlay of controls:
 //
-//   left thumb   a stick that appears where you put it down: walk / drive / fly
-//                (pushed right out: sprint, on foot; in a plane it's the
-//                yoke: pull down to lift the nose, sideways to bank)
+//   left thumb   a stick that appears where you put it down: walk / ride / fly
+//                (pushed right out: sprint, on foot). Driving it's something
+//                else: a steering wheel to turn (a car, a boat), ◀ ▶ (a bike),
+//                ▲ ▼ ◀ ▶ (a plane: nose up / down, bank)
 //   right thumb  drag anywhere to look round; buttons by the thumb that change
 //                with what you're doing (on foot: the tool in your hand, aim /
-//                zip / block, jump, use, switch tool; in a car: boost, horn,
-//                brake; in a plane: thrust + / −, brake, boost; on a horse,
+//                zip / block, jump, use, switch tool; driving: the gas and
+//                brake pedals, boost, horn; in a plane: thrust + / −, brake, boost; on a horse,
 //                broom or dragon, in the water: what those need), and small
 //                ones up top: the map, the first-person view, the sound, the
 //                time of day, and ⋯ for the rest (fight style, storm, the
@@ -90,9 +91,12 @@ html.touch kbd.tk + kbd.tk { margin-left: 4px; }
 /* (over the mission card and the other corner panels â€” a short screen puts
    them under the thumb buttons â€” but under conversations, choices and menus) */
 #touchUI { position: fixed; inset: 0; z-index: 21; pointer-events: none; display: none; }
-/* a short screen (a phone with the browser's bars showing): the mission card
-   keeps its title and objective, not the longer note under them */
-@media (max-height: 480px) { html.touch #missionHud .md { display: none; } }
+/* the mission card, small: just what to do now; a tap opens it (the mission's
+   name and the note under it), another closes it */
+html.touch #missionHud { width: auto; max-width: 300px; padding: 7px 12px 8px; pointer-events: auto; }
+html.touch:not(.mcOpen) #missionHud :is(.mt, .md, .ms) { display: none; }
+html.touch:not(.mcOpen) #missionHud .mo { margin-top: 0; font-size: 15px; }
+html.touch:not(.mcOpen) #missionHud .mo::after { content: " ▾"; opacity: .55; font-size: 12px; }
 html.touch.playing #touchUI { display: block; }
 #touchUI .tb { position: absolute; display: flex; align-items: center; justify-content: center; border-radius: 50%;
   background: rgba(20, 22, 26, .42); border: 2px solid rgba(255, 255, 255, .55); color: #fff; font: 700 15px/1.1 "Segoe UI", system-ui, sans-serif;
@@ -102,7 +106,10 @@ html.touch.playing #touchUI { display: block; }
 #touchUI .tb.hide { display: none; }
 #touchUI .tb.long { font-size: 13px; }
 #touchUI .tb.gun { font-size: 12px; white-space: pre-line; line-height: 1.15; }
-#touchUI .sm { width: 42px; height: 42px; font-size: 17px; top: calc(var(--hudZ) * 316px); }
+/* the small buttons: a column down the left edge (what sat there — the name,
+   the cash, the corner map and the chip beside it — moves over to make room) */
+#touchUI .sm { width: 42px; height: 42px; font-size: 17px; }
+html.touch :is(#title, #cashHud, #minimap, #navChip, #meleeHud) { margin-left: calc(50px / var(--hudZ)); }
 #tStick { position: absolute; width: 132px; height: 132px; margin: -66px 0 0 -66px; border-radius: 50%; display: none;
   background: rgba(20, 22, 26, .25); border: 2px solid rgba(255, 255, 255, .45); pointer-events: none; }
 #tStick i { position: absolute; left: 50%; top: 50%; width: 56px; height: 56px; margin: -28px 0 0 -28px; border-radius: 50%;
@@ -112,7 +119,35 @@ html.touch.playing #touchUI { display: block; }
   font: 700 11px "Segoe UI", system-ui, sans-serif; text-shadow: 0 1px 2px #000; }
 #tStick.yoke::before { content: "nose down"; top: -18px; }
 #tStick.yoke::after { content: "nose up"; bottom: -18px; }
-#tMenu { position: absolute; top: calc(var(--hudZ) * 316px + 50px); left: calc(16px + env(safe-area-inset-left)); display: none; flex-direction: column;
+/* driving: on the left a steering wheel (a car, a boat), ◀ ▶ (a bike) or
+   ▲ ▼ ◀ ▶ (a plane), as big as the room under the small buttons allows */
+#touchUI { --padS: min(160px, calc(100vh - var(--hudZ) * 300px - 24px)); }
+@supports (height: 100dvh) { #touchUI { --padS: min(160px, calc(100dvh - var(--hudZ) * 300px - 24px)); } }
+#tWheel { position: absolute; left: calc(60px + env(safe-area-inset-left)); bottom: calc(12px + env(safe-area-inset-bottom));
+  width: var(--padS); height: var(--padS); display: none; pointer-events: auto; touch-action: none; }
+#tWheel svg { display: block; width: 100%; height: 100%; transition: transform .22s ease-out; filter: drop-shadow(0 2px 5px rgba(0, 0, 0, .55)); }
+#tWheel.held svg { transition: none; }
+#touchUI.wheel #tWheel { display: block; }
+#tArrows { position: absolute; left: calc(60px + env(safe-area-inset-left)); bottom: calc(12px + env(safe-area-inset-bottom));
+  width: var(--padS); height: var(--padS); display: none; pointer-events: none; }
+#touchUI.arrows #tArrows, #touchUI.pad #tArrows { display: block; }
+#tArrows .tb { border-radius: 16px; font-size: 22px; width: 36%; height: 36%; }
+#touchUI.pad #ta-U { left: 32%; top: 0; }
+#touchUI.pad #ta-D { left: 32%; bottom: 0; }
+#touchUI.pad #ta-L { left: 0; top: 32%; }
+#touchUI.pad #ta-R { right: 0; top: 32%; }
+#touchUI.arrows #tArrows { width: 200px; height: 90px; }
+#touchUI.arrows :is(#ta-U, #ta-D) { display: none; }
+#touchUI.arrows #ta-L { left: 0; bottom: 0; width: 90px; height: 90px; font-size: 30px; }
+#touchUI.arrows #ta-R { left: 108px; bottom: 0; width: 90px; height: 90px; font-size: 30px; }
+/* ... and on the right the pedals: gas (tall), brake; boost and the horn beside them */
+#touchUI.drive :is(#tb-fire, #tb-jump) { border-radius: 16px;
+  background: repeating-linear-gradient(0deg, rgba(255, 255, 255, .1) 0 4px, transparent 4px 13px), rgba(20, 22, 26, .5); }
+#touchUI.drive #tb-fire { right: calc(20px + env(safe-area-inset-right)) !important; bottom: calc(16px + env(safe-area-inset-bottom)) !important; width: 76px !important; height: 128px !important; }
+#touchUI.drive #tb-jump { right: calc(108px + env(safe-area-inset-right)) !important; bottom: calc(16px + env(safe-area-inset-bottom)) !important; width: 80px !important; height: 92px !important; }
+#touchUI.drive #tb-alt { right: calc(200px + env(safe-area-inset-right)) !important; bottom: calc(16px + env(safe-area-inset-bottom)) !important; width: 58px !important; height: 58px !important; }
+#touchUI.drive #tb-tool { right: calc(204px + env(safe-area-inset-right)) !important; bottom: calc(84px + env(safe-area-inset-bottom)) !important; width: 50px !important; height: 50px !important; }
+#tMenu { position: absolute; top: calc(8px + env(safe-area-inset-top)); left: calc(60px + env(safe-area-inset-left)); max-height: calc(100% - 16px); overflow-y: auto; display: none; flex-direction: column;
   min-width: 210px; padding: 6px; border-radius: 12px; background: rgba(16, 18, 22, .88); border: 1px solid rgba(255, 255, 255, .25); pointer-events: auto; }
 #tMenu.show { display: flex; }
 #tMenu button { all: unset; display: flex; justify-content: space-between; gap: 14px; padding: 11px 12px; border-radius: 8px; color: #fff;
@@ -168,8 +203,9 @@ const MENU = [
 // "fire" / "alt" (main.js's left and right mouse buttons).
 function acts(m) {
   const v = m.veh;
+  // (the pedals: Brake held once you've stopped backs up; Boost is the gas, harder)
   if (v === "car" || v === "bike" || v === "boat")
-    return { fire: ["Boost", "ShiftLeft"], alt: ["Horn", "KeyH"], jump: ["Brake", "Space"], tool: null };
+    return { fire: ["Gas", "KeyW"], alt: ["Boost", "ShiftLeft+KeyW"], jump: ["Brake", "KeyS"], tool: ["Horn", "KeyH"] };
   if (v === "plane") return { fire: ["Thrust +", "KeyW"], alt: ["Thrust −", "KeyS"], jump: ["Brake", "Space"], tool: m.jet ? ["Boost", "ShiftLeft"] : null };
   if (v === "horse") return { fire: ["Gallop", "ShiftLeft"], alt: ["Neigh", "KeyH"], jump: ["Jump", "Space"], tool: null };
   if (v === "broom") return { fire: null, alt: ["Down", "KeyC"], jump: ["Up", "Space"], tool: null };
@@ -186,7 +222,18 @@ function acts(m) {
   };
 }
 
-let api = null, ui = null, stickEl = null, menuEl = null, helpEl = null, btn = {};
+let api = null, ui = null, stickEl = null, menuEl = null, helpEl = null, wheelEl = null, btn = {};
+// the left-hand control while driving: "wheel" (a car, a boat), "arrows" (a
+// bike: ◀ ▶), "pad" (a plane: ▲ ▼ ◀ ▶), or null (the stick)
+const driveOf = (v) => (v === "car" || v === "boat" ? "wheel" : v === "bike" ? "arrows" : v === "plane" ? "pad" : null);
+let drive = null;
+const ARROWS = [["U", "▲", "ArrowUp"], ["D", "▼", "ArrowDown"], ["L", "◀", "ArrowLeft"], ["R", "▶", "ArrowRight"]];
+const WHEEL_SVG = `<svg viewBox="-50 -50 100 100" aria-hidden="true">
+<circle r="42" fill="none" stroke="rgba(20,22,26,.78)" stroke-width="12"/>
+<circle r="42" fill="none" stroke="rgba(255,255,255,.6)" stroke-width="2.5"/>
+<path d="M-37 5 L-11 2 M11 2 L37 5 M0 13 L0 37" stroke="rgba(20,22,26,.85)" stroke-width="10" stroke-linecap="round"/>
+<circle r="13" fill="rgba(20,22,26,.88)" stroke="rgba(255,255,255,.55)" stroke-width="2"/>
+<rect x="-4.5" y="-49" width="9" height="13" rx="2" fill="#ffd24a"/></svg>`;
 // (main.js answers once it's all set up: until then, nothing is "playing")
 const IDLE = { playing: false, veh: null, weapon: "gun", aiming: false, swim: null, jet: false };
 function mode() {
@@ -212,6 +259,7 @@ export function initTouch(a) {
   for (const [id, label, r, b, s] of BIG) {
     const el = document.createElement("div");
     el.className = id === "gun" ? "tb gun" : "tb";
+    el.id = "tb-" + id;
     el.textContent = label;
     Object.assign(el.style, { width: s + "px", height: s + "px", right: `calc(${r}px + env(safe-area-inset-right))`, bottom: `calc(${b}px + env(safe-area-inset-bottom))` });
     ui.appendChild(el);
@@ -221,10 +269,26 @@ export function initTouch(a) {
     const el = document.createElement("div");
     el.className = "tb sm";
     el.textContent = label;
-    Object.assign(el.style, { left: `calc(${16 + i * 50}px + env(safe-area-inset-left))` });
+    Object.assign(el.style, { left: "calc(8px + env(safe-area-inset-left))", top: `calc(${10 + i * 48}px + env(safe-area-inset-top))` });
     ui.appendChild(el);
     btn[id] = el;
   });
+  // driving: the wheel, and the arrows
+  wheelEl = document.createElement("div");
+  wheelEl.id = "tWheel";
+  wheelEl.innerHTML = WHEEL_SVG;
+  ui.appendChild(wheelEl);
+  const arrows = document.createElement("div");
+  arrows.id = "tArrows";
+  for (const [id, label] of ARROWS) {
+    const el = document.createElement("div");
+    el.className = "tb arr";
+    el.id = "ta-" + id;
+    el.textContent = label;
+    arrows.appendChild(el);
+    btn["a" + id] = el;
+  }
+  ui.appendChild(arrows);
   menuEl = document.createElement("div");
   menuEl.id = "tMenu";
   for (const [label, note, what] of MENU) {
@@ -261,6 +325,10 @@ export function initTouch(a) {
   window.addEventListener("pointercancel", up);
   // taps on keys written on screen (and on the map in the corner)
   document.addEventListener("click", onTapKey, true);
+  // (the mission card: a tap opens it or closes it again)
+  document.addEventListener("click", (e) => {
+    if (e.target.closest && e.target.closest("#missionHud") && !e.target.closest("kbd")) document.documentElement.classList.toggle("mcOpen");
+  });
   window.addEventListener("resize", fit);
   fit();
   // the first touch: whole screen, sideways if the phone lets us
@@ -308,8 +376,14 @@ function down(e) {
     press(id, true, f.act, e.pointerId);
     return;
   }
-  // left part of the screen: the stick; the rest: looking round
-  if (e.clientX < innerWidth * 0.42 && stick.id === null) {
+  if (e.target.closest && e.target.closest("#tWheel")) {
+    fingers.set(e.pointerId, { kind: "wheel" });
+    wheelDown(e);
+    return;
+  }
+  // left part of the screen: the stick (not while driving: the wheel or the
+  // arrows are there instead); the rest: looking round
+  if (e.clientX < innerWidth * 0.42 && stick.id === null && !drive) {
     stick.id = e.pointerId;
     stick.x0 = stick.x = e.clientX;
     stick.y0 = stick.y = e.clientY;
@@ -332,6 +406,7 @@ function move(e) {
     steer();
     return;
   }
+  if (f.kind === "wheel") return void wheelMove(e);
   // looking (and aiming while a finger holds the tool or aim button)
   if (f.kind === "look" || f.act === "fire" || f.act === "alt") {
     api.look(e.clientX - f.x, e.clientY - f.y);
@@ -349,7 +424,65 @@ function up(e) {
     stick.x = stick.x0;
     stick.y = stick.y0;
     steer();
-  } else if (f.kind !== "look") press(f.kind, false, f.act, e.pointerId);
+  } else if (f.kind === "wheel") wheelUp();
+  else if (f.kind !== "look") press(f.kind, false, f.act, e.pointerId);
+}
+// The steering wheel: turned by a thumb going round it (from wherever it took
+// hold), up to WHEEL_MAX either way; let go and it springs back. How far it's
+// turned goes straight to the car (api.steer, −1 … 1), not as A / D.
+const WHEEL_MAX = 2.3; // (about 130° each way)
+const wheel = { a: 0, prev: 0 };
+function wheelAt(e) {
+  const r = wheelEl.getBoundingClientRect(), x = e.clientX - (r.left + r.width / 2), y = e.clientY - (r.top + r.height / 2);
+  return { a: Math.atan2(y, x), d: Math.hypot(x, y) };
+}
+function wheelDown(e) {
+  wheel.prev = wheelAt(e).a;
+  wheelEl.classList.add("held");
+}
+function wheelMove(e) {
+  const p = wheelAt(e);
+  // (right by the hub the angle jumps about: wait until the thumb's out on the rim)
+  if (p.d < 14) return void (wheel.prev = p.a);
+  let d = p.a - wheel.prev;
+  if (d > Math.PI) d -= 2 * Math.PI;
+  if (d < -Math.PI) d += 2 * Math.PI;
+  wheel.prev = p.a;
+  wheel.a = Math.max(-WHEEL_MAX, Math.min(WHEEL_MAX, wheel.a + d));
+  wheelShow();
+}
+function wheelUp() {
+  wheel.a = 0;
+  wheelEl.classList.remove("held");
+  wheelShow();
+}
+function wheelShow() {
+  wheelEl.firstChild.style.transform = `rotate(${wheel.a}rad)`;
+  if (api.steer) api.steer(drive === "wheel" ? wheel.a / WHEEL_MAX : null);
+}
+// Getting in or out: the left thumb's control changes (wheel / arrows / stick).
+function setDrive(d) {
+  if (d === drive) return;
+  drive = d;
+  ui.classList.toggle("wheel", d === "wheel");
+  ui.classList.toggle("arrows", d === "arrows");
+  ui.classList.toggle("pad", d === "pad");
+  ui.classList.toggle("drive", d === "wheel" || d === "arrows");
+  // (let go of whatever the left thumb had: the stick's keys, an arrow, the wheel)
+  for (const [pid, f] of fingers) {
+    if (f.kind === "stick" || f.kind === "wheel" || /^a[UDLR]$/.test(f.kind)) {
+      if (/^a[UDLR]$/.test(f.kind)) press(f.kind, false, f.act, pid);
+      fingers.delete(pid);
+    }
+  }
+  if (stick.id !== null) {
+    stick.id = null;
+    stickEl.style.display = "none";
+    stick.x = stick.x0;
+    stick.y = stick.y0;
+    steer();
+  }
+  wheelUp();
 }
 // The stick → W A S D (and Shift pushed right out, on foot). Within 25° of
 // straight ahead it's W alone; between, two keys at once, as on a keyboard.
@@ -381,6 +514,8 @@ function steer() {
 // letting go undoes the same thing even if the buttons changed meanwhile)
 function actOf(id) {
   if (id === "use") return "use";
+  const arrow = ARROWS.find((x) => "a" + x[0] === id);
+  if (arrow) return arrow[2];
   if (id === "gun") return "tap:KeyG";
   const s = SMALL.find((x) => x[0] === id);
   if (s) return s[2];
@@ -396,7 +531,7 @@ function press(id, on, act, who) {
   else if (act === "use") { if (on) tapKey(useKey()); }
   else if (act === "menu") { if (on) menu(!menuEl.classList.contains("show")); }
   else if (act.startsWith("tap:")) { if (on) tapKey(act.slice(4)); }
-  else hold(who, act, on);
+  else for (const c of act.split("+")) hold(who, c, on); // ("ShiftLeft+KeyW": both)
 }
 // "use" presses the key the prompt asks for (E, or T to talk ...)
 const promptEl = document.getElementById("prompt");
@@ -461,8 +596,10 @@ function tick() {
     stickEl.style.display = "none";
     letGoAll();
     menu(false);
+    wheelUp();
     return;
   }
+  setDrive(driveOf(m.veh));
   // (got in or out with a thumb on the stick: it means other keys now)
   if (m.veh !== lastVeh) {
     lastVeh = m.veh;
@@ -516,16 +653,16 @@ const chip = (s) => `<kbd class="tk" data-k="">${s}</kbd>`;
 const REWRITE = [
   // a plane: on the ground, stopped
   [/^<kbd>E<\/kbd> Get out · <kbd>W<\/kbd> throttle up · <kbd>A<\/kbd><kbd>D<\/kbd> steer$/,
-    () => `<kbd>E</kbd> Get out · hold ${chip("Thrust +")} to roll · stick ←→ steers`],
+    () => `<kbd>E</kbd> Get out · hold ${chip("Thrust +")} to roll · ${chip("◀ ▶")} steer`],
   // rolling down the runway
   [/^<kbd>A<\/kbd><kbd>D<\/kbd> steer · <kbd>↑<\/kbd> lift the nose past (\d+) km\/h · <kbd>Space<\/kbd> brakes$/,
-    (_, v) => `Stick ←→ steers · past ${v} km/h pull the stick <b>down</b> to lift the nose · ${chip("Brake")}`],
+    (_, v) => `${chip("◀ ▶")} steer · past ${v} km/h hold ${chip("▲")} to lift the nose · ${chip("Brake")}`],
   // in the air
   [/^<kbd>W<\/kbd><kbd>S<\/kbd> throttle · <kbd>↑<\/kbd><kbd>↓<\/kbd> nose up \/ down · <kbd>A<\/kbd><kbd>D<\/kbd> bank( · <kbd>Shift<\/kbd> afterburner)? · <kbd>E<\/kbd> eject$/,
-    (_, jet) => `${chip("Thrust +")}${chip("Thrust −")} throttle · stick down / up: nose up / down · stick ←→ banks${jet ? ` · ${chip("Boost")} afterburner` : ""} · <kbd>E</kbd> eject`],
+    (_, jet) => `${chip("Thrust +")}${chip("Thrust −")} throttle · ${chip("▲ ▼")} nose up / down · ${chip("◀ ▶")} bank${jet ? ` · ${chip("Boost")} afterburner` : ""} · <kbd>E</kbd> eject`],
   // getting into a plane
   [/^([^<]*)<small><kbd>W<\/kbd>\/<kbd>S<\/kbd> throttle[\s\S]*?past (\d+) km\/h to lift off( · <kbd>Shift<\/kbd> afterburner)?<\/small>$/,
-    (_, name, v, jet) => `${name}<small>${chip("Thrust +")}${chip("Thrust −")} throttle · the stick is the yoke: sideways steers, then banks; pull it <b>down</b> for nose up, push it up for nose down — full thrust down the runway, pull down past ${v} km/h to lift off${jet ? ` · ${chip("Boost")} afterburner` : ""}</small>`],
+    (_, name, v, jet) => `${name}<small>${chip("Thrust +")}${chip("Thrust −")} throttle · ${chip("◀ ▶")} steer, then bank · ${chip("▲ ▼")} nose up / down — full thrust down the runway, hold ${chip("▲")} past ${v} km/h to lift off${jet ? ` · ${chip("Boost")} afterburner` : ""}</small>`],
   // the dragon and the broom
   [/^THE DRAGON<small><kbd>Space<\/kbd>[\s\S]*<\/small>$/,
     () => `THE DRAGON<small>Stick to fly · drag to look round · ${chip("Up")} to flap up, ${chip("Down")} to glide down · ${chip("Fire")} · ${chip("Roar")}</small>`],
@@ -547,9 +684,29 @@ const WORDS = [
 function keyLabel(keys, m) {
   const a = acts(m), v = m.veh, plane = v === "plane", flier = v === "broom" || v === "dragon";
   const slot = (code) => {
-    for (const s of ["fire", "alt", "jump", "tool"]) if (a[s] && a[s][1] === code) return a[s][0];
+    for (const s of ["fire", "alt", "jump", "tool"]) if (a[s] && a[s][1].split("+").includes(code)) return a[s][0];
     return null;
   };
+  // driving: the pedals, and the wheel or the arrows
+  const dr = driveOf(v);
+  if (dr === "wheel" || dr === "arrows") {
+    const turn = dr === "wheel" ? "Wheel" : "◀ ▶";
+    switch (keys.join("+")) {
+      case "W+A+S+D": return "Gas / Brake / " + turn;
+      case "W+S": return "Gas / Brake";
+      case "A+D": case "←+→": case "A": case "D": case "←": case "→": return turn;
+      case "W": case "↑": return "Gas";
+      case "S": case "↓": case "Space": return "Brake";
+    }
+  }
+  if (plane) {
+    switch (keys.join("+")) {
+      case "A+D": case "←+→": case "A": case "D": case "←": case "→": return "◀ ▶";
+      case "↑+↓": return "▲ ▼";
+      case "↑": return "▲";
+      case "↓": return "▼";
+    }
+  }
   switch (keys.join("+")) {
     case "W+A+S+D": return "Stick";
     case "W+S": return plane ? "Thrust ±" : "Stick ↑↓";
@@ -666,8 +823,9 @@ const HELP = `<div class="p"><h2>Controls<button type="button">Close</button></h
 <div><h3>Web shooter</h3><p>Hold <b>Web</b> to swing, let go to fly forward. <b>Zip</b> pulls you to the orange marker. Run into a wall to climb it, <b>Jump</b> to leap off.</p></div>
 <div><h3>Guns</h3><p>The <b>gun button</b> (it shows the gun and what's left in it) goes to the next: pistol, SMG, shotgun, assault rifle, sniper rifle. An empty gun reloads by itself; ⋯ → <b>Reload</b> tops it up. <b>Aim</b> with the sniper rifle looks down its scope.</p></div>
 <div><h3>Fists</h3><p><b>Punch</b> strings combos. Hold <b>Block</b>; tap it when "Counter now" shows. In a fight <b>Jump</b> dodges. ⋯ → <b>Fight style</b>.</p></div>
-<div><h3>Cars, bikes, boats</h3><p>The stick drives. Hold <b>Boost</b>, <b>Horn</b>; <b>Brake</b> (with the stick to one side at speed: drift). <b>Exit</b> gets out.</p></div>
-<div><h3>Planes</h3><p>Hold <b>Thrust +</b> / <b>Thrust −</b> for the throttle. The stick is the yoke: pull it down for nose up, push up for nose down, sideways to bank (on the ground: steer). <b>Brake</b>; <b>Boost</b> in a jet. <b>Exit</b> ejects in the air.</p></div>
+<div><h3>Cars, boats</h3><p>Turn the <b>steering wheel</b> on the left with your thumb; let go and it straightens. On the right: hold <b>Gas</b>, <b>Brake</b> (held once you've stopped, it backs up), <b>Boost</b> for more speed, <b>Horn</b>. <b>Exit</b> gets out.</p></div>
+<div><h3>Bikes</h3><p>Hold <b>◀</b> / <b>▶</b> on the left to steer. <b>Gas</b>, <b>Brake</b>, <b>Boost</b> and <b>Horn</b> as in a car.</p></div>
+<div><h3>Planes</h3><p>Hold <b>Thrust +</b> / <b>Thrust −</b> for the throttle. On the left: <b>▲</b> nose up, <b>▼</b> nose down, <b>◀</b> <b>▶</b> bank (on the ground: steer). <b>Brake</b>; <b>Boost</b> in a jet. <b>Exit</b> ejects in the air.</p></div>
 <div><h3>Horse</h3><p>The stick rides. Hold <b>Gallop</b>; <b>Jump</b>; <b>Neigh</b>.</p></div>
 <div><h3>Broom, dragon</h3><p>The stick flies; drag to look round. <b>Up</b> / <b>Down</b>. On the dragon <b>Fire</b> and <b>Roar</b>.</p></div>
 <div><h3>In the water</h3><p><b>Dive</b> in deep water, <b>Climb</b> out at a bank. Under water: <b>Up</b> / <b>Down</b>, hold <b>Fast</b>; the stick swims where you look.</p></div>

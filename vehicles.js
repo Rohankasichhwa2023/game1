@@ -3387,8 +3387,12 @@ function boatBlocked(v, x, z, h) {
 // Higher = quicker steering.
 const WHEEL_IN_SLOW = 5.5, WHEEL_IN_FAST = 3.8; // full lock in ~0.18 s parked, ~0.26 s at top speed
 const WHEEL_BACK = 6.5;                         // back toward centre (let go / other way): ~0.15 s
+// (keys.__steer: the phone's steering wheel, −1 … 1, when it's out: turned
+// part way, the wheel here goes part way too)
+const keySteer = (keys) =>
+  typeof keys.__steer === "number" ? clamp(keys.__steer, -1, 1) : (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
 function steerWheel(v, keys, dt, speedFrac) {
-  const target = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
+  const target = keySteer(keys);
   let w = v.wheel || 0;
   const back = target === 0 || (w !== 0 && Math.sign(target) !== Math.sign(w));
   const rate = back ? WHEEL_BACK : WHEEL_IN_SLOW + (WHEEL_IN_FAST - WHEEL_IN_SLOW) * clamp(speedFrac, 0, 1);
@@ -3594,7 +3598,7 @@ function separateFromTraffic(v, dt) {
 // Arcade handling. keys: KeyboardEvent.code → bool. Returns impact speed.
 export function driveVehicle(v, dt, keys, enterables, supportHeight) {
   const c = specOf(v);
-  const steer0 = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
+  const s0 = keySteer(keys), steer0 = Math.abs(s0) > 0.25 ? Math.sign(s0) : 0;
   // DRIFT: handbrake (Space) + gas + steering at speed. The back steps out:
   // the body swings round faster than the car changes direction, so it slides
   // sideways (v.travel = the direction it's actually moving). Let go and the

@@ -280,11 +280,14 @@ export function drawCityMap(ctx, m, v, all = false) {
 }
 
 // The whole city as one picture, a pixel per metre (for the minimap).
-export function bakeCityMap(m) {
+// (k < 1: smaller, k pixels a metre — on a phone; drawn into it stays in metres)
+export function bakeCityMap(m, k = 1) {
   const c = document.createElement("canvas");
-  c.width = m.W;
-  c.height = m.H;
-  drawCityMap(c.getContext("2d"), m, { z: 1, x0: 0, y0: 0, x1: m.W, y1: m.H }, true);
+  c.width = k === 1 ? m.W : Math.ceil(m.W * k);
+  c.height = k === 1 ? m.H : Math.ceil(m.H * k);
+  const ctx = c.getContext("2d");
+  if (k !== 1) ctx.setTransform(k, 0, 0, k, 0, 0);
+  drawCityMap(ctx, m, { z: 1, x0: 0, y0: 0, x1: m.W, y1: m.H }, true);
   return c;
 }
 

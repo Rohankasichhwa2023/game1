@@ -22,6 +22,7 @@ import {
   readSkeleton, toModel, place, readClip, prepareClip, eachFrame, importGlb, plainMaterial,
 } from "./hero.js";
 import { NPCS, NPC_CLIPS, boneName, clipFor } from "./heroClips.js";
+import { LITE } from "./engine.js";
 
 // ---------------------------------------------------------------- settings
 // F4 steps through these: how many people get a model, and how close (m) they
@@ -418,6 +419,12 @@ const PHONE = { x: 0, y: -0.62, z: 0.06, rx: Math.PI / 2 }; // where people.js h
 export async function loadCrowd(scene, opts) {
   people = opts.peds;
   showParts = opts.showParts;
+  // (on a phone — engine.js's lite — the models' textures and skeletons are
+  // memory it hasn't got: everyone keeps the simple figures; ?crowd=1 for them)
+  if (LITE && !/[?&]crowd=1\b/.test(location.search)) {
+    console.info("lite: no Mixamo people (everyone keeps the simple figures)");
+    return 0;
+  }
   if (!scene.getEngine().getCaps().textureFloat) {
     console.info("No Mixamo people: this graphics card can't read the textures they need.");
     return 0;

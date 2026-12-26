@@ -13,7 +13,7 @@
 //     moving the texture's offset (free: no geometry or texture changes at all).
 //   * the backing frames go into the city's merged building geometry.
 //   * nothing here uses the shared seeded rand(), so the city layout is untouched.
-import { scene, glow, addBox, setXF, clearXF, setLift, xfp } from "./engine.js";
+import { scene, glow, addBox, setXF, clearXF, setLift, xfp, LITE, releaseCanvas, scaledCtx } from "./engine.js";
 import { roadDist } from "./roads.js";
 
 // own little RNG (deterministic, separate from the city's build stream)
@@ -129,13 +129,17 @@ function drawPortrait(ctx, sg, f, { x, y, w, h }) {
 }
 
 function makeAtlas() {
-  const t = new BABYLON.DynamicTexture("timesAtlas", { width: AW, height: AW }, scene, true);
+  // (lite: half size, drawn scaled — UVs are fractions, so nothing else changes)
+  const S = LITE ? AW / 2 : AW;
+  const t = new BABYLON.DynamicTexture("timesAtlas", { width: S, height: S }, scene, true);
   const ctx = t.getContext();
+  if (S !== AW) scaledCtx(ctx, S / AW, S / AW);
   ctx.fillStyle = "#000"; ctx.fillRect(0, 0, AW, AW);
   ADS.forEach((ad, i) => { drawLand(ctx, ad, 0, landCell(i, 0)); drawLand(ctx, ad, 1, landCell(i, 1)); });
   PORTRAIT.forEach((s, i) => { drawPortrait(ctx, s, 0, portCell(i, 0)); drawPortrait(ctx, s, 1, portCell(i, 1)); });
   t.update();
   t.wrapU = t.wrapV = BABYLON.Texture.CLAMP_ADDRESSMODE;
+  if (LITE) releaseCanvas(t); // (drawn once: lite lets its canvas go)
   return t;
 }
 function makeTickerTex() {

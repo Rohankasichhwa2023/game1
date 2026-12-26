@@ -758,7 +758,12 @@ function model(specKey, name, colors, partsFn) {
   t.addLODLevel(LOD_MID, build(name + "Lo2", M, partsFn, false, 2));
   t.specKey = specKey;
   t.burnKey = specKey + ":" + name.replace(/\d+$/, "");
-  t.buildBurnt = () => burntCopy(t, M, mats(name, colors, true), name + "Burnt", partsFn);
+  t.buildBurnt = () => {
+    const b = burntCopy(t, M, mats(name, colors, true), name + "Burnt", partsFn);
+    b.__dropData = true;
+    return b;
+  };
+  t.__dropData = true; // (a phone lets go of its vertices' JS copy once loaded: engine.js releaseStaticData)
   return t;
 }
 // A burnt wreck of template t (materials M): its geometry shared, each part

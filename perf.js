@@ -29,7 +29,7 @@
 //
 // (main.js and himalaya.js also read state.viewK, a view-distance factor;
 // it's left at 1, full view: shedding small detail first looks far better.)
-import { scene, engine, setDetailLevel } from "./engine.js";
+import { scene, engine, setDetailLevel, LITE, state } from "./engine.js";
 
 let el = null,
   shown = false,
@@ -43,7 +43,14 @@ let el = null,
 
 // governor state
 const GOV = !/[?&]nogov\b/.test(location.search);
-const DETAIL_STEPS = [1, 1.25, 1.55, 1.9, 2.3];   // engine.js detail level
+// (a phone — lite — starts a few steps down, may go further, aims for a steady
+// 30 fps rather than 60, and sees ~2/3 as far: the fog comes in, and so does
+// everything past it)
+const DETAIL_STEPS = LITE ? [1.55, 1.9, 2.3, 2.8, 3.4] : [1, 1.25, 1.55, 1.9, 2.3];   // engine.js detail level
+if (LITE) {
+  setDetailLevel(DETAIL_STEPS[0]);
+  state.viewK = 0.65;
+}
 const RES_STEPS = [1, 1.15, 1.3, 1.45];           // hardware scaling (render size ÷)
 let detailI = 0,
   resI = 0,
@@ -65,9 +72,9 @@ function setRes(i) {
   pendingRes = RES_STEPS[i];
 }
 // over budget: below ~50 fps; headroom: work under half a 60 Hz frame
-const SLOW_MS = 20,
-  FAST_WORK_MS = 8.5,
-  FAST_MS = 18;
+const SLOW_MS = LITE ? 38 : 20,
+  FAST_WORK_MS = LITE ? 15 : 8.5,
+  FAST_MS = LITE ? 27 : 18;
 
 function ensure() {
   if (el) return;

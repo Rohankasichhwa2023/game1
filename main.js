@@ -46,6 +46,8 @@ import {
   updateAmbient,
   holdMaterials,
   releaseMaterials,
+  releaseStaticData,
+  LITE,
 } from "./engine.js";
 import { createFacades, facadeList } from "./textures.js";
 import {
@@ -408,9 +410,30 @@ function setLoadBar(pct, label) {
   if (bar) bar.style.width = pct.toFixed(1) + "%";
   if (lab && label !== undefined) lab.textContent = label;
 }
+// If the page dies while loading (a phone out of memory closes the tab), the
+// next visit says where it got to, under the bar.
+// (phones only: lite)
+const LOAD_KEY = "loadReached";
+try {
+  const was = LITE && localStorage.getItem(LOAD_KEY);
+  const box = document.querySelector("#loading .lbar");
+  if (was && box) {
+    const n = document.createElement("div");
+    n.textContent = `Last time the page closed while loading, at “${was}”.`;
+    Object.assign(n.style, { marginTop: "14px", font: "13px system-ui, sans-serif", color: "#e9c27a", textAlign: "center", opacity: ".85" });
+    box.after(n);
+  }
+} catch {
+  /* private mode */
+}
 async function loadStep(pct, label, raw = false) {
   const share = window.__world === "him" || window.__world === "isle" ? CITY_SHARE_REALM : 0.95;
   setLoadBar(raw ? pct : pct * share, label);
+  try {
+    if (LITE) localStorage.setItem(LOAD_KEY, label);
+  } catch {
+    /* ignore */
+  }
   // let the browser paint it (a frame, then out of the frame callback); in a
   // background tab frames don't come, so carry on after a moment anyway
   await new Promise((r) => {
@@ -611,6 +634,7 @@ flushAccs();
 flushStatic();
 initKathmanduCulling();
 for (const f of postFlush) f();
+releaseStaticData(true); // (phones: the merged city's JS copies go now)
 // the Sea Line: London's pier station and its track out to the mist (train.js)
 try {
   buildCityLine(terrainH);
@@ -8705,7 +8729,9 @@ const cityMap = makeCityMap({
   river,
   riverW: RW * 2,
 });
-const baked = bakeCityMap(cityMap);
+// (on a phone, lite: half a pixel a metre — a quarter of the memory)
+const BAKE_K = LITE ? 0.5 : 1;
+const baked = bakeCityMap(cityMap, BAKE_K);
 {
   // doors you can go in: orange for buildings, blue for homes
   const c = baked.getContext("2d");
@@ -8772,15 +8798,16 @@ function drawMinimap() {
     const r = Math.ceil((R / msc) * 1.42) + 2;
     const sx0 = Math.max(0, Math.floor(px - r)),
       sz0 = Math.max(0, Math.floor(pz - r));
-    const sx1 = Math.min(mapImg.width, Math.ceil(px + r)),
-      sz1 = Math.min(mapImg.height, Math.ceil(pz + r));
+    const k = mapImg === baked ? BAKE_K : 1; // (the city's picture's pixels a metre)
+    const sx1 = Math.min(mapImg.width / k, Math.ceil(px + r)),
+      sz1 = Math.min(mapImg.height / k, Math.ceil(pz + r));
     if (sx1 > sx0 && sz1 > sz0)
       mctx.drawImage(
         mapImg,
-        sx0,
-        sz0,
-        sx1 - sx0,
-        sz1 - sz0,
+        sx0 * k,
+        sz0 * k,
+        (sx1 - sx0) * k,
+        (sz1 - sz0) * k,
         sx0 - px,
         sz0 - pz,
         sx1 - sx0,
@@ -10565,6 +10592,14 @@ window.addEventListener("resize", () => engine.resize());
     const tick = () => {
       if (++n < 4) return requestAnimationFrame(tick);
       el.classList.add("done");
+      // (lite, on a phone: the city meshes' JS copies go, now it's all drawn once)
+      const freed = releaseStaticData();
+      try {
+        if (LITE) localStorage.removeItem(LOAD_KEY); // (it got all the way)
+      } catch {
+        /* ignore */
+      }
+      if (freed) console.log(`lite: let go of ${freed} meshes' vertex copies`);
       setTimeout(() => el.remove(), 500);
       if (startToast) setTimeout(() => toast(startToast, 7000), 600);
     };

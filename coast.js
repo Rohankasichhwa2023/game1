@@ -7,7 +7,7 @@
 // quad (so the open sea is a few thousand triangles, not millions), except on
 // Kathmandu's hillside where the grass has to follow the slopes.
 import {
-  scene, hex, flatTexMat, litMat, makeAcc, addBox, solidBox, addSolid, setXF, clearXF, makeXF, xfp, landH,
+  scene, hex, flatTexMat, litMat, makeAcc, addBox, solidBox, addSolid, setXF, clearXF, makeXF, xfp, landH, LITE,
 } from "./engine.js";
 import { makeWaterMat, updateWater } from "./waterMat.js";
 import { noiseTex } from "./textures.js";
@@ -24,7 +24,26 @@ function isoFill(acc, vals, nx, nz, x0, z0, y, drape, tile) {
   const P = (x, z) => [x, y + (drape ? landH(x, z) : 0), z];
   const uv = (p) => [p[0] / tile, p[2] / tile];
   const hilly = (x, z) => drape && x > TERRAIN_BOX.x0 - 8 && x < TERRAIN_BOX.x1 + 8 && z > TERRAIN_BOX.z0 - 8 && z < TERRAIN_BOX.z1 + 8;
+  // (lite: a corner of the grid that cells share is one vertex, not one a cell —
+  // the same place, normal and UV either way, so it looks just the same)
+  const shared = LITE ? new Int32Array(nx * nz).fill(-1) : null;
+  const corner = (p) => {
+    const gi = (p[0] - x0) / CELL, gj = (p[2] - z0) / CELL;
+    return gi === Math.round(gi) && gj === Math.round(gj) && gi >= 0 && gj >= 0 && gi < nx && gj < nz ? gj * nx + gi : -1;
+  };
   const tri = (pts) => {
+    if (shared) {
+      const ids = pts.map((p) => {
+        const c = corner(p);
+        if (c >= 0 && shared[c] >= 0) return shared[c];
+        const id = acc.pos.length / 3;
+        acc.pos.push(p[0], p[1], p[2]); acc.nrm.push(0, 1, 0); const t = uv(p); acc.uv.push(t[0], t[1]);
+        if (c >= 0) shared[c] = id;
+        return id;
+      });
+      for (let k = 1; k < ids.length - 1; k++) acc.idx.push(ids[0], ids[k + 1], ids[k]);
+      return;
+    }
     const base = acc.pos.length / 3;
     for (const p of pts) { acc.pos.push(p[0], p[1], p[2]); acc.nrm.push(0, 1, 0); const t = uv(p); acc.uv.push(t[0], t[1]); }
     for (let k = 1; k < pts.length - 1; k++) acc.idx.push(base, base + k + 1, base + k);

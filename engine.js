@@ -12,10 +12,22 @@ import { terrainH } from "./terrain.js";
 export { terrainH, terrainSlope, addTerrainFlat, landH, groundAt, SWAY, SWAY_ROUTES, SWAY_SEGS, swayPath } from "./terrain.js";
 export { landSdf, seaAt, deckAt, onBridge } from "./water.js";
 
+// ---- phones and tablets: the "lite" profile
+// A phone gives a page far less memory than a laptop (an iPhone closes the tab
+// at ~1–1.5 GB, graphics included), and the city as built for a laptop holds
+// well over that while it loads. On a touch screen (or with ?lite=1; ?lite=0
+// turns it off) the painted textures are drawn at half size and let go of
+// their canvases once on the graphics card, and the merged city meshes let go
+// of their JS copies once the world is up (releaseStaticData).
+export const LITE = /[?&]lite=0\b/.test(location.search)
+  ? false
+  : /[?&]lite(=1)?(&|$)/.test(location.search) || (matchMedia("(pointer: coarse)").matches && navigator.maxTouchPoints > 0);
 export const V3 = BABYLON.Vector3;
 export const C3 = BABYLON.Color3;
 export const canvas = document.getElementById("renderCanvas");
 export const engine = new BABYLON.Engine(canvas, true, { stencil: false });
+// (lite: pictures loaded from files — the models' skins — are shrunk to 512 at most)
+if (LITE) engine.getCaps().maxTextureSize = Math.min(engine.getCaps().maxTextureSize, 512);
 export const scene = new BABYLON.Scene(engine);
 scene.skipPointerMovePicking = true;
 
@@ -166,17 +178,98 @@ export function indoor(m) {
   return m;
 }
 export function canvasTex(name, w, draw, mips = true, h = w) {
+  // (lite: half size — the drawing is scaled, so it still draws at w × h)
+  const k = LITE && w * h > 128 * 128 ? 0.5 : 1;
+  const cw = Math.max(1, Math.round(w * k)), ch = Math.max(1, Math.round(h * k));
   const t = new BABYLON.DynamicTexture(
     name,
-    { width: w, height: h },
+    { width: cw, height: ch },
     scene,
     mips,
   );
-  draw(t.getContext(), w, h);
+  const ctx = t.getContext();
+  if (k !== 1) scaledCtx(ctx, cw / w, ch / h);
+  draw(ctx, w, h);
   t.update();
   t.wrapU = t.wrapV = BABYLON.Texture.WRAP_ADDRESSMODE;
-  t.anisotropicFilteringLevel = 8;
+  t.anisotropicFilteringLevel = LITE ? 4 : 8;
+  if (LITE) releaseCanvas(t);
   return t;
+}
+// A context drawn into at a scale: pixel copies (putImageData ignores the
+// scale) go through a canvas of their own, drawn in scaled.
+export function scaledCtx(ctx, sx, sy) {
+  ctx.setTransform(sx, 0, 0, sy, 0, 0);
+  ctx.putImageData = (img, dx, dy) => {
+    const c = document.createElement("canvas");
+    c.width = img.width;
+    c.height = img.height;
+    c.getContext("2d").putImageData(img, 0, 0);
+    ctx.drawImage(c, dx, dy);
+    c.width = c.height = 0;
+  };
+}
+// A painted texture that's done: its picture is on the graphics card, so the
+// canvas behind it (as many bytes again, in the page's memory) is shrunk away.
+// (Drawn into again — getContext — it gets a fresh, blank canvas back.)
+export function releaseCanvas(t) {
+  const ctx = t.getContext(), c = ctx.canvas, w = c.width, h = c.height, update = t.update.bind(t);
+  c.width = c.height = 1;
+  t.update = () => {}; // (nothing new to send)
+  t.getContext = () => {
+    if (c.width !== w) {
+      c.width = w;
+      c.height = h;
+      t.update = update;
+    }
+    return ctx;
+  };
+}
+// The merged city meshes' geometry lives on the graphics card; Babylon keeps a
+// JS copy of every vertex as well (for picking and re-merging, which these
+// never do). Once the world is up, lite drops those copies.
+const releasable = [];
+// (merged = true: only the merged city meshes, straight after they're made —
+// so their copies don't sit in memory through the rest of the load as well)
+export function releaseStaticData(merged = false) {
+  if (!LITE) return 0;
+  const drop = new Set();
+  for (const m of releasable) if (m.geometry && !m.isDisposed()) drop.add(m.geometry);
+  releasable.length = 0;
+  if (merged) {
+    for (const g of drop) {
+      g._totalIndices = g.getTotalIndices();
+      g.clearCachedData();
+    }
+    return drop.size;
+  }
+  // ... and any other piece of the world that's built and done: shown, frozen
+  // in place, not a template (they're kept switched off), not the source of
+  // instances, not skinned, not thin-instanced — on every mesh it's shared with
+  const done = (m) =>
+    m.isEnabled() &&
+    m.isWorldMatrixFrozen &&
+    !m.skeleton &&
+    !(m instanceof BABYLON.InstancedMesh) &&
+    !(m.instances && m.instances.length) &&
+    !m.hasThinInstances &&
+    !m.__keepData;
+  for (const m of scene.meshes) {
+    const g = m.geometry;
+    if (!g || drop.has(g) || !(m instanceof BABYLON.Mesh)) continue;
+    if (g.meshes.every(done)) drop.add(g);
+    // templates that say they're done with theirs (the vehicles: their
+    // instances, wrecks and far copies only need what's on the graphics card)
+    if (m.__dropData) {
+      drop.add(g);
+      for (const l of m.getLODLevels ? m.getLODLevels() : []) if (l.mesh && l.mesh.geometry) drop.add(l.mesh.geometry);
+    }
+  }
+  for (const g of drop) {
+    g._totalIndices = g.getTotalIndices(); // (what it reports once the copy is gone)
+    g.clearCachedData();
+  }
+  return drop.size;
 }
 export function radialTex(name, stops, size = 128) {
   const t = canvasTex(
@@ -554,9 +647,53 @@ function midExtent(pts, get) {
   const e = [x1 - x0, y1 - y0, z1 - z0].sort((a, b) => a - b);
   return e[1];
 }
+// An accumulator's numbers, as they come (push / length, like an array), in a
+// typed array that grows: 4 bytes a number where a JS array of them takes 8 —
+// the whole city's geometry sits in these until flushAccs, and on a phone that
+// was what ran the page out of memory. (Accumulators made elsewhere — house
+// interiors, the academy — still use plain arrays: everything here takes both.)
+class Grow {
+  constructor(T) {
+    this.T = T;
+    this.a = new T(48);
+    this.length = 0;
+  }
+  push(a, b, c, d, e, f) {
+    const n = arguments.length;
+    if (this.length + n > this.a.length) this.grow(this.length + n);
+    const A = this.a;
+    let L = this.length;
+    if (n > 6) for (let i = 0; i < n; i++) A[L++] = arguments[i];
+    else {
+      A[L++] = a;
+      if (n > 1) A[L++] = b;
+      if (n > 2) A[L++] = c;
+      if (n > 3) A[L++] = d;
+      if (n > 4) A[L++] = e;
+      if (n > 5) A[L++] = f;
+    }
+    return (this.length = L);
+  }
+  grow(need) {
+    let n = this.a.length * 2;
+    while (n < need) n *= 2;
+    const b = new this.T(n);
+    b.set(this.a);
+    this.a = b;
+  }
+  view() {
+    return this.a.subarray(0, this.length);
+  }
+}
+const nums = (x) => (x.view ? x.view() : x);
+// (lite only: a laptop keeps the plain arrays it always had)
+const newAccArrays = () =>
+  LITE
+    ? { pos: new Grow(Float32Array), nrm: new Grow(Float32Array), uv: new Grow(Float32Array), idx: new Grow(Uint32Array) }
+    : { pos: [], nrm: [], uv: [], idx: [] };
 export function makeAcc(name, mat, tw = 1, th = 1) {
   mat.backFaceCulling = false;
-  const a = { name, mat, tw, th, pos: [], nrm: [], uv: [], idx: [], mesh: null, meshes: [], subs: new Map(), feat: 0 };
+  const a = { name, mat, tw, th, ...newAccArrays(), mesh: null, meshes: [], subs: new Map(), feat: 0 };
   accs.push(a);
   return a;
 }
@@ -567,7 +704,7 @@ function chunkAcc(acc, x, z) {
   const k = Math.floor(x / CHUNK) * 4096 + Math.floor(z / CHUNK);
   let s = acc.subs.get(k);
   if (!s) {
-    s = { name: acc.name + "_" + k, mat: acc.mat, tw: acc.tw, th: acc.th, pos: [], nrm: [], uv: [], idx: [], mesh: null, parent: acc, feat: 0,
+    s = { name: acc.name + "_" + k, mat: acc.mat, tw: acc.tw, th: acc.th, ...newAccArrays(), mesh: null, parent: acc, feat: 0,
       cx: Math.floor(x / CHUNK), cz: Math.floor(z / CHUNK) };
     acc.subs.set(k, s);
     accs.push(s);
@@ -805,10 +942,18 @@ function followPlain(m, mesh, vs, vc) {
       if (c.r !== f.r || c.g !== f.g || c.b !== f.b) {
         f.r = c.r; f.g = c.g; f.b = c.b;
         for (let i = 0; i < f.ranges.length; i += 3) {
-          const mesh = f.ranges[i], vs = f.ranges[i + 1], vc = f.ranges[i + 2], col = new Float32Array(vc * 4);
-          for (let k = 0; k < vc; k++) { col[k * 4] = c.r; col[k * 4 + 1] = c.g; col[k * 4 + 2] = c.b; col[k * 4 + 3] = 1; }
+          const mesh = f.ranges[i], vs = f.ranges[i + 1], vc = f.ranges[i + 2];
           const vb = mesh.getVertexBuffer(BABYLON.VertexBuffer.ColorKind);
-          if (vb) vb.updateDirectly(col, vs * 4);
+          if (vb && vb.type === BABYLON.VertexBuffer.UNSIGNED_BYTE) {
+            // (lite's packed colours: a byte a channel, the offset in bytes)
+            const col = new Uint8Array(vc * 4), r = Math.round(c.r * 255), g = Math.round(c.g * 255), b = Math.round(c.b * 255);
+            for (let k = 0; k < vc; k++) { col[k * 4] = r; col[k * 4 + 1] = g; col[k * 4 + 2] = b; col[k * 4 + 3] = 255; }
+            vb.updateDirectly(col, vs * 4, true);
+          } else if (vb) {
+            const col = new Float32Array(vc * 4);
+            for (let k = 0; k < vc; k++) { col[k * 4] = c.r; col[k * 4 + 1] = c.g; col[k * 4 + 2] = c.b; col[k * 4 + 3] = 1; }
+            vb.updateDirectly(col, vs * 4);
+          }
         }
       }
       // (anything else about it changing can't be shown merged: say so, for the developer)
@@ -834,8 +979,9 @@ function flushBlock(list, G) {
   const parts = [];   // one per chunk (in a merge group: all its accumulators' there)
   let v0 = 0, i0 = 0, feat = 0;
   for (const a of list) {
-    pos.set(a.pos, v0 * 3); nrm.set(a.nrm, v0 * 3); uv.set(a.uv, v0 * 2);
-    for (let k = 0; k < a.idx.length; k++) idx[i0 + k] = a.idx[k] + v0;
+    pos.set(nums(a.pos), v0 * 3); nrm.set(nums(a.nrm), v0 * 3); uv.set(nums(a.uv), v0 * 2);
+    const ai = nums(a.idx);
+    for (let k = 0; k < ai.length; k++) idx[i0 + k] = ai[k] + v0;
     const n = a.pos.length / 3, f = a.feat > 0 ? a.feat : Infinity;
     if (syn) {
       const c = a.mat.diffuseColor;
@@ -852,10 +998,12 @@ function flushBlock(list, G) {
   const head = list[0];
   const mesh = new BABYLON.Mesh((syn ? G.name : head.parent.name) + "_b" + Math.floor(head.cx / HL2) + "_" + Math.floor(head.cz / HL2), scene);
   const vd = new BABYLON.VertexData();
-  vd.positions = pos; vd.normals = nrm; vd.uvs = uv; vd.indices = idx;
+  vd.positions = pos; vd.normals = LITE ? null : nrm; vd.uvs = uv; vd.indices = idx;
   new BABYLON.Geometry(BABYLON.Geometry.RandomId(), scene, vd, false, mesh);
+  if (LITE) packNormals(mesh, nrm);
   if (syn) {
-    mesh.setVerticesData(BABYLON.VertexBuffer.ColorKind, col, true, 4);
+    if (LITE) packColours(mesh, col);
+    else mesh.setVerticesData(BABYLON.VertexBuffer.ColorKind, col, true, 4);
     mesh.setVerticesData("plainSpec", spec, false, 1);
     mesh.hasVertexAlpha = false;
     for (const [m, vs, vc] of ranges) followPlain(m, mesh, vs, vc);
@@ -890,6 +1038,7 @@ function flushBlock(list, G) {
   mesh.__box = boxOf(mesh.getBoundingInfo());
   mesh.freezeWorldMatrix();
   mesh.isPickable = false;
+  releasable.push(mesh);
   if (feat > 0) mesh.__size = feat;
   // (each accumulator lists the meshes its geometry went into)
   const owners = new Set();
@@ -897,6 +1046,25 @@ function flushBlock(list, G) {
   for (const P of owners) { P.meshes.push(mesh); if (!P.mesh) P.mesh = mesh; }
   if (syn) { G.meshes.push(mesh); if (!G.mesh) G.mesh = mesh; }
   if (mesh.material.forceCompilation) mesh.material.forceCompilation(mesh);
+}
+// Lite: the merged world's normals as bytes (4 a vertex, not 12) and its
+// plain colours as bytes (4, not 16) — the graphics card reads them back as
+// the same numbers (to a 127th / 255th: the colours are hex colours anyway).
+function packNormals(mesh, nrm) {
+  const n = nrm.length / 3, b = new Int8Array(n * 4);
+  for (let i = 0; i < n; i++) {
+    b[i * 4] = Math.round(nrm[i * 3] * 127);
+    b[i * 4 + 1] = Math.round(nrm[i * 3 + 1] * 127);
+    b[i * 4 + 2] = Math.round(nrm[i * 3 + 2] * 127);
+  }
+  const K = BABYLON.VertexBuffer;
+  mesh.setVerticesBuffer(new K(engine, b, K.NormalKind, false, false, 4, false, 0, 3, K.BYTE, true));
+}
+function packColours(mesh, col) {
+  const b = new Uint8Array(col.length);
+  for (let i = 0; i < col.length; i++) b[i] = Math.round(col[i] * 255);
+  const K = BABYLON.VertexBuffer;
+  mesh.setVerticesBuffer(new K(engine, b, K.ColorKind, true, false, 4, false, 0, 4, K.UNSIGNED_BYTE, true));
 }
 export function flushAccs() {
   // chunks of world accumulators: grouped into blocks (and plain colours
@@ -920,17 +1088,19 @@ export function flushAccs() {
     if (a.mesh || !a.pos.length) continue;
     const mesh = new BABYLON.Mesh(a.name, scene);
     const vd = new BABYLON.VertexData();
-    vd.positions = new Float32Array(a.pos);
-    vd.normals = new Float32Array(a.nrm);
-    vd.uvs = new Float32Array(a.uv);
-    vd.indices = a.pos.length / 3 < 65535 ? new Uint16Array(a.idx) : new Uint32Array(a.idx);
+    vd.positions = new Float32Array(nums(a.pos));
+    vd.normals = LITE ? null : new Float32Array(nums(a.nrm));
+    vd.uvs = new Float32Array(nums(a.uv));
+    vd.indices = a.pos.length / 3 < 65535 ? new Uint16Array(nums(a.idx)) : new Uint32Array(nums(a.idx));
     // the geometry made whole first, then put on the mesh: vd.applyToMesh adds
     // the parts one at a time, and the mesh then works out its bounds the
     // slow way, index by index (~1.4 s over the city's chunks)
     new BABYLON.Geometry(BABYLON.Geometry.RandomId(), scene, vd, false, mesh);
+    if (LITE) packNormals(mesh, nums(a.nrm));
     mesh.material = a.mat;
     mesh.freezeWorldMatrix();
     mesh.isPickable = false;
+    if (a.parent) releasable.push(mesh); // (the world's, not a house interior's)
     if (a.feat > 0) mesh.__size = a.feat;
     a.mesh = mesh;
     a.pos = a.nrm = a.uv = a.idx = null; // free the JS arrays

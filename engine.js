@@ -1349,8 +1349,12 @@ export function setDetailLevel(k) {
   // switching detail level as you fly over town — was a steady run of small
   // hitches). Things switching off just stay listed until the next tidy-up
   // (Babylon skips disabled meshes itself).
+  // (Babylon tells of a new mesh a moment later — SetImmediate — but of one
+  // going away at once: a spark or tracer that lives a frame or two is gone
+  // before it's announced, and mustn't be listed then, or it's drawn on, stuck
+  // where it was, until the next tidy-up)
   const addCand = (m) => {
-    if (dirty || m.__cg === gen) return;
+    if (dirty || m.__cg === gen || m.isDisposed()) return;
     m.__cg = gen;
     dyn.push(m);
   };
@@ -1428,7 +1432,7 @@ export function setDetailLevel(k) {
     const frame = ++dynFrame, canCull = cam && planes && (fogEnd < Infinity || detailK < Infinity);
     for (let i = 0; i < dyn.length; i++) {
       const m = dyn[i];
-      if (!m.isEnabled()) continue;                     // (switched off since the last tidy-up)
+      if (!m.isEnabled() || m.isDisposed()) continue;   // (switched off since the last tidy-up)
       if (!canCull || m.__dnc === gen) { out.push(m); continue; }
       if (m.__dnc !== -gen - 1) {                       // first look this build: can it be culled?
         const mat = m.material;

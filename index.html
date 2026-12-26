@@ -390,6 +390,67 @@
             transform: scale(.7);
         }
 
+        /* a gun that sprays (shotgun, SMG from the hip): the cross opens out */
+        #crosshair.wide {
+            transform: scale(1.9);
+        }
+
+        #crosshair.aim.wide {
+            transform: scale(1.4);
+        }
+
+        /* looking down the sniper rifle's scope */
+        #scope {
+            position: fixed;
+            inset: 0;
+            z-index: 4;
+            display: none;
+            pointer-events: none;
+            background: radial-gradient(circle at 50% 50%, transparent 0, transparent min(36vh, 36vw), rgba(0, 0, 0, .55) calc(min(36vh, 36vw) + 1px), #000 calc(min(36vh, 36vw) + 6px));
+        }
+
+        #scope.on {
+            display: block;
+        }
+
+        #scope::before,
+        #scope::after {
+            content: "";
+            position: absolute;
+            left: 50%;
+            top: 50%;
+            background: rgba(0, 0, 0, .85);
+        }
+
+        #scope::before {
+            width: min(72vh, 72vw);
+            height: 2px;
+            margin: -1px 0 0 calc(min(72vh, 72vw) / -2);
+        }
+
+        #scope::after {
+            width: 2px;
+            height: min(72vh, 72vw);
+            margin: calc(min(72vh, 72vw) / -2) 0 0 -1px;
+        }
+
+        #scope i {
+            position: absolute;
+            left: 50%;
+            top: 50%;
+            width: 6px;
+            height: 6px;
+            margin: -3px 0 0 -3px;
+            border-radius: 50%;
+            background: #e33;
+        }
+
+        #weapon .ammo {
+            margin-left: 8px;
+            font-variant-numeric: tabular-nums;
+            color: #ffd35c;
+        }
+
         /* web shooter: a ring instead of a cross */
         #crosshair.web::before {
             left: 2px;
@@ -1592,6 +1653,7 @@
     <div id="location" class="hud"></div>
     <div id="clock" class="hud"></div>
     <div id="crosshair" class="hud"></div>
+    <div id="scope"><i></i></div>
     <div id="prompt" class="hud"></div>
     <div id="fade"><span>Loading…</span></div>
     <div id="speed" class="hud"></div>
@@ -1763,7 +1825,11 @@
                             <dt><svg class="mouse" role="img" aria-label="Right click">
                                     <use href="#m-right" />
                                 </svg>hold</dt>
-                            <dd>Aim</dd>
+                            <dd>Aim (the sniper rifle: its scope)</dd>
+                            <dt><kbd>G</kbd></dt>
+                            <dd>Next gun: pistol, SMG, shotgun, assault rifle, sniper rifle</dd>
+                            <dt><kbd>R</kbd></dt>
+                            <dd>Reload</dd>
                         </dl>
                     </section>
                     <section class="c-card">

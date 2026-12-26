@@ -96,6 +96,7 @@ html.touch.playing #touchUI { display: block; }
 #touchUI .tb.lit { border-color: #ffd24a; box-shadow: 0 0 12px rgba(255, 210, 74, .7); }
 #touchUI .tb.hide { display: none; }
 #touchUI .tb.long { font-size: 13px; }
+#touchUI .tb.gun { font-size: 12px; white-space: pre-line; line-height: 1.15; }
 #touchUI .sm { width: 42px; height: 42px; font-size: 17px; top: calc(var(--hudZ) * 316px); }
 #tStick { position: absolute; width: 132px; height: 132px; margin: -66px 0 0 -66px; border-radius: 50%; display: none;
   background: rgba(20, 22, 26, .25); border: 2px solid rgba(255, 255, 255, .45); pointer-events: none; }
@@ -139,6 +140,7 @@ const BIG = [
   ["use", "E", 34, 156, 64],
   ["alt", "Aim", 128, 108, 62],
   ["tool", "⇄", 210, 30, 52],
+  ["gun", "Pistol", 206, 100, 56],
 ];
 const SMALL = [
   ["map", "🗺", "tap:KeyM"],
@@ -150,6 +152,7 @@ const SMALL = [
 // the ⋯ menu: [label, note, what]
 const MENU = [
   ["Fight style", "fists", "tap:KeyG"],
+  ["Reload", "gun", "tap:KeyR"],
   ["Storm", "in the Isles", "tap:KeyO"],
   ["Controls", "", "help"],
   ["Frame rate", "", "tap:F3"],
@@ -203,7 +206,7 @@ export function initTouch(a) {
   ui.appendChild(stickEl);
   for (const [id, label, r, b, s] of BIG) {
     const el = document.createElement("div");
-    el.className = "tb";
+    el.className = id === "gun" ? "tb gun" : "tb";
     el.textContent = label;
     Object.assign(el.style, { width: s + "px", height: s + "px", right: `calc(${r}px + env(safe-area-inset-right))`, bottom: `calc(${b}px + env(safe-area-inset-bottom))` });
     ui.appendChild(el);
@@ -373,6 +376,7 @@ function steer() {
 // letting go undoes the same thing even if the buttons changed meanwhile)
 function actOf(id) {
   if (id === "use") return "use";
+  if (id === "gun") return "tap:KeyG";
   const s = SMALL.find((x) => x[0] === id);
   if (s) return s[2];
   const a = acts(mode())[id];
@@ -445,6 +449,8 @@ function tick() {
   for (const id of ["fire", "alt", "jump", "tool"]) label(id, a[id] ? a[id][0] : "");
   const k = useKey();
   label("use", k === "KeyE" ? (m.veh ? "Exit" : "E") : k.replace(/^Key|^Digit/, ""));
+  // the gun in your hand, and what's left in it (tap: the next gun)
+  label("gun", m.gun && !m.veh && !m.swim && m.weapon === "gun" ? `${m.gun}\n${m.ammo}` : "");
   btn.use.classList.toggle("lit", !!(promptEl && promptEl.offsetParent !== null));
 }
 function label(id, text) {
@@ -511,6 +517,7 @@ const WORDS = [
   [/\bright-click\b/gi, "Zip to"],
   [/\bF for web\b/g, "⇄ for web"],
   [/\bG next style\b/g, "⋯ for the next style"],
+  [/\bG next gun\b/g, "the gun button for the next"],
   [/\b([Cc])lick (?=a place|anywhere|on )/g, (_, c) => (c === "C" ? "Tap " : "tap ")],
 ];
 // a key (or keys side by side) as written → the button to press now
@@ -542,13 +549,13 @@ function keyLabel(keys, m) {
     case "Right click": return slot("alt") || "Aim";
     case "C": return m.swim === "dive" || flier ? slot("KeyC") : null;
     case "H": return slot("KeyH") || "Horn";
-    case "R": return v === "dragon" ? "Roar" : "Block";
+    case "R": return v === "dragon" ? "Roar" : !v && m.weapon === "gun" ? "⋯ Reload" : "Block";
     case "Q": return "Punch";
     case "F": return "⇄";
     case "M": return "🗺 Map";
     case "V": return "👁 View";
     case "K": return "🔊 Sound";
-    case "G": return "⋯ Style";
+    case "G": return !v && m.weapon === "gun" ? "Gun" : "⋯ Style";
     case "O": return "⋯ Storm";
     case "Tab": return "⋯ Controls";
     case "F3": return "⋯ Frame rate";
@@ -634,6 +641,7 @@ const HELP = `<div class="p"><h2>Controls<button type="button">Close</button></h
 <b>Shoot / Web / Punch / Strike</b>: the tool in your hand (drag while holding it to aim). <b>Aim / Zip / Block</b>. <b>Jump</b>. <b>⇄</b> switches the tool.
 <b>E</b> does what the prompt at the bottom says (it glows when there's something).</p></div>
 <div><h3>Web shooter</h3><p>Hold <b>Web</b> to swing, let go to fly forward. <b>Zip</b> pulls you to the orange marker. Run into a wall to climb it, <b>Jump</b> to leap off.</p></div>
+<div><h3>Guns</h3><p>The <b>gun button</b> (it shows the gun and what's left in it) goes to the next: pistol, SMG, shotgun, assault rifle, sniper rifle. An empty gun reloads by itself; ⋯ → <b>Reload</b> tops it up. <b>Aim</b> with the sniper rifle looks down its scope.</p></div>
 <div><h3>Fists</h3><p><b>Punch</b> strings combos. Hold <b>Block</b>; tap it when "Counter now" shows. In a fight <b>Jump</b> dodges. ⋯ → <b>Fight style</b>.</p></div>
 <div><h3>Cars, bikes, boats</h3><p>The stick drives. Hold <b>Boost</b>, <b>Horn</b>; <b>Brake</b> (with the stick to one side at speed: drift). <b>Exit</b> gets out.</p></div>
 <div><h3>Planes</h3><p>Hold <b>Thrust +</b> / <b>Thrust −</b> for the throttle. The stick is the yoke: pull it down for nose up, push up for nose down, sideways to bank (on the ground: steer). <b>Brake</b>; <b>Boost</b> in a jet. <b>Exit</b> ejects in the air.</p></div>

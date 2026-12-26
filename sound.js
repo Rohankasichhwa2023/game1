@@ -283,8 +283,41 @@ function tone({
 }
 
 // ---------------------------------------------------------------- one-shots
-export function gunshot() {
+// kind: which gun (guns.js) — each has its own crack, body and thump
+export function gunshot(kind = "pistol") {
   if (!live()) return;
+  if (kind === "smg") {
+    // light and quick: a short snap, little tail
+    burst({ type: "highpass", f: 1300, peak: 0.7, attack: 0.001, decay: 0.05 });
+    burst({ type: "lowpass", f: 2800, peak: 0.4, attack: 0.001, decay: 0.16, sweepTo: 500 });
+    tone({ f: 190, to: 70, peak: 0.4, attack: 0.002, decay: 0.08 });
+    return;
+  }
+  if (kind === "rifle") {
+    // a hard crack with a punch under it
+    burst({ type: "highpass", f: 1100, peak: 0.95, attack: 0.001, decay: 0.07 });
+    burst({ type: "lowpass", f: 2600, peak: 0.6, attack: 0.001, decay: 0.3, sweepTo: 280 });
+    tone({ f: 120, to: 40, peak: 0.7, attack: 0.002, decay: 0.14 });
+    return;
+  }
+  if (kind === "shotgun") {
+    // a deep boom, a long rolling tail, then the pump racking
+    burst({ type: "highpass", f: 600, peak: 0.9, attack: 0.001, decay: 0.12 });
+    burst({ type: "lowpass", f: 1500, peak: 0.85, attack: 0.002, decay: 0.6, sweepTo: 160 });
+    tone({ f: 95, to: 30, peak: 0.9, attack: 0.002, decay: 0.3 });
+    burst({ type: "bandpass", f: 2600, q: 3, peak: 0.25, attack: 0.002, decay: 0.05, at: 0.42 });
+    burst({ type: "bandpass", f: 1900, q: 3, peak: 0.3, attack: 0.002, decay: 0.06, at: 0.56 });
+    return;
+  }
+  if (kind === "sniper") {
+    // the loudest: a supersonic crack, a heavy thump, an echo off the buildings
+    burst({ type: "highpass", f: 1500, peak: 1, attack: 0.001, decay: 0.06 });
+    burst({ type: "lowpass", f: 3200, peak: 0.8, attack: 0.001, decay: 0.5, sweepTo: 220 });
+    tone({ f: 85, to: 28, peak: 1, attack: 0.002, decay: 0.35 });
+    burst({ type: "lowpass", f: 900, peak: 0.3, attack: 0.02, decay: 0.9, sweepTo: 150, at: 0.22 });
+    burst({ type: "bandpass", f: 2200, q: 3, peak: 0.2, attack: 0.002, decay: 0.06, at: 0.75 });
+    return;
+  }
   burst({ type: "highpass", f: 900, peak: 0.9, attack: 0.001, decay: 0.09 });
   burst({
     type: "lowpass",
@@ -295,6 +328,22 @@ export function gunshot() {
     sweepTo: 300,
   });
   tone({ f: 150, to: 45, peak: 0.6, attack: 0.002, decay: 0.16 });
+}
+// Reloading: the magazine out (end = false) or in and the slide racked (end = true).
+export function reload(end = false) {
+  if (!live()) return;
+  if (!end) {
+    burst({ type: "bandpass", f: 1500, q: 4, peak: 0.25, attack: 0.002, decay: 0.05 });
+    burst({ type: "bandpass", f: 900, q: 3, peak: 0.18, attack: 0.002, decay: 0.07, at: 0.12 });
+  } else {
+    burst({ type: "bandpass", f: 1200, q: 4, peak: 0.3, attack: 0.002, decay: 0.05 });
+    burst({ type: "bandpass", f: 2600, q: 4, peak: 0.28, attack: 0.002, decay: 0.04, at: 0.14 });
+  }
+}
+// pulling the trigger on an empty magazine
+export function dryFire() {
+  if (!live()) return;
+  burst({ type: "bandpass", f: 3000, q: 5, peak: 0.2, attack: 0.001, decay: 0.03 });
 }
 export function explosion(dist = 0, scale = 1, pan = 0) {
   if (!live()) return;

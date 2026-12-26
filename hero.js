@@ -967,7 +967,7 @@ export function buildHero(scene, res, rig, parent) {
   const follow = (w, to, dt) => {
     for (const p in w) w[p] += (to[p] - w[p]) * (1 - Math.exp(-dt * (to[p] > w[p] ? 30 : 12)));
   };
-  let started = false, full = 0, aimW = 0, jumping = false, jumpV = 7, wasGround = true, fistL = 0, fistR = 0;
+  let started = false, full = 0, aimW = 0, aim2W = 0, jumping = false, jumpV = 7, wasGround = true, fistL = 0, fistR = 0;
   // the sword stance over the upper body while walking: ready / blocking
   const over = { ready: 0, guard: 0 };
   const ov = Q();
@@ -1156,6 +1156,8 @@ export function buildHero(scene, res, rig, parent) {
     // (the rig's landing crouch, unless the landing clip is doing it)
     full += (Math.max(s.full, landT >= 0 ? 0 : s.crouch) - full) * kf;
     aimW = snapAim ? 1 : aimW + ((s.aim ? 1 : 0) - aimW) * (started ? 1 - Math.exp(-dt * 20) : 1);
+    // (a long gun: the left arm holds it too)
+    aim2W = snapAim && s.aim2 ? 1 : aim2W + ((s.aim2 ? 1 : 0) - aim2W) * (started ? 1 - Math.exp(-dt * 20) : 1);
     fistL += (s.fistL - fistL) * kf;
     fistR += (s.fistR - fistR) * kf;
     const walkStance = stance * Math.min(1, s.move / 0.6) * (1 - s.air);
@@ -1208,7 +1210,7 @@ export function buildHero(scene, res, rig, parent) {
     const wBody = both(base, melee.body),
       wLeg = both(both(base, melee.legs), stunt.legs),
       wArms = both(both(base, melee.arms), stunt.arms),
-      wArmL = both(wArms, hold.Left),
+      wArmL = both(both(wArms, hold.Left), aim2W),
       wArmR = both(both(wArms, hold.Right), aimW);
     const weight = { body: both(wBody, Math.max(stunt.arms, stunt.legs)), armLeft: wArmL, armRight: wArmR, legLeft: wLeg, legRight: wLeg };
     for (let i = 0; i < nb; i++) {

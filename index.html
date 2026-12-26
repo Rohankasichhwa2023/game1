@@ -1422,6 +1422,154 @@
             transform: translateX(4px);
         }
 
+        /* ---- on a phone (a finger, not a mouse: the desktop page is as it
+           was). The page scrolls if the cards don't fit, and they shrink to fit
+           the screen: stacked when it's upright, in a row on its side. */
+        @media (pointer: coarse) {
+            #loading:not(.picked) {
+                justify-content: flex-start;
+                overflow-y: auto;
+                -webkit-overflow-scrolling: touch;
+                box-sizing: border-box;
+                padding: max(18px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(18px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+            }
+
+            /* (centred when it fits, from the top when it scrolls) */
+            #loading:not(.picked) #worldPick {
+                margin: auto 0;
+            }
+
+            /* no hover on a phone: "Begin here" shows all the time */
+            #worldPick .wp-go {
+                max-height: 24px;
+                opacity: 1;
+                transform: none;
+            }
+        }
+
+        @media (pointer: coarse) and (max-width: 640px) {
+            #worldPick {
+                gap: 16px;
+                width: 100%;
+            }
+
+            #worldPick .wp-kicker {
+                font-size: 10px;
+                letter-spacing: 4px;
+            }
+
+            #worldPick .wp-kicker::before,
+            #worldPick .wp-kicker::after {
+                width: 28px;
+            }
+
+            #worldPick .wp-q {
+                font-size: 26px;
+            }
+
+            #worldPick .wp-cards {
+                flex-direction: column;
+                flex-wrap: nowrap;
+                align-items: center;
+                gap: 14px;
+                width: 100%;
+            }
+
+            #worldPick .wp-card {
+                width: min(440px, 100%);
+                height: 200px;
+                min-height: 0;
+                flex: none;
+            }
+
+            #worldPick .wp-body {
+                padding: 14px 16px;
+                gap: 5px;
+            }
+
+            #worldPick .wp-card b {
+                font-size: 21px;
+            }
+
+            #worldPick .wp-desc {
+                font-size: 13px;
+                line-height: 1.35;
+            }
+        }
+
+        @media (pointer: coarse) and (max-height: 500px) {
+            #loading {
+                gap: 8px;
+            }
+
+            #loading:not(.picked) {
+                padding-top: max(10px, env(safe-area-inset-top));
+                padding-bottom: max(10px, env(safe-area-inset-bottom));
+            }
+
+            #worldPick {
+                gap: 10px;
+            }
+
+            #worldPick .wp-kicker {
+                font-size: 10px;
+                letter-spacing: 4px;
+            }
+
+            #worldPick .wp-q {
+                margin-top: 4px;
+                font-size: 22px;
+            }
+
+            #worldPick .wp-cards {
+                flex-wrap: nowrap;
+                gap: 12px;
+            }
+
+            #worldPick .wp-card {
+                width: min(250px, calc((100vw - 60px) / 3));
+                height: calc(100vh - 124px);
+                height: calc(100dvh - 124px);
+                min-height: 190px;
+                max-height: 330px;
+                flex: none;
+            }
+
+            #worldPick .wp-body {
+                padding: 12px 14px;
+                gap: 4px;
+            }
+
+            #worldPick .wp-num {
+                font-size: 9.5px;
+                letter-spacing: 2px;
+            }
+
+            #worldPick .wp-card b {
+                font-size: 18px;
+            }
+
+            #worldPick .wp-desc {
+                font-size: 12px;
+                line-height: 1.35;
+            }
+
+            #worldPick .wp-tags {
+                display: none;
+            }
+
+            #worldPick .wp-go {
+                font-size: 11px;
+            }
+
+            /* after the pick: a smaller picture, so the words and the bar fit */
+            #loading .lart {
+                width: 120px;
+                height: 160px;
+                margin-bottom: 2px;
+            }
+        }
+
         /* little living details in the pictures */
         #worldPick .tw,
         #loading .lart .tw {
@@ -1565,6 +1713,20 @@
 
             #worldPick .wp-link {
                 display: none;
+            }
+        }
+
+        /* on a phone: the cards already say where each world is; the strip
+           of how they join up goes, the note under it stays, smaller */
+        @media (pointer: coarse) and (max-width: 640px), (pointer: coarse) and (max-height: 500px) {
+            #worldPick .wp-routes {
+                display: none;
+            }
+
+            #worldPick .wp-note {
+                margin: 0;
+                font-size: 12px;
+                text-align: center;
             }
         }
 

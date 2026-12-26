@@ -670,8 +670,9 @@ initMission({
   moorings: MOORINGS,
   combat: {
     hurtPlayer: (n, fx, fz) => hurtPlayer(n, fx, fz),
-    tracer: (a, b) => tracer(a, b),
-    spark: (p, s, l) => spark(p, s, l),
+    // (gunshots show no muzzle flash or tracer: only the sound and the hit)
+    tracer: () => {},
+    spark: () => {},
     shotClear: (a, b) => shotClear(a, b),
     shotSound: (x, z) =>
       sfx.enemyShot(Math.hypot(x - pos.x, z - pos.z), panOf(x, z)),
@@ -700,8 +701,8 @@ initMission({
 initPolice({
   shotClear: (a, b) => shotClear(a, b),
   hurtPlayer: (n, fx, fz) => hurtPlayer(n, fx, fz),
-  tracer: (a, b) => tracer(a, b),
-  spark: (p, s, l) => spark(p, s, l),
+  tracer: () => {}, // (no muzzle flash or tracer, as for every gun)
+  spark: () => {},
   shotSound: (x, z) =>
     sfx.enemyShot(Math.hypot(x - pos.x, z - pos.z), panOf(x, z)),
   playerDead: () => playerDead,
@@ -7175,7 +7176,7 @@ function fire() {
   alignGun();
   const mz = handGuns.muzzle[gunId];
   forceWorld(mz);
-  let m = mz.getAbsolutePosition().clone();
+  const m = mz.getAbsolutePosition().clone();
   // how wide the shot goes: aimed, or from the hip
   const spread = aiming ? g.spread : g.hipSpread ?? g.spread * g.hip;
   // the kick: the view jumps up (and a touch sideways); big guns shake it
@@ -7186,31 +7187,23 @@ function fire() {
   if (g.shake) shake = Math.max(shake, g.shake);
   scare(pos.x, pos.z, g.loud);
   if (fpWas) {
-    // first person: the shot goes straight down the line of sight; the tracer
-    // starts at the gun in your hand (raised at once if it was still coming up)
+    // first person: the shot goes straight down the line of sight; the gun in
+    // your hand comes up at once if it was still coming up
     vmR.up = 1;
     if (!vmR.sh.isEnabled()) vmR.sh.setEnabled(true);
     poseVmArm(vmR);
     vmGuns.mesh[gunId].setEnabled(true);
-    m = vmWorld(vmGuns.muzzle[gunId]).clone();
     vmKick = gunId === "pistol" || gunId === "smg" ? 1 : 1.6;
-    spark(m, gunId === "shotgun" || gunId === "sniper" ? 0.2 : 0.12, 0.05);
     for (let i = 0; i < g.pellets; i++) {
       const pd = spreadDir(d, spread);
       const hit = i === 0 && spread === 0 ? aim : raycast(o, pd, tmin, g.range);
-      const end = o.add(pd.scale(hit.t));
-      if (scoped()) tracer(o.add(pd.scale(1.2)).addInPlaceFromFloats(0, -0.08, 0), end);
-      else tracer(m, end);
-      if (hit.hit) {
-        spark(end.subtract(pd.scale(0.05)));
-        shotHit(hit.hit, pd, g);
-      }
+      // (no muzzle flash, tracer or flash where it lands: the kick, the sound and the hit show it)
+      if (hit.hit) shotHit(hit.hit, pd, g);
     }
     return;
   }
   // 3) each bullet travels from the muzzle to where it's going; a wall or car
   //    in between (e.g. shooting round a corner) stops it first
-  spark(m, gunId === "shotgun" || gunId === "sniper" ? 0.26 : 0.18, 0.05);
   for (let i = 0; i < g.pellets; i++) {
     let pd = d,
       pAim = aim,
@@ -7222,22 +7215,14 @@ function fire() {
     }
     const toAim = pPt.subtract(m);
     const dist = toAim.length();
-    let end = pPt,
-      hit = pAim.hit,
+    let hit = pAim.hit,
       dir = pd;
     if (dist > 0.05) {
       dir = toAim.scale(1 / dist);
       const block = raycast(m, dir, 0.02, dist - 0.25);
-      if (block.hit) {
-        end = m.add(dir.scale(block.t));
-        hit = block.hit;
-      }
+      if (block.hit) hit = block.hit;
     }
-    tracer(m, end);
-    if (hit) {
-      spark(end.subtract(dir.scale(0.05)));
-      shotHit(hit, dir, g);
-    }
+    if (hit) shotHit(hit, dir, g);
   }
 }
 // g: the gun (guns.js) — how hard it hits and how far it throws people

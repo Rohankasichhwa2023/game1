@@ -87,7 +87,12 @@ html.touch #missionChoice .o, html.touch #chrTalk li { padding-top: 6px; padding
 html.touch kbd.tk { font-family: "Segoe UI", system-ui, sans-serif; font-weight: 700; padding-left: 7px; padding-right: 7px; border-radius: 999px; }
 html.touch kbd.tk + kbd.tk { margin-left: 4px; }
 
-#touchUI { position: fixed; inset: 0; z-index: 6; pointer-events: none; display: none; }
+/* (over the mission card and the other corner panels â€” a short screen puts
+   them under the thumb buttons â€” but under conversations, choices and menus) */
+#touchUI { position: fixed; inset: 0; z-index: 21; pointer-events: none; display: none; }
+/* a short screen (a phone with the browser's bars showing): the mission card
+   keeps its title and objective, not the longer note under them */
+@media (max-height: 480px) { html.touch #missionHud .md { display: none; } }
 html.touch.playing #touchUI { display: block; }
 #touchUI .tb { position: absolute; display: flex; align-items: center; justify-content: center; border-radius: 50%;
   background: rgba(20, 22, 26, .42); border: 2px solid rgba(255, 255, 255, .55); color: #fff; font: 700 15px/1.1 "Segoe UI", system-ui, sans-serif;
@@ -404,6 +409,24 @@ function useKey() {
   }
   return "KeyE";
 }
+// What the prompt says that key does, in a word or two ("Drive car" â†’ "Drive",
+// "Get out" â†’ "Get out"), for the button: null if there's nothing short to say.
+const TWO = /^(get|go|jump|step|climb)$/i;
+function useWord(code) {
+  if (!promptEl || promptEl.offsetParent === null) return null;
+  const k = [...promptEl.querySelectorAll("kbd")].find((k) => kbdCode(k) === code);
+  if (!k) return null;
+  let s = "";
+  for (let n = k.nextSibling; n && s.length < 40; n = n.nextSibling) {
+    if (n.nodeName === "KBD") break;
+    s += n.textContent;
+  }
+  const w = s.split(/[Â·,(]/)[0].trim().split(/\s+/).filter(Boolean);
+  if (!w.length) return null;
+  let t = TWO.test(w[0]) && w[1] && w[1].length <= 4 ? w[0] + " " + w[1] : w[0];
+  t = t.charAt(0).toUpperCase() + t.slice(1);
+  return t.length <= 8 ? t : null;
+}
 // a tap on a key written on screen (or on a row that starts with one: a
 // choice, a line of the conversation) presses it; the corner map opens the map
 function onTapKey(e) {
@@ -448,7 +471,7 @@ function tick() {
   const a = acts(m);
   for (const id of ["fire", "alt", "jump", "tool"]) label(id, a[id] ? a[id][0] : "");
   const k = useKey();
-  label("use", k === "KeyE" ? (m.veh ? "Exit" : "E") : k.replace(/^Key|^Digit/, ""));
+  label("use", useWord(k) || (k === "KeyE" ? (m.veh ? "Exit" : "E") : k.replace(/^Key|^Digit/, "")));
   // the gun in your hand, and what's left in it (tap: the next gun)
   label("gun", m.gun && !m.veh && !m.swim && m.weapon === "gun" ? `${m.gun}\n${m.ammo}` : "");
   btn.use.classList.toggle("lit", !!(promptEl && promptEl.offsetParent !== null));

@@ -14,6 +14,7 @@
 // number, and labels only where there's room.
 import { drawCityMap, drawMarker, drawPin, drawYou, iconSvg, SEA, ROUTE, PIN, STAR } from "./mapdraw.js";
 import { nav, roadWay, setDestination, ownDestination, fmtDist } from "./navigate.js";
+import { TOUCH } from "./touch.js";
 
 const CATS = {
   place: { name: "Places", tab: "Places", colour: "#0a8a68", icon: "flag" },
@@ -91,13 +92,46 @@ export function initBigMap(opts) {
     zoomBy(Math.exp(clamp(-by * 0.002, -0.7, 0.7)), e.offsetX, e.offsetY);
   }, { passive: false });
   let drag = null;
+  // On a touch screen: two fingers pinch to zoom (about the point between
+  // them) and pan together; one drags, as the mouse does.
+  const fingers = new Map();
+  let pinch = null;
+  const pair = () => {
+    const [a, b] = [...fingers.values()], r = canvas.getBoundingClientRect();
+    return { d: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), x: (a.x + b.x) / 2 - r.left, y: (a.y + b.y) / 2 - r.top };
+  };
+  const touchy = (e) => TOUCH && e.pointerType === "touch";
   canvas.addEventListener("pointerdown", (e) => {
+    if (touchy(e)) {
+      fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (fingers.size === 2) {
+        pinch = pair();
+        drag = null;
+        canvas.classList.remove("drag");
+        canvas.setPointerCapture(e.pointerId);
+        return;
+      }
+      if (fingers.size > 2) return;
+    }
     if (e.button !== 0) return;
     fly = null;
     drag = { x: e.clientX, y: e.clientY, moved: 0 };
     canvas.setPointerCapture(e.pointerId);
   });
   canvas.addEventListener("pointermove", (e) => {
+    if (touchy(e) && fingers.has(e.pointerId)) {
+      fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pinch && fingers.size === 2) {
+        const p = pair();
+        fly = null;
+        view.x -= (p.x - pinch.x) / view.z;
+        view.y -= (p.y - pinch.y) / view.z;
+        const k = p.d / pinch.d;
+        pinch = p;
+        zoomBy(k, p.x, p.y);
+        return;
+      }
+    }
     if (drag) {
       const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
       drag.moved += Math.hypot(dx, dy);
@@ -119,6 +153,17 @@ export function initBigMap(opts) {
     }
   });
   const drop = (click) => (e) => {
+    if (touchy(e)) {
+      fingers.delete(e.pointerId);
+      if (pinch) {
+        // (lifting one finger of the two: the other drags on, and isn't a tap)
+        if (fingers.size < 2) pinch = null;
+        const [f] = [...fingers.values()];
+        drag = f ? { x: f.x, y: f.y, moved: 99 } : null;
+        if (!f) canvas.classList.remove("drag");
+        return;
+      }
+    }
     const was = drag;
     drag = null;
     canvas.classList.remove("drag");

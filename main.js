@@ -1827,6 +1827,8 @@ initTouch({
     veh: vehicle ? vehicle.kind : null,
     weapon,
     aiming,
+    swim: vehicle ? null : diving ? "dive" : swimming ? (diveSpot() ? "deep" : "swim") : null,
+    jet: !!(vehicle && vehicle.kind === "plane" && vehicle.spec && vehicle.spec.boostK),
   }),
   unlock: () => sfx.unlock(),
 });

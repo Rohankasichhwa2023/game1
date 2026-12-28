@@ -47,7 +47,9 @@ import { buildAcademyGate, updateAcademyGate, gateWorld, GATE } from "./academyG
 import { CASTLE, PITCH, castleClear, castleForest, castlePaths } from "./castleLayout.js";
 import { buildCastle, castleNight } from "./castle.js";
 import { shadowsOn, bindShadows } from "./shadows.js";
-import { fractalTree } from "./fractalTree.js";
+import { surfaceOn, bindSurface } from "./surface.js";
+import { leafyTree, pineTree } from "./fractalTree.js";
+import { treeMaterial } from "./foliage.js";
 import { setObstacles } from "./isleObstacles.js";
 
 const { GS, GE, gAt, isleGround, isleSmooth, isleNy, riverNear, riverPaths, PEAKS, ISLANDS, FJORDS, CANYON, ARCHES, SITES, perlin, fbm, sstep } = IG;
@@ -503,7 +505,8 @@ const H_RECT = () => new BABYLON.Vector4(ISLE.x - GE, ISLE.z - GE, 1 / (2 * GE),
 const FOG_U = ["fogColor", "fogRange", "hazeK"];
 const M = {};
 function shaderMat(name, sh, attributes, uniforms, samplers = [], opts = {}) {
-  const m = new BABYLON.ShaderMaterial(name, scene, { vertex: sh, fragment: sh }, { attributes, uniforms, samplers: opts.shadows ? [...samplers, "pcDepth", "pcMap"] : samplers, uniformBuffers: opts.shadows ? ["PcssU"] : [], defines: opts.shadows && shadowsOn() ? ["#define PCSS"] : [], needAlphaBlending: !!opts.alpha });
+  const m = new BABYLON.ShaderMaterial(name, scene, { vertex: sh, fragment: sh }, { attributes, uniforms, samplers: opts.shadows ? [...samplers, "pcDepth", "pcMap"] : samplers, uniformBuffers: opts.shadows ? ["PcssU"] : [], defines: [...(opts.shadows && shadowsOn() ? ["#define PCSS"] : []), ...(opts.turf ? ["#define TURF"] : [])], needAlphaBlending: !!opts.alpha });
+  if (opts.turf) m.onBindObservable.add(() => bindSurface(m.getEffect()));
   if (opts.shadows && shadowsOn()) m.onBindObservable.add(() => bindShadows(m.getEffect()));
   if (opts.alpha) {
     m.disableDepthWrite = true;
@@ -512,7 +515,7 @@ function shaderMat(name, sh, attributes, uniforms, samplers = [], opts = {}) {
   return m;
 }
 function makeMaterials() {
-  M.terrain = shaderMat("isleTerrainM", "isleTerrain", ["position", "normal", "color"], ["world", "viewProjection", "camPos", "sunDir", "sunCol", "skyAmb", "groundAmb", "snowLine", "wet", ...FOG_U], [], { shadows: true });
+  M.terrain = shaderMat("isleTerrainM", "isleTerrain", ["position", "normal", "color"], ["world", "viewProjection", "camPos", "sunDir", "sunCol", "skyAmb", "groundAmb", "snowLine", "wet", ...FOG_U], surfaceOn() ? ["sfColour"] : [], { shadows: true, turf: surfaceOn() });
   M.terrain.setFloat("snowLine", 520);
   M.sea = shaderMat("isleSeaM", "isleSea", ["position"], ["world", "viewProjection", "time", "storm", "camPos", "toSun", "sunCol", "dayLight", "skyColor", "deepColor", "shallowColor", "hRect", ...FOG_U], ["hmap"]);
   M.sea.setColor3("deepColor", new C3(0.03, 0.1, 0.14));
@@ -1768,30 +1771,28 @@ function vegTemplates() {
     b.bakeCurrentTransformIntoVertices();
     return paint(b, rgb, 0.14);
   };
-  layer.pineHi = flat([trunk(0.22, 0.05, [0.24, 0.17, 0.11]), cone(0.5, 0.44, 0.12, 7, [0.09, 0.19, 0.1]), cone(0.42, 0.34, 0.36, 7, [0.11, 0.22, 0.11]), cone(0.4, 0.22, 0.58, 6, [0.13, 0.25, 0.12])]);
+  // Up close: needles, leaves and bark (foliage.js), about the size of the
+  // plainer shapes further off. paint() draws on the isles' random numbers,
+  // which go on to place the forests, so the plain shapes these replaced are
+  // still painted, then dropped: every tree stays where it was.
+  const nearM = treeMaterial("isleTreeM");
+  const near = (m) => {
+    m.material = nearM;
+    m.parent = root;
+    m.isPickable = false;
+    m.setEnabled(false);
+    return m;
+  };
+  for (const m of [trunk(0.22, 0.05, [0.24, 0.17, 0.11]), cone(0.5, 0.44, 0.12, 7, [0.09, 0.19, 0.1]), cone(0.42, 0.34, 0.36, 7, [0.11, 0.22, 0.11]), cone(0.4, 0.22, 0.58, 6, [0.13, 0.25, 0.12])]) m.dispose();
+  layer.pineHi = near(pineTree("islePine", { seed: 9, height: 1, width: 0.46, trunk: 0.14, girth: 0.05, tiers: 5, sides: 6, under: false }, [0.24, 0.17, 0.11], [0.1, 0.21, 0.11], [0.125, 0.245, 0.125]));
   layer.pineMid = flat([cone(0.88, 0.42, 0.12, 5, [0.1, 0.2, 0.1])]);
   layer.pineLo = flat([cone(0.9, 0.44, 0.1, 4, [0.09, 0.18, 0.09])]);
   const leaf = [0.3, 0.4, 0.13],
     leaf2 = [0.36, 0.45, 0.16];
-  // The birch up close: branches that split into smaller branches
-  // (fractalTree.js), about the size of the plainer shapes it has further off.
-  // paint() draws on the isles' random numbers, which go on to place the
-  // forests, so exactly as many are used up as the ball-shaped birch here
-  // before it took (one a vertex): every tree stays where it was.
   {
     const was = [trunk(0.55, 0.035, [0.82, 0.8, 0.74], 5), blob(0.22, 0, 0.66, 0, leaf), blob(0.17, 0.09, 0.52, 0.05, leaf2), blob(0.16, -0.08, 0.5, -0.06, leaf)];
     for (const m of was) m.dispose();
-    const { wood, leaves } = fractalTree({ seed: 83, height: 0.92, width: 0.54, trunk: 0.24, girth: 0.036, forks: [3, 2], spread: 0.45, lift: 0.2, leaf: 0.13, tall: 1.5, droop: 0.45, sides: 5 });
-    const tint = (m, rgb) => {
-      const n = m.getTotalVertices(), c = new Float32Array(n * 4);
-      for (let i = 0; i < n; i++) {
-        const k = 1 + (((i * 7919) % 13) / 13 - 0.5) * 0.14;
-        c.set([rgb[0] * k, rgb[1] * k, rgb[2] * k, 1], i * 4);
-      }
-      m.setVerticesData(BABYLON.VertexBuffer.ColorKind, c);
-      return m;
-    };
-    layer.birchHi = flat([tint(wood, [0.82, 0.8, 0.74]), tint(leaves[0], leaf), tint(leaves[1], leaf2)]);
+    layer.birchHi = near(leafyTree("isleBirch", { seed: 83, height: 0.92, width: 0.54, trunk: 0.24, girth: 0.036, forks: [3, 2], spread: 0.45, lift: 0.2, leaf: 0.13, tall: 1.5, droop: 0.45, sides: 5 }, [0.82, 0.8, 0.74], leaf, leaf2));
   }
   layer.birchMid = flat([blob(0.25, 0, 0.6, 0, leaf)]);
   {
@@ -3064,6 +3065,33 @@ export function isleScare(x, z, r) {
 let t0 = 0,
   woodsK = 0;
 // → how deep in cloud the camera is (0 … 1)
+// For the blades of grass (grass.js). At world (x, z): the ground's height, how
+// dry the grass is and how much it's forest floor, as the terrain's shader has
+// it (isleShaders.js), or null where it's rock, sand, a track or built on.
+const fr = (a) => a - Math.floor(a);
+function hash2(x, y) {
+  let a = fr(x * 0.1031), b = fr(y * 0.1031), c = a;
+  const d = a * (b + 33.33) + b * (c + 33.33) + c * (a + 33.33);
+  a += d; b += d; c += d;
+  return fr((a + b) * c);
+}
+function vnoise2(x, y) {
+  const i = Math.floor(x), j = Math.floor(y), f = x - i, g = y - j, u = f * f * (3 - 2 * f), v = g * g * (3 - 2 * g);
+  const a = hash2(i, j), b = hash2(i + 1, j), c = hash2(i, j + 1), d = hash2(i + 1, j + 1);
+  return a + (b - a) * u + (c + (d - c) * u - a - (b - a) * u) * v;
+}
+const fbm3 = (x, y) => 0.5 * vnoise2(x, y) + 0.25 * vnoise2(x * 2.03 + 17.1, y * 2.03 + 17.1) + 0.125 * vnoise2(x * 4.11 + 5.3, y * 4.11 + 5.3);
+export function isleGrass(x, z) {
+  const u = x - ISLE.x, v = z - ISLE.z, h = isleGround(u, v);
+  if (h < 5.5 || h > 300 || isleNy(u, v) < 0.8 || castleClear(u, v) || dirtK(u, v) > 0.3) return null;
+  const n1 = fbm3(u * 0.03, v * 0.03), n3 = fbm3(u * 0.0035 + 3.7, v * 0.0035 + 3.7);
+  return { h, dry: sstep(0.32, 0.68, n3 + (n1 - 0.45) * 0.5), wood: attrBil(aFor, u, v) / 255 };
+}
+export const isleLight = () => {
+  const { x, y, z } = sun.direction;
+  return { sky: hemi.diffuse.scale(hemi.intensity), sun: atmo.sunCol, up: -y / (Math.hypot(x, y, z) || 1), haze: 0.25 + 0.35 * storm };
+};
+
 export function updateIsles(dt, cam) {
   if (!built || !active) return 0;
   t0 += dt;

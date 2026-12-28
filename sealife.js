@@ -30,7 +30,7 @@
 // plants swaying in the current.
 import { scene, clamp, radialTex } from "./engine.js";
 import { perlin, sstep } from "./isleGen.js";
-import { seabedH, waterDepth, SURF_Y } from "./underwater.js";
+import { seabedH, waterDepth, inRiver, SURF_Y } from "./underwater.js";
 
 // ---------------------------------------------------------------- the shader
 BABYLON.Effect.ShadersStore.seaLifeVertexShader = `
@@ -478,7 +478,7 @@ function layFlora(cx, cz) {
       const grassy = sstep(1.5, 3, depth) * (1 - sstep(9, 14, depth)) * sstep(0.2, 0.38, perlin(x / 31 - 6, z / 31 + 2.2) + 0.12 * perlin(x / 6 + 9.1, z / 6));
       const rocky = sstep(0.24, 0.42, perlin(x / 23 + 1.7, z / 23 - 4.1));
       // coral reefs: in the sunlit shallows
-      if (depth > 2 && depth < 16 && reef > 0.18 && r4 < 0.75 * sstep(0.18, 0.4, reef)) {
+      if (depth > 2 && depth < 16 && reef > 0.18 && r4 < 0.75 * sstep(0.18, 0.4, reef) && !inRiver(x, z)) {
         const pick = hash(i, j, 5), c = CORAL[Math.floor(hash(i, j, 6) * CORAL.length)], s = 0.7 + 1.1 * hash(i, j, 7);
         const k = pick < 0.34 ? K.branch : pick < 0.56 ? K.brain : pick < 0.74 ? K.fan : pick < 0.88 ? K.sponge : K.anemone;
         if (k.n < k.cap) {

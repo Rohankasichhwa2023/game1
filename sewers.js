@@ -35,7 +35,7 @@ import { scene, clamp, addSolidR, C3, canvasTex, glow } from "./engine.js";
 import { edges } from "./roads.js";
 import { landH, setSewerGround } from "./terrain.js";
 import { landSdf } from "./water.js";
-import { seabedH, SURF_Y } from "./underwater.js";
+import { shelfH, SURF_Y } from "./underwater.js";
 import { SEWER_MASK } from "./interiors.js";
 import * as sfx from "./sound.js";
 
@@ -326,7 +326,7 @@ export function planSewers() {
   // the Cistern's floor: deep enough for its vault under the sea bed all round
   let bed = Infinity;
   for (let a = 0; a < 16; a++)
-    for (const r of [0, HUB.R * 0.6, HUB.R + 2]) bed = Math.min(bed, seabedH(HUB.x + Math.cos((a / 16) * Math.PI * 2) * r, HUB.z + Math.sin((a / 16) * Math.PI * 2) * r));
+    for (const r of [0, HUB.R * 0.6, HUB.R + 2]) bed = Math.min(bed, shelfH(HUB.x + Math.cos((a / 16) * Math.PI * 2) * r, HUB.z + Math.sin((a / 16) * Math.PI * 2) * r));
   HUB.y = Math.round((bed - HUB.vault - 2) * 10) / 10;
   const hubJ = junction({ x: HUB.x, z: HUB.z, hub: true, R: HUB.R });
   hubJ.want = HUB.y;
@@ -431,7 +431,7 @@ export function planSewers() {
     frames(S);
     for (const p of S) {
       p.sea = landSdf(p.x, p.z) > 0;
-      p.g = p.sea ? seabedH(p.x, p.z) : landH(p.x, p.z);
+      p.g = p.sea ? shelfH(p.x, p.z) : landH(p.x, p.z);
       p.want = p.g - (p.sea ? COVER_SEA : COVER_LAND);
     }
     P.S = S;

@@ -5,7 +5,9 @@ import {
   scene, rand, rr, pick, hex, litMat, flatMat, flatTexMat, mergedTemplate, addSolid, addSolidR, makeAcc, addBox,
   setXF, clearXF, makeXF, V3, radialTex, terrainH, staticInstance, ambientParticles, landSdf, LITE,
 } from "./engine.js";
-import { fractalTree } from "./fractalTree.js";
+import { leafyTree, pineTree } from "./fractalTree.js";
+import { treeMaterial } from "./foliage.js";
+import { surfaceOn, GRASS } from "./surface.js";
 import { makeWaterMat } from "./waterMat.js";
 import { noiseTex, slabTex, cobbleTex } from "./textures.js";
 import { edges, pathAt, roadDist, asphaltDist, districtAt, PARIS, CITY, SHORE_X, reserved, landmarks, lampSpots } from "./roads.js";
@@ -40,7 +42,7 @@ export function buildGround() {
   const lawn = (x, z, r, name) => {
     const d = MB.CreateDisc(name, { radius: r, tessellation: 48 }, scene);
     d.rotation.x = Math.PI / 2; d.position.set(x, 0.03, z);
-    d.material = flatMat(name + "M", hex("#5f8f42"), 0.16);
+    d.material = flatMat(name + "M", hex(surfaceOn() ? GRASS : "#5f8f42"), 0.16);
     return d;
   };
   const l1 = lawn(PARIS.x, PARIS.z, 31, "plazaLawn");
@@ -57,30 +59,19 @@ export function buildGround() {
 // ---------------------------------------------------------------- trees
 const T = {};
 function initTreeTemplates() {
-  const bark = litMat("bark", hex("#6b5a48"));
-  // broadleaf trees: branches that split into smaller branches (fractalTree.js);
-  // phones get one split fewer, with bigger clumps of leaves
-  const mk = (name, leafHex, leaf2Hex, o) => {
+  // broadleaf trees: branches that split into smaller branches (fractalTree.js),
+  // in leaves and bark (foliage.js); phones get one split fewer, with bigger
+  // clumps of leaves
+  const bark = "#6b5a48", mat = treeMaterial("treeM");
+  const ready = (m) => { m.material = mat; m.setEnabled(false); return m; };
+  const mk = (name, leaf, leaf2, o) => {
     if (LITE) o = { ...o, forks: o.forks.slice(0, 2), leaf: o.leaf * 1.35 };
-    const { wood, leaves } = fractalTree(o);
-    return mergedTemplate(name, [
-      { mesh: wood, mat: bark },
-      { mesh: leaves[0], mat: litMat(name + "Leaf", hex(leafHex)) },
-      { mesh: leaves[1], mat: litMat(name + "Leaf2", hex(leaf2Hex)) },
-    ]);
+    return ready(leafyTree(name, o, bark, leaf, leaf2));
   };
-  T.plane = mk("plane", "#5d8238", "#6b9142", { seed: 11, height: 7.6, width: 5.4, trunk: 2.9, girth: 0.42, forks: [3, 3, 2], spread: 0.55, lift: 0.2, leaf: 0.85 });
-  T.oak = mk("oak", "#4a7334", "#577f3b", { seed: 29, height: 7.3, width: 6.4, trunk: 2.4, girth: 0.58, forks: [3, 3, 2], spread: 0.75, lift: 0.12, leaf: 0.95 });
-  T.street = mk("streetTree", "#66923f", "#74a049", { seed: 47, height: 5.4, width: 2.9, trunk: 2.1, girth: 0.28, forks: [3, 2, 2], spread: 0.5, lift: 0.25, leaf: 0.55 });
-  const pineLeaf = litMat("pineLeaf", hex("#2f5a35"));
-  const pparts = [];
-  const ptr = MB.CreateCylinder("ptrunk", { diameter: 0.35, height: 1.6, tessellation: 6 }, scene);
-  ptr.position.y = 0.8; pparts.push({ mesh: ptr, mat: bark });
-  [[1.6, 3.6, 2.2], [3.0, 2.8, 2.0], [4.3, 2.0, 1.8]].forEach(([y, d, h]) => {
-    const cn = MB.CreateCylinder("cone", { diameterTop: 0, diameterBottom: d, height: h, tessellation: 8 }, scene);
-    cn.position.y = y + h / 2 - 0.3; pparts.push({ mesh: cn, mat: pineLeaf });
-  });
-  T.pine = mergedTemplate("pine", pparts);
+  T.plane = mk("plane", "#5f8a3a", "#6f9a45", { seed: 11, height: 7.6, width: 5.4, trunk: 2.9, girth: 0.42, forks: [3, 3, 2], spread: 0.55, lift: 0.2, leaf: 0.85 });
+  T.oak = mk("oak", "#4c7a35", "#5a873d", { seed: 29, height: 7.3, width: 6.4, trunk: 2.4, girth: 0.58, forks: [3, 3, 2], spread: 0.75, lift: 0.12, leaf: 0.95 });
+  T.street = mk("streetTree", "#689a40", "#78a84b", { seed: 47, height: 5.4, width: 2.9, trunk: 2.1, girth: 0.28, forks: [3, 2, 2], spread: 0.5, lift: 0.25, leaf: 0.55 });
+  T.pine = ready(pineTree("pine", { seed: 5, height: 5.9, width: 3.6, trunk: 1.2, girth: 0.35, tiers: LITE ? 4 : 5, sides: 8 }, bark, "#2f5f38", "#386b3f"));
 }
 const TRUNK_R = { plane: 0.21, oak: 0.29, street: 0.14, pine: 0.175 }; // (half the girths above)
 export function addTree(x, z, kind, scale = 1) {

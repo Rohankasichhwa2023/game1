@@ -52,7 +52,7 @@ const M = new Float32Array(16);
 
 // (its comments are taken out: Babylon breaks shader code into lines at every
 // semicolon, even one in a comment)
-export const shadowGLSL = `
+export const shadowBlock = `
 layout(std140) uniform PcssU {
   mat4 pcM;     // world -> map u, v, depth
   vec4 pcSun;   // toward the sun; how strong shadows are
@@ -60,6 +60,8 @@ layout(std140) uniform PcssU {
   vec4 pcA;     // edge width per unit depth, widest edge, texel (all in map widths); map width / depth
   vec4 pcB;     // taps to find what's in the way, taps to soften, bias, map width (m)
 };
+`.replace(/\/\/.*$/gm, "");
+export const shadowGLSL = shadowBlock + `
 uniform highp sampler2D pcDepth;
 uniform highp sampler2DShadow pcMap;
 // how much of the sun is hidden from P on a surface facing N: 0 none, 1 all
@@ -101,6 +103,21 @@ float pcOcclusion(vec3 P, vec3 N, float slack) {
   }
   return (1.0 - seen / float(n)) * edge * pcSun.w;
 }
+#ifdef LEAF
+// the same for leaves, whose own pattern hides how soft an edge is: four looks
+float pcQuick(vec3 P, vec3 N) {
+  if (pcSun.w < 0.004 || dot(N, pcSun.xyz) <= 0.0) return 0.0;
+  vec3 q = (pcM * vec4(P + N * 0.15, 1.0)).xyz;
+  vec2 e = abs(q.xy - 0.5) * 2.0;
+  float edge = 1.0 - smoothstep(0.78, 0.98, max(e.x, e.y));
+  if (edge <= 0.0 || q.z >= 1.0) return 0.0;
+  float turn = 6.2831853 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))), z = q.z - pcB.z * 3.0;
+  vec2 o = vec2(cos(turn), sin(turn)) * 0.3 / pcB.w;
+  float seen = textureLod(pcMap, vec3(q.xy + o, z), 0.0) + textureLod(pcMap, vec3(q.xy - o, z), 0.0)
+    + textureLod(pcMap, vec3(q.xy + vec2(-o.y, o.x) * 0.5, z), 0.0) + textureLod(pcMap, vec3(q.xy + vec2(o.y, -o.x) * 0.5, z), 0.0);
+  return (1.0 - seen * 0.25) * edge * pcSun.w;
+}
+#endif
 `.replace(/\/\/.*$/gm, "");
 
 function makePlugin() {
@@ -125,19 +142,25 @@ function makePlugin() {
       if (type !== "fragment") return null;
       return {
         CUSTOM_FRAGMENT_DEFINITIONS: `#if defined(PCSS_LIT) || defined(PCSS_FLAT)\n${shadowGLSL}\n#endif`,
-        // (straight after the lights are added up: take the sun's back out)
+        // (straight after the lights are added up: take the sun's back out.
+        // pcShade is read by surface.js too, whose sfN0 is the normal without its bumps)
         "!vec4 refractionColor=vec4\\(0\\.,0\\.,0\\.,1\\.\\);": `$0
 #ifdef PCSS_LIT
-{
-  float pcO = pcOcclusion(vPositionW, normalW, 3.0);
-  diffuseBase = max(diffuseBase - pcCol.rgb * max(dot(normalW, pcSun.xyz), 0.0) * pcO, vec3(0.0));
-#ifdef SPECULARTERM
-  specularBase *= 1.0 - pcO;
+#if defined(LEAF)
+float pcShade = lfLeaf > 0.5 ? pcQuick(vPositionW, sfN0) : pcOcclusion(vPositionW, sfN0, 3.0);
+#elif defined(SURF)
+float pcShade = pcOcclusion(vPositionW, sfN0, 3.0);
+#else
+float pcShade = pcOcclusion(vPositionW, normalW, 3.0);
 #endif
-}
+diffuseBase = max(diffuseBase - pcCol.rgb * max(dot(normalW, pcSun.xyz), 0.0) * pcShade, vec3(0.0));
+#ifdef SPECULARTERM
+specularBase *= 1.0 - pcShade;
+#endif
 #endif`,
         CUSTOM_FRAGMENT_BEFORE_FOG: `#ifdef PCSS_FLAT
-color.rgb *= 1.0 - pcCol.w * pcOcclusion(vPositionW, vec3(0.0, 1.0, 0.0), 1.0);
+float pcShade = pcOcclusion(vPositionW, vec3(0.0, 1.0, 0.0), 1.0);
+color.rgb *= 1.0 - pcCol.w * pcShade;
 #endif`,
       };
     }

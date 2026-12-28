@@ -8,6 +8,7 @@
 // the forearms, which move. Drawn over the world (the hands' rendering group),
 // so a wall you've nosed into never pokes through the dashboard.
 import { V3, scene, hex, litMat, flatMat, clamp } from "./engine.js";
+import { gloss, GLOSS } from "./carGloss.js";
 
 const MB = BABYLON.MeshBuilder;
 // Where the driver's eyes are and how the cab is laid out, per vehicle (by its
@@ -43,8 +44,9 @@ function materials(m) {
   const soft = litMat("ckSoft", hex("#4a4741"), 0.04); // door cards
   const lining = litMat("ckLining", hex("#77736b"), 0.03); // the headlining
   const metal = litMat("ckMetal", hex("#8d9399"), 0.6);
-  const paint = litMat("ckPaint", hex("#9b1c1c"), 0.5);
-  paint.specularPower = 80;
+  // (the bonnet: the same clearcoat as the car outside)
+  const paint = gloss(litMat("ckPaint", hex("#9b1c1c"), 0.85), GLOSS.PAINT);
+  paint.specularPower = 260;
   const face = flatMat("ckFace", hex("#10161b"), 0.9); // gauge faces
   const ring = flatMat("ckRing", hex("#c9d2d8"), 0.6);
   const needle = flatMat("ckNeedle", hex("#ff5a1f"), 1);

@@ -9,6 +9,7 @@
 // front) and emit rotated world geometry + rotated colliders.
 
 import { terrainH } from "./terrain.js";
+import { installSurface, isSurfacePlugin, dress, dressPlain, plainKind } from "./surface.js";
 import { installShadows, isShadowPlugin, shadowCaster, shadowsPicked, setShadowStatics } from "./shadows.js";
 export { terrainH, terrainSlope, addTerrainFlat, landH, groundAt, SWAY, SWAY_ROUTES, SWAY_SEGS, swayPath } from "./terrain.js";
 export { landSdf, seaAt, deckAt, onBridge } from "./water.js";
@@ -94,6 +95,7 @@ camera.maxZ = 3200;
 camera.inputs.clear();
 // (now: it adds itself to every material made from here on)
 installShadows({ scene, engine, sun, hemi, camera, LITE });
+installSurface({ scene, engine, sun, hemi, LITE });
 
 // Glow only for things that should bloom (lamps, car lights, signs, tracers).
 // (a quarter-size glow buffer: bloom is blurry anyway, and at 512 it was the
@@ -155,7 +157,7 @@ export function flatMat(name, color, nightK = 0.2) {
   m.emissiveColor = color;
   if (nightK !== 1) m.__shaded = true; // (it can be in shadow: shadows.js)
   if (nightK !== 1) flatMats.push({ m, day: color.clone(), k: nightK });
-  return m;
+  return dress(m);
 }
 export function flatTexMat(name, tex, nightK = 0.2) {
   const m = new BABYLON.StandardMaterial(name, scene);
@@ -163,7 +165,7 @@ export function flatTexMat(name, tex, nightK = 0.2) {
   m.emissiveTexture = tex;
   m.__shaded = true;
   flatMats.push({ m, tex, k: nightK });
-  return m;
+  return dress(m);
 }
 export function litMat(name, color, spec = 0.05) {
   const m = new BABYLON.StandardMaterial(name, scene);
@@ -175,7 +177,7 @@ export function texMat(name, tex, spec = 0.04) {
   const m = new BABYLON.StandardMaterial(name, scene);
   m.diffuseTexture = tex;
   m.specularColor = new C3(spec, spec, spec);
-  return m;
+  return dress(m);
 }
 export function indoor(m) {
   m.__dayEm = m.emissiveColor.clone();
@@ -881,7 +883,8 @@ class VcDiffuse extends BABYLON.MaterialPluginBase {
       // (specularColor is declared from the uniform just after this point: the
       // macro makes that the vertex's grey; it doesn't expand inside itself,
       // so the glossiness still comes from the uniform)
-      CUSTOM_FRAGMENT_BEFORE_LIGHTS: "#define vSpecularColor vec4(vec3(vPlainSpec), vSpecularColor.a)",
+      // (with 2 added for each step of what it's made of: surface.js)
+      CUSTOM_FRAGMENT_BEFORE_LIGHTS: "#define vSpecularColor vec4(vec3(vPlainSpec - 2.0 * floor((vPlainSpec + 0.5) * 0.5)), vSpecularColor.a)",
     };
   }
 }
@@ -900,7 +903,7 @@ function plainKey(m) {
       m.needDepthPrePass || m.useLogarithmicDepth || m.transparencyMode > 0) return null;
   const e = m.emissiveColor;
   if (e.r + e.g + e.b > 0.003) return null;
-  if (m.pluginManager && m.pluginManager._plugins && m.pluginManager._plugins.some((p) => p.isEnabled && !isShadowPlugin(p))) return null;
+  if (m.pluginManager && m.pluginManager._plugins && m.pluginManager._plugins.some((p) => p.isEnabled && !isShadowPlugin(p) && !isSurfacePlugin(p))) return null;
   for (const f of ["diffuseFresnelParameters", "opacityFresnelParameters", "reflectionFresnelParameters", "refractionFresnelParameters", "emissiveFresnelParameters"])
     if (m[f] && m[f].isEnabled) return null;
   const q = (v) => Math.round(v * 64), sp = m.specularColor, am = m.ambientColor;
@@ -922,6 +925,7 @@ function plainGroup(group, key, like) {
     m.maxSimultaneousLights = like.maxSimultaneousLights;
     m.roughness = like.roughness;
     m.__vcd = new VcDiffuse(m);
+    dressPlain(m);
     plainGroups.set(k, (G = { name: "plain" + plainGroups.size, mat: m, meshes: [], mesh: null, isSyn: true }));
   }
   return G;
@@ -991,7 +995,7 @@ function flushBlock(list, G) {
     if (syn) {
       const c = a.mat.diffuseColor;
       for (let k = v0 * 4, e = (v0 + n) * 4; k < e; k += 4) { col[k] = c.r; col[k + 1] = c.g; col[k + 2] = c.b; col[k + 3] = 1; }
-      spec.fill(a.mat.specularColor.g, v0, v0 + n);
+      spec.fill(a.mat.specularColor.g + 2 * plainKind(a.mat.name), v0, v0 + n);
       ranges.push([a.mat, v0, n]);
     }
     const last = parts[parts.length - 1];
@@ -1587,7 +1591,7 @@ function freezable(m) {
   for (const f of ["diffuseFresnelParameters", "opacityFresnelParameters", "reflectionFresnelParameters", "refractionFresnelParameters", "emissiveFresnelParameters"])
     if (m[f] && m[f].isEnabled) return false;
   // (every StandardMaterial carries Babylon's detail-map plugin, off: only one in use counts)
-  if (m.pluginManager && m.pluginManager._plugins && m.pluginManager._plugins.some((p) => p.isEnabled && !(p instanceof VcDiffuse) && !isShadowPlugin(p))) return false;
+  if (m.pluginManager && m.pluginManager._plugins && m.pluginManager._plugins.some((p) => p.isEnabled && !(p instanceof VcDiffuse) && !isShadowPlugin(p) && !isSurfacePlugin(p))) return false;
   return true;
 }
 function manage(m) {

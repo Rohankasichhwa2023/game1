@@ -14,6 +14,7 @@ import { noiseTex } from "./textures.js";
 import { landSdf, seaAt, onBridge, bridgeSpans, SEA_BOX } from "./water.js";
 import { TERRAIN_BOX } from "./terrain.js";
 import { seabedH } from "./underwater.js";
+import { surfaceOn, GRASS } from "./surface.js";
 
 const CELL = 4;
 export const SEA_Y = 0.045;   // the water surface (just over the district ground plates)
@@ -103,7 +104,7 @@ export function buildCoast() {
   isoFill(sand, sdf, nx, nz, x0, z0, -0.075, true, 9);
 
   // grass: everything more than ~6 m inland
-  const grassTex = noiseTex("islandGrassT", "#6f9a4e", 9000, "150,190,100", "40,70,30", 256, [1, 3]);
+  const grassTex = noiseTex("islandGrassT", surfaceOn() ? GRASS : "#6f9a4e", 9000, "150,190,100", "40,70,30", 256, [1, 3], true);
   const grassM = flatTexMat("islandGrassM", grassTex, 0.16);
   grassM.zOffset = -0.5;
   const grass = makeAcc("islandGrass", grassM, 1, 1);

@@ -12,7 +12,7 @@
 //
 // It has its own random numbers (o.seed), never the worlds' generators: those
 // place everything else, and one extra call would move the whole city.
-import { scene } from "./engine.js";
+import { scene, LITE } from "./engine.js";
 
 const TAU = Math.PI * 2;
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -130,4 +130,83 @@ export function fractalTree(o) {
   const mid = [0, o.trunk + (o.height - o.trunk) * 0.35, 0];
   tips.forEach((t, i) => addClump(green[i % 2], t, o.leaf * (0.85 + R() * 0.3), o.tall || 0.8, mid, R));
   return { wood: toMesh("wood", wood), leaves: green.map((g, i) => toMesh("leaves" + i, g)) };
+}
+
+// ---------------------------------------------------------------- whole trees, for foliage.js
+// One mesh, coloured by vertex, each vertex also carrying which way its ball or
+// branch faces and what it's made of (uv, uv2: see foliage.js). The crown is
+// painted darker inside and below, lighter outside and on top.
+const LEAVES = 1, NEEDLES = 2;
+const rgb = (h) => (typeof h === "string" ? [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255) : h);
+function finish(name, g, col, way, kind) {
+  const n = g.pos.length / 3, uv = new Float32Array(n * 2), uv2 = new Float32Array(n * 2), c = new Float32Array(n * 4);
+  for (let i = 0; i < n; i++) {
+    uv[i * 2] = way[i][0]; uv[i * 2 + 1] = way[i][2]; uv2[i * 2] = way[i][1]; uv2[i * 2 + 1] = kind[i];
+    c.set([...col[i], 1], i * 4);
+  }
+  const vd = new BABYLON.VertexData();
+  vd.positions = g.pos; vd.normals = g.nrm; vd.indices = g.idx; vd.uvs = uv; vd.uvs2 = uv2; vd.colors = c;
+  const m = new BABYLON.Mesh(name, scene);
+  vd.applyToMesh(m);
+  m.hasVertexAlpha = false;
+  return m;
+}
+const normalAt = (g, i) => [g.nrm[i * 3], g.nrm[i * 3 + 1], g.nrm[i * 3 + 2]];
+
+// o as for fractalTree; colours: bark, and the two greens ("#rrggbb" or [r, g, b])
+export function leafyTree(name, o, bark, green, green2) {
+  const { segs, tips } = growTree(o), g = { pos: [], nrm: [], idx: [] }, col = [], way = [], kind = [];
+  const B = rgb(bark), G = [rgb(green), rgb(green2)];
+  for (const s of segs) {
+    addBranch(g, s, Math.max(3, (o.sides || 6) - s.level * 2));
+    for (let i = col.length; i < g.pos.length / 3; i++) { way.push(normalAt(g, i)); kind.push(0); col.push(B.map((x) => x * (1 - s.level * 0.08))); }
+  }
+  let seed = (o.seed || 1) + 977;
+  const R = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const tall = o.tall || 0.8, mid = [0, o.trunk + (o.height - o.trunk) * 0.35, 0], H = o.height - o.trunk;
+  tips.forEach((t, k) => {
+    // (a bit bigger than a plain ball would be: its edge is nibbled away, but not on phones)
+    const r = o.leaf * (0.85 + R() * 0.3) * (LITE ? 1.02 : 1.24), tone = 0.93 + R() * 0.14;
+    addClump(g, t, r, tall, mid, R);
+    for (let i = col.length; i < g.pos.length / 3; i++) {
+      const p = [0, 1, 2].map((j) => g.pos[i * 3 + j]), w = norm([(p[0] - t[0]) / r, (p[1] - t[1]) / (r * tall), (p[2] - t[2]) / r]);
+      const out = Math.min(1, Math.hypot(p[0] / (o.width / 2), (p[1] - mid[1]) / (H * 0.6), p[2] / (o.width / 2)));
+      const lit = (0.58 + 0.34 * out + 0.24 * (w[1] * 0.5 + 0.5)) * tone;
+      way.push(w); kind.push(LEAVES); col.push(G[k % 2].map((x) => x * lit));
+    }
+  });
+  return finish(name, g, col, way, kind);
+}
+
+// A pine: tiers of drooping boughs, each a many-pointed cone with a ragged hem,
+// closed from below. o: seed, height, width, trunk (bare part), girth, tiers,
+// sides, under (false: no undersides, for thousands seen from a distance)
+export function pineTree(name, o, bark, green, green2) {
+  let seed = o.seed || 1;
+  const R = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const g = { pos: [], nrm: [], idx: [] }, col = [], way = [], kind = [];
+  const B = rgb(bark), G = [rgb(green), rgb(green2)], { height, trunk, tiers, sides } = o;
+  addBranch(g, { a: [0, 0, 0], b: [0, trunk + (height - trunk) * 0.3, 0], ra: o.girth / 2, rb: o.girth * 0.3 }, 5);
+  for (let i = 0; i < g.pos.length / 3; i++) { way.push(normalAt(g, i)); kind.push(0); col.push(B); }
+  const put = (p, n, k, c) => { g.pos.push(...p); g.nrm.push(...norm(n)); way.push(norm(n)); kind.push(k); col.push(c); return way.length - 1; };
+  const step = (height - trunk) / tiers;
+  for (let t = 0; t < tiers; t++) {
+    const f = t / tiers, y = trunk + step * t, top = t === tiers - 1 ? height : y + step * 2.1, r = (o.width / 2) * (1 - f * 0.86) * (0.94 + R() * 0.12);
+    const turn = R() * TAU, c = rgb(G[t % 2]).map((x) => x * (0.82 + 0.34 * f)), rim = [];
+    for (let k = 0; k < sides; k++) {
+      const a = turn + (k / sides) * TAU, far = r * (k % 2 ? 0.8 : 1.12) * (0.94 + R() * 0.12), low = y - step * (k % 2 ? -0.06 : 0.22);
+      rim.push([Math.cos(a) * far, low, Math.sin(a) * far]);
+    }
+    const rise = r / (top - y);
+    for (let k = 0; k < sides; k++) {
+      const p = rim[k], q = rim[(k + 1) % sides], m = [p[0] + q[0], 0, p[2] + q[2]], l = Math.hypot(m[0], m[2]) || 1;
+      const n = (v) => { const d = Math.hypot(v[0], v[2]) || 1; return [v[0] / d, rise, v[2] / d]; };
+      const i = put([0, top, 0], [m[0] / l, rise, m[2] / l], NEEDLES, c.map((x) => x * 0.72)), j = put(p, n(p), NEEDLES + 0.85, c.map((x) => x * 1.2)), h = put(q, n(q), NEEDLES + 0.85, c.map((x) => x * 1.2));
+      tri(g, i, j, h, [m[0] / l, 0.4, m[2] / l]);
+      if (o.under === false) continue;
+      const dark = c.map((x) => x * 0.5), u = put([0, y + step * 0.5, 0], [0, -1, 0], NEEDLES, dark), v = put(p, [p[0] / r * 0.3, -1, p[2] / r * 0.3], NEEDLES + 0.85, dark), w = put(q, [q[0] / r * 0.3, -1, q[2] / r * 0.3], NEEDLES + 0.85, dark);
+      tri(g, u, v, w, [0, -1, 0]);
+    }
+  }
+  return finish(name, g, col, way, kind);
 }

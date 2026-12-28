@@ -1,6 +1,8 @@
 // underwater.js — under the sea round the cities.
 //
-//   seabedH(x, z)     the sea floor: it runs down from every beach (a few
+//   seabedH(x, z)     the sea floor: a bank ~3 m deep right at the water's
+//                     edge (so you can dive from the first step in), then it
+//                     runs down from every beach (a few
 //                     metres deep in the channels between the islands, ~50 m
 //                     out in the open sea), sand ripples near the shore,
 //                     broad humps and hollows further out
@@ -18,19 +20,37 @@
 // at ~60 m down here, so the edge is never seen.)
 import { scene, clamp, radialTex } from "./engine.js";
 import { landSdf } from "./water.js";
+import { RW, riverDist } from "./london.js";
 import { perlin, sstep } from "./isleGen.js";
 
 export const SURF_Y = 0.045; // the sea surface (coast.js SEA_Y)
 
 // ---------------------------------------------------------------- the sea floor
-export function seabedH(x, z) {
-  const d = landSdf(x, z); // (> 0 out at sea)
-  if (d < -3) return -0.8; // (under the land: never seen)
+// The gentle shelf, without the bank at the shore: what the sewers' levels
+// were planned from (sewers.js), so they stay just where they are.
+export function shelfH(x, z, d = landSdf(x, z)) {
+  if (d < -3) return -0.8;
   const t = Math.max(0, d);
   let h = -0.7 - 5.5 * sstep(0, 50, t) - 13 * sstep(35, 240, t) - 30 * sstep(200, 620, t);
   h += (0.3 * perlin(x / 8.5, z / 8.5) + 0.9 * perlin(x / 41 + 7.3, z / 41)) * sstep(3, 26, t);
   h += 4.5 * perlin(x / 170 - 3.1, z / 170 + 11.7) * sstep(30, 220, t);
   return Math.min(h, -0.7);
+}
+// London's river, where it isn't the sea yet
+export const inRiver = (x, z) => riverDist(x, z) < RW && landSdf(x, z) <= 0;
+// water you can be under: the sea or the river
+export const wetAt = (x, z) => landSdf(x, z) > 0 || riverDist(x, z) < RW;
+// The bank drops away under the edge of the land (BANK0..BANK1 metres in from
+// the shore), so with the floor's 4 m cells it's down by the time it's water.
+const BANK0 = -7.5, BANK1 = -2.5, EDGE = 2.5;
+export function seabedH(x, z) {
+  const d = landSdf(x, z); // (> 0 out at sea)
+  let h = -0.8; // (under the land: never seen)
+  if (d > BANK0) h = Math.min(h, shelfH(x, z, d) - EDGE * sstep(BANK0, BANK1, d) * (1 - sstep(8, 70, d)));
+  // the river bed: ~3 m at the walls, ~5 m down the middle
+  const r = RW - riverDist(x, z);
+  if (r > BANK0) h = Math.min(h, -0.8 - 2.4 * sstep(BANK0, BANK1, r) - 1.7 * sstep(0, 14, r) + 0.3 * perlin(x / 8.5, z / 8.5) * sstep(0, 8, r));
+  return h;
 }
 // How deep the water is here (0 on land).
 export const waterDepth = (x, z) => SURF_Y - seabedH(x, z);

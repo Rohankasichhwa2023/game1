@@ -156,7 +156,10 @@ import {
   setThunderHandler,
   updateIsleFolk,
   isleScare,
+  isleGrass,
+  isleLight,
 } from "./isles.js";
+import { installGrass } from "./grass.js";
 // gunfire and explosions frighten people: the town's, and out in the isles the villagers
 function scare(x, z, r) {
   pedScare(x, z, r);
@@ -165,7 +168,7 @@ function scare(x, z, r) {
 }
 import { TERRAIN_BOX } from "./terrain.js";
 import { buildBridges, seaAt, deckAt, landSdf, onBridge } from "./water.js";
-import { buildUnderwater, updateUnderwater, underwaterNow, seabedH, waterDepth, breathe, SURF_Y } from "./underwater.js";
+import { buildUnderwater, updateUnderwater, underwaterNow, seabedH, waterDepth, wetAt, breathe, SURF_Y } from "./underwater.js";
 import { setUnderSky } from "./waterMat.js";
 import { planSewers, buildSewers, setSewerShown, setSewerSky, updateSewers, sewerFloor, sewerHere, manholeNear, ladderNear, sewerDebug, sewerPoint, sewerChamber, sewerSound, shafts as sewerShafts } from "./sewers.js";
 import { buildSeaLife, updateSeaLife } from "./sealife.js";
@@ -1501,7 +1504,9 @@ function applyTimeOfDay() {
   glow.intensity = 0.42 + 0.55 * lit;
   // bloom only once it's getting dark (lamps / windows / headlights matter);
   // in full daylight it was the biggest GPU cost for very little to see
-  glow.isEnabled = lit > 0.02;
+  // (not out in the city: the glow pass knows nothing of the buildings, so lamps
+  // and neon behind them showed through as pale blobs hanging in the air)
+  glow.isEnabled = lit > 0.02 && !!(home || realm);
   if (inClub()) clubLight(); // (inside a club: its own light, not the sky's)
   setSewerSky(f); // (what comes down through the grates)
   if (home && home.sewer) sewerLight();
@@ -3646,7 +3651,7 @@ let swimming = false,
   swimMove = 0,
   swimPhase = 0,
   lastSplashAt = 0;
-// Diving: Space out in deep water takes you under (see updateDive).
+// Diving: Space in the water takes you under (see updateDive).
 let diving = false,
   breath = 1, // 1 = full lungs … 0 = out of air (AIR_TIME seconds of it)
   divePitch = 0, // the body tipped head down (+) / up (−) the way you're swimming
@@ -4148,7 +4153,7 @@ function updatePlayer(dt) {
 
   if (!keys.Space) spaceHold = false;
   if (onGround && keys.Space && !spaceHold && !downed && !meleeLocked()) {
-    // out in deep water: under you go (by a wall or a jetty: up onto it)
+    // in the water: under you go, right from the shore (by a wall or a jetty: up onto it)
     if (swimming && diveSpot()) {
       startDive();
       return;
@@ -4579,12 +4584,13 @@ function poseSwim(dt, moving, sprint) {
 }
 
 // ---------------------------------------------------------------- diving
-// Out in water deeper than you are tall, Space takes you under. Then you swim
+// In the sea or London's river, right from the water's edge, Space takes you
+// under. Then you swim
 // where you look (W / S, A / D to the side), Space up, C down, Shift faster;
 // let go and you drift slowly up. You've 45 s of air (less, sprinting): it
 // refills as soon as your head's out. Run out and the water starts to hurt;
-// stay down and you drown. Swim up to the surface, or into the shallows, and
-// you're swimming on top again.
+// stay down and you drown. Swim up to the surface, or in against the shore (you
+// rise along it), and you're swimming on top again.
 const airWrap = document.createElement("div");
 airWrap.style.cssText =
   "position:fixed;left:34px;bottom:346px;width:230px;height:7px;background:rgba(0,0,0,.55);border-radius:4px;overflow:hidden;z-index:15;pointer-events:none;opacity:0;transition:opacity .4s;box-shadow:0 1px 6px rgba(0,0,0,.4)";
@@ -4609,10 +4615,10 @@ function updateAirHud() {
     airBar.style.background = v > 30 ? "#5cc8f0" : v > 12 ? "#e0b13a" : "#d8423a";
   }
 }
-// Deep enough here to dive, and not right by something to climb out onto?
+// Water to dive in (it's deep enough everywhere), and not right by something to climb out onto?
 function diveSpot() {
   if (realm || home || vehicle || wallClimb) return false;
-  if (waterDepth(pos.x, pos.z) < 2.2) return false;
+  if (waterDepth(pos.x, pos.z) < 2) return false;
   const ax = pos.x + Math.sin(facing) * 0.9,
     az = pos.z + Math.cos(facing) * 0.9;
   return supportHeight(ax, az, 1.2) <= pos.y + 0.25;
@@ -4719,10 +4725,18 @@ function updateDive(dt) {
     pos.x = ox;
     pos.z = oz;
     diveVel.x = diveVel.z = 0;
+    // (swimming in against the shore: up along it)
+    if (wl > 0.01 && fy > -0.35 && !wetAt(ox + (wx / wl) * 0.6, oz + (wz / wl) * 0.6)) diveVel.y = Math.max(diveVel.y, 1.6);
   }
   clampToWorld();
-  // up and down: not into the sea floor; at the top, out you come
+  // up and down: not into the sea floor, nor up through a bridge that's low
+  // over the water; at the top, out you come
+  const oy = pos.y;
   pos.y += diveVel.y * dt;
+  if (diveVel.y > 0 && !inWater(pos.x, pos.z)) {
+    pos.y = oy;
+    diveVel.y = 0;
+  }
   const bed = seabedH(pos.x, pos.z) + 0.45;
   if (pos.y < bed) {
     pos.y = bed;
@@ -4802,7 +4816,7 @@ let uwWas = false;
 function updateUnderwaterView(dt) {
   const c = camera.position;
   const city = !home && !realm;
-  const on = city && c.y < SURF_Y && seaAt(c.x, c.z);
+  const on = city && c.y < SURF_Y && (diving || wetAt(c.x, c.z)); // (diving by the shore, the camera may be back under the land's edge)
   const light = clamp((hemi.intensity - 0.3) / 0.48, 0, 1);
   _toSun.copyFrom(sun.direction).scaleInPlace(-1).normalize();
   updateUnderwater(dt, camera, on, light, _toSun);
@@ -6960,7 +6974,7 @@ function inWater(x, z, y = pos.y) {
   if (realm === "isle") return !home && seaAt(x, z) && !onSeaLinePier(x, z, y); // (the isles' sea: wherever the land is under it)
   if (home || realm) return false; // (interiors are built far out in what is now open sea)
   if (seaAt(x, z)) return !(onBridge(x, z) && y >= deckAt(x, z) - 1.6) && !onSeaLinePier(x, z, y);
-  return riverDist(x, z) < RW - 0.3 && roadDist(x, z) > 0;
+  return riverDist(x, z) < RW - 0.3 && (roadDist(x, z) > 0 || y < -1.1); // (diving, you can go under its bridges)
 }
 // Left/right placement (-1..1) of a world point relative to the camera.
 function panOf(x, z) {
@@ -10787,6 +10801,7 @@ function frameDt() {
   // Every mover sub-steps its collisions, so the bigger step is safe.
   return Math.min(Math.max(d, 0), 0.1);
 }
+installGrass({ scene, camera, sun, hemi, flatMats, player: pos, landH, landSdf, query, circleHit, isleGrass, isleLight, LITE });
 // (material updates were held through the build, engine.js: flag them all now, before the first frame)
 releaseMaterials();
 engine.runRenderLoop(() => {

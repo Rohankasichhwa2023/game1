@@ -7,6 +7,7 @@ import {
   addFlatQuad, setXF, clearXF, makeXF, xfp, mergedTemplate, canvasTex, staticInstance, ambientParticles, seaAt,
 } from "./engine.js";
 import { makeWaterMat } from "./waterMat.js";
+import { surfaceOn, GRASS } from "./surface.js";
 import { slabTex, noiseTex, railingTex } from "./textures.js";
 import { edges, pathAt, roadDist, asphaltDist, landmarks, lampSpots, bulbMats } from "./roads.js";
 import { LONDON, RW, river, riverDist, lrand, lrr, lpick } from "./london.js";
@@ -115,7 +116,7 @@ function statue(x, z, h = 3.2) {
   addSolid(x - 1.2, 0, z - 1.2, x + 1.2, h + 2.3, z + 1.2);
 }
 function buildSquares() {
-  const lawnM = flatMat("lonLawnM", hex("#5d8c40"), 0.16); lawnM.zOffset = -2;
+  const lawnM = flatMat("lonLawnM", hex(surfaceOn() ? GRASS : "#5d8c40"), 0.16); lawnM.zOffset = -2;
   const gravelM = flatMat("lonGravelM", hex("#c8b993"), 0.2); gravelM.zOffset = -3;
   const gravel = makeAcc("lonGravel", gravelM);
   for (const sq of landmarks.londonSquares || []) {

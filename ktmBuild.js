@@ -23,6 +23,7 @@ import {
 } from "./engine.js";
 import { TERRAIN_BOX } from "./terrain.js";
 import { FAC, noiseTex, slabTex } from "./textures.js";
+import { surfaceOn } from "./surface.js";
 import { KTM, KTM_ALL, KTM_CORE, HILL, krand, krr, kpick, inHillTown, withHillRng } from "./kathmandu.js";
 import { roadDist } from "./roads.js";
 
@@ -48,10 +49,7 @@ function initMats() {
       }
       ctx.fillStyle = "rgba(40,15,8,0.45)"; ctx.fillRect(0, y + S / 16 - 3, S, 3);
     }
-    for (let i = 0; i < 14; i++) {                                         // weathered patches
-      ctx.fillStyle = `rgba(50,40,30,${0.1 + Math.random() * 0.15})`;
-      ctx.beginPath(); ctx.arc(Math.random() * S, Math.random() * S, 10 + Math.random() * 30, 0, Math.PI * 2); ctx.fill();
-    }
+    if (surfaceOn()) { ctx.fillStyle = "#91492f"; ctx.fillRect(0, 0, S, S); } // (surface.js draws the tiles)
   });
   const brick = canvasTex("ktmBrick", 256, (ctx, S) => {
     ctx.fillStyle = "#b5543a"; ctx.fillRect(0, 0, S, S);
@@ -60,7 +58,7 @@ function initMats() {
       ctx.fillRect(Math.random() * S, Math.random() * S, 3 + Math.random() * 6, 2);
     }
     ctx.fillStyle = "rgba(201,183,156,0.35)";
-    for (let y = 0; y < S; y += 5) ctx.fillRect(0, y, S, 1);
+    if (!surfaceOn()) for (let y = 0; y < S; y += 5) ctx.fillRect(0, y, S, 1);
   });
   const lat = canvasTex("ktmLattice", 128, (ctx, S) => {
     ctx.fillStyle = "#1c110b"; ctx.fillRect(0, 0, S, S);

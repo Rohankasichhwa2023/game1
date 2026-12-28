@@ -2,6 +2,7 @@
 // look, a night emissive "lit windows" variant and, for enterable types, an
 // interior variant with the same window layout), roofs, ground and paving.
 import { scene, rand, rr, pick, canvasTex, makeAcc, C3 } from "./engine.js";
+import { dress, surfaceOn } from "./surface.js";
 
 export const facadeList = [];
 const LIT = ["#ffd27a", "#ffe3a3", "#f6c66a", "#fff0c8", "#ffcf8a"];
@@ -95,13 +96,26 @@ function speckle(ctx, S, n, light, dark, a0, a1, w0, w1, h = 2) {
   }
 }
 
+// What of a painted facade is wall, and what's window, frame, shutter or sign:
+// whatever the painting changed after the wall itself was laid down. Kept in
+// the picture's alpha channel (nothing else reads it): surface.js puts brick or
+// plaster on the wall only.
+const pixels = (ctx) => ctx.getImageData(0, 0, ctx.canvas.width, ctx.canvas.height);
+function markWalls(ctx, bare) {
+  const im = pixels(ctx), a = im.data, b = bare.data;
+  for (let i = 0; i < a.length; i += 4)
+    if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 6) a[i + 3] = 128;
+  CanvasRenderingContext2D.prototype.putImageData.call(ctx, im, 0, 0); // (past scaledCtx's own)
+}
 function makeFacade(name, style, withInner = false) {
   const { cols, rows } = style;
   const paint = (mode) => (ctx, S) => {
     const cw = S / cols, ch = S / rows;
     style.bg(ctx, S, mode, cw, ch);
+    const bare = mode === "day" && surfaceOn() ? pixels(ctx) : null;
     for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) style.cell(ctx, c * cw, r * ch, cw, ch, mode, c, r);
     if (style.post) style.post(ctx, S, mode, cw, ch);
+    if (bare) markWalls(ctx, bare);
   };
   const SZ = style.size || 512;
   const tex = canvasTex(name, SZ, paint("day"));
@@ -123,6 +137,7 @@ function makeFacade(name, style, withInner = false) {
   const sp = style.spec ?? 0.04;
   mat.specularColor = new C3(sp, sp, sp);
   mat.specularPower = 48;
+  dress(mat, true);
   const tileW = cols * style.cellW, tileH = rows * style.cellH;
   const f = { name, style, mat, nightTex, out: makeAcc(name + "Out", mat, tileW, tileH) };
   if (withInner) {
@@ -365,9 +380,9 @@ function createLondonFacades() {
         if (m !== "day") return;
         speckle(ctx, S, 4200, "200,180,150", "40,30,20", 0.05, 0.16, 3, 8);
         ctx.fillStyle = `rgba(60,50,40,0.18)`;
-        for (let yy = 0; yy < S; yy += 6) ctx.fillRect(0, yy, S, 1);
+        if (!surfaceOn()) for (let yy = 0; yy < S; yy += 6) ctx.fillRect(0, yy, S, 1);
         ctx.fillStyle = mortar;
-        ctx.globalAlpha = 0.25;
+        ctx.globalAlpha = surfaceOn() ? 0.1 : 0.25;
         for (let i = 0; i < 260; i++) ctx.fillRect(rand() * S, Math.floor(rand() * S / 6) * 6, rr(8, 14), 5);
         ctx.globalAlpha = 1;
       },
@@ -506,9 +521,6 @@ function createKathmanduFacades() {
         if (r === 0) lattice(ctx, m, x + cw * 0.1, y + ch * 0.22, cw * 0.8, ch * 0.5);
         else lattice(ctx, m, x + cw * 0.34, y + ch * 0.26, cw * 0.32, ch * 0.42, 0.35);
       },
-      post(ctx, S, m) {
-        if (m === "day") for (let r = 0; r < 2; r++) fill(ctx, "rgba(40,15,8,0.16)", 0, r * S / 2 + S / 2 - 12, S, 12);  // soot under the eaves / bands
-      },
     });
   }
   // ground storey: plain and solid, small lattice windows and a carved door
@@ -516,10 +528,6 @@ function createKathmanduFacades() {
     cols: 2, rows: 1, cellW: 2.4, cellH: 3.2, spec: 0.03, wall: "#a94d35",
     bg(ctx, S, m) {
       brickBg(ctx, S, m, "#a94d35");
-      if (m !== "day") return;
-      const g = ctx.createLinearGradient(0, S * 0.7, 0, S);
-      g.addColorStop(0, "rgba(30,15,10,0)"); g.addColorStop(1, "rgba(30,15,10,0.45)");   // damp + soot near the street
-      fill(ctx, g, 0, S * 0.7, S, S * 0.3);
     },
     cell(ctx, x, y, cw, ch, m, c) {
       if (c === 0) { lattice(ctx, m, x + cw * 0.38, y + ch * 0.32, cw * 0.24, ch * 0.16, 0.3); return; }
@@ -601,7 +609,7 @@ function createKathmanduFacades() {
       fill(ctx, bg(m, wall), 0, 0, S, S);
       if (m !== "day") return;
       speckle(ctx, S, 700, "255,255,255", "90,80,60", 0.04, 0.1, 2, 6);
-      for (let i = 0; i < 6; i++) fill(ctx, "rgba(80,70,55,0.08)", rand() * S, 0, rr(3, 10), S);   // rain streaks
+      for (let i = 0; i < 6; i++) { rand(); rr(3, 10); }   // (rain streaks once: the walls are kept clean, but the city's random numbers mustn't shift)
       fill(ctx, "rgba(255,255,255,0.35)", 0, S - 7, S, 5);                                     // slab edge
     },
     cell(ctx, x, y, cw, ch, m) {
@@ -650,6 +658,7 @@ export function tileRoofTex() {
       }
       fill(ctx, "rgba(60,20,10,0.35)", 0, r * rowH + rowH - 2, S, 2);
     }
+    if (surfaceOn()) fill(ctx, "#ab4b2e", 0, 0, S, S); // (surface.js draws the tiles; the rand()s above still have to be used up)
   });
 }
 export function slateRoofTex() {
@@ -658,6 +667,7 @@ export function slateRoofTex() {
     for (let r = 0; r < S / 12; r++) {
       for (let x = -(r % 2) * 9; x < S; x += 18) fill(ctx, pick(["#4a5260", "#525b69", "#444b57", "#56606e"]), x + 1, r * 12 + 1, 16, 10);
     }
+    if (surfaceOn()) fill(ctx, "#4c5462", 0, 0, S, S);
   });
 }
 export function zincRoofTex() {
@@ -689,13 +699,14 @@ export function railingTex() {
 }
 
 // ---------------------------------------------------------------- ground + paving
-export function noiseTex(name, base, n, light, dark, size = 256, blob = [1, 3]) {
+export function noiseTex(name, base, n, light, dark, size = 256, blob = [1, 3], plain = false) {
   return canvasTex(name, size, (ctx, S) => {
     fill(ctx, base, 0, 0, S, S);
     for (let i = 0; i < n; i++) {
       ctx.fillStyle = `rgba(${rand() < 0.5 ? light : dark},${rr(0.04, 0.16)})`;
       ctx.fillRect(rand() * S, rand() * S, rr(blob[0], blob[1]), rr(blob[0], blob[1]));
     }
+    if (plain && surfaceOn()) fill(ctx, base, 0, 0, S, S); // (surface.js draws it)
   });
 }
 export function slabTex(name, base, line, n = 4, size = 256) {
@@ -705,6 +716,7 @@ export function slabTex(name, base, line, n = 4, size = 256) {
       ctx.fillStyle = `rgba(${rand() < 0.5 ? "255,255,255" : "0,0,0"},${rr(0.02, 0.06)})`;
       ctx.fillRect(rand() * S, rand() * S, 2, 2);
     }
+    if (surfaceOn()) return; // (surface.js draws the slabs)
     ctx.fillStyle = line;
     for (let i = 0; i <= n; i++) { ctx.fillRect((i * S) / n - 1, 0, 2, S); ctx.fillRect(0, (i * S) / n - 1, S, 2); }
   });
@@ -719,5 +731,6 @@ export function cobbleTex() {
       ctx.ellipse(c * 16 + ox + 8, r * 16 + 8, 7, 6.5, 0, 0, Math.PI * 2);
       ctx.fill();
     }
+    if (surfaceOn()) fill(ctx, "#a69c87", 0, 0, S, S);
   });
 }

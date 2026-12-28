@@ -94,6 +94,9 @@ uniform vec3 skyAmb;
 uniform vec3 groundAmb;
 uniform float snowLine;
 uniform float wet;
+#ifdef TURF
+uniform highp sampler2DArray sfColour;
+#endif
 #ifdef PCSS
 ${shadowGLSL}
 #endif
@@ -117,6 +120,10 @@ void main() {
   // heather and bare earth higher up
   grass = mix(grass, vec3(0.33, 0.29, 0.21), smoothstep(230.0, 400.0, h + (n1 - 0.45) * 90.0));
   grass *= 0.86 + 0.22 * n2 * near + 0.1 * n4 * near;
+#ifdef TURF
+  // close to: the blades of it (surface.js's grass, layer 8)
+  grass *= mix(vec3(1.0), texture(sfColour, vec3(p / 1.8, 8.0)).rgb * 2.0, 1.0 - smoothstep(60.0, 160.0, dist));
+#endif
   // worn earth: paths and the village ground
   grass = mix(grass, vec3(0.30, 0.25, 0.18) * (0.85 + 0.25 * n2), vCol.a);
 

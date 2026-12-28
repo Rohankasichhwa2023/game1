@@ -2137,31 +2137,28 @@ export function updateHimalaya(dt, cam, inRealm) {
 
 // ---------------------------------------------------------------- the loading screen
 let ov = null;
-export function showRealmLoading(title, sub) {
+// world: "city" | "him" | "isle", whose pictures to show (loading.js)
+export function showRealmLoading(title, sub, world) {
   if (!ov) {
     ov = document.createElement("div");
     ov.id = "himLoading";
     ov.innerHTML = `
 <style>
-#himLoading{position:fixed;inset:0;z-index:60;display:flex;flex-direction:column;align-items:center;justify-content:center;
-  background:linear-gradient(#0b1630 0%,#2a4a7a 55%,#9fb6d4 100%);color:#fff;font-family:system-ui,-apple-system,Segoe UI,sans-serif;
+#himLoading{position:fixed;inset:0;z-index:60;display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-end;
+  box-sizing:border-box;padding:0 max(5vw,env(safe-area-inset-right)) max(5vh,env(safe-area-inset-bottom)) max(5vw,env(safe-area-inset-left));background:#0b1424;color:#fff;font-family:system-ui,-apple-system,Segoe UI,sans-serif;
   opacity:0;transition:opacity .35s;pointer-events:none}
 #himLoading.on{opacity:1;pointer-events:auto}
-#himLoading svg{position:absolute;left:0;right:0;bottom:0;width:100%;height:46%}
-#himLoading .t{position:relative;font-size:46px;font-weight:800;letter-spacing:.32em;text-shadow:0 2px 14px rgba(0,0,0,.4)}
-#himLoading .s{position:relative;margin-top:10px;font-size:15px;letter-spacing:.14em;opacity:.85}
-#himLoading .b{position:relative;margin-top:34px;width:320px;height:6px;border-radius:3px;background:rgba(255,255,255,.22);overflow:hidden}
+#himLoading .t{position:absolute;top:max(5vh,env(safe-area-inset-top));font-size:clamp(15px,1.6vw,22px);font-weight:800;letter-spacing:.32em;text-shadow:0 2px 14px rgba(0,0,0,.7)}
+#himLoading .s{position:relative;font-size:13px;letter-spacing:.14em;text-shadow:0 1px 6px rgba(0,0,0,.7)}
+#himLoading .b{position:relative;margin-top:10px;width:100%;height:6px;border-radius:3px;background:rgba(255,255,255,.22);overflow:hidden}
 #himLoading .b i{display:block;height:100%;width:0;background:#fff;border-radius:3px;transition:width .2s}
-#himLoading .l{position:relative;margin-top:12px;font-size:12px;letter-spacing:.18em;opacity:.75;text-transform:uppercase}
+#himLoading .lslides figcaption{bottom:calc(max(5vh,env(safe-area-inset-bottom)) + 84px)}
+#himLoading .l{position:relative;margin-top:8px;min-height:15px;font-size:12px;letter-spacing:.18em;opacity:.75;text-transform:uppercase}
 </style>
-<svg viewBox="0 0 1000 300" preserveAspectRatio="none">
-  <path d="M0 300 L0 210 L80 170 L140 190 L230 110 L290 150 L360 90 L420 130 L470 40 L520 100 L560 80 L640 150 L700 120 L780 170 L860 130 L930 180 L1000 150 L1000 300Z" fill="#e8eef6" opacity=".9"/>
-  <path d="M0 300 L0 240 L120 200 L200 230 L300 180 L380 220 L470 150 L560 210 L650 190 L760 230 L860 200 L1000 230 L1000 300Z" fill="#5f7898"/>
-  <path d="M0 300 L0 270 L160 250 L320 268 L500 240 L680 262 L840 250 L1000 265 L1000 300Z" fill="#2b3d57"/>
-</svg>
 <div class="t"></div><div class="s"></div><div class="b"><i></i></div><div class="l"></div>`;
     document.body.appendChild(ov);
   }
+  window.__loadSlides?.(ov, world);
   ov.querySelector(".t").textContent = title;
   ov.querySelector(".s").textContent = sub;
   setRealmProgress(0, "");
@@ -2173,5 +2170,7 @@ export function setRealmProgress(p, label) {
   if (label !== undefined) ov.querySelector(".l").textContent = label;
 }
 export function hideRealmLoading() {
-  if (ov) ov.classList.remove("on");
+  if (!ov) return;
+  ov.classList.remove("on");
+  setTimeout(() => !ov.classList.contains("on") && ov.querySelector(".lslides")?.remove(), 500); // (the pictures' memory back, once it's faded)
 }

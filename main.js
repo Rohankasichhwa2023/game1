@@ -10258,7 +10258,7 @@ async function realmJump(to, sub, place, cover = null) {
   else {
     fadeEl.classList.add("on");
     await wait(380);
-    showRealmLoading(REALM_NAMES[to || "city"], "LOADING · " + sub);
+    showRealmLoading(REALM_NAMES[to || "city"], "LOADING · " + sub, to || "city");
   }
   await wait(60);
   const build = to === "him" ? !himalayaBuilt() : to === "isle" ? !islesBuilt() : false;

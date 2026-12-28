@@ -847,7 +847,7 @@ initJobs({
     return pos;
   },
   vehicle: () => vehicle,
-  vehicleHealth: () => (vehicle ? vehicle.health ?? specOf(vehicle).hits * 10 : null),
+  vehicleHealth: () => (vehicle ? vehicle.health ?? fullHealth(specOf(vehicle)) : null),
   onFoot: () => !vehicle,
   night: () => !!state.night,
   wanted: () => wanted.stars > 0,
@@ -4999,7 +4999,8 @@ function enterVehicle(v) {
   hideRope();
   airVel.x = airVel.z = 0;
   vehicle = v;
-  v.wheel = 0; // (steering wheel straight: see steerWheel in vehicles.js)
+  bikeSeat = true;
+  v.wheel = v.wheelV = 0; // (steering wheel straight: see steerWheel in vehicles.js)
   sfx.door();
   // (a plane's engine spools up with the throttle instead of a starter rev)
   if (v.kind !== "plane" && !specOf(v).rowed) sfx.engineStart(specOf(v).name);
@@ -5239,8 +5240,8 @@ function updateLoose(dt) {
         );
         t.hits += I / 7;
       }
-      if (v.health === undefined) v.health = c.hits * 10;
-      v.health -= Math.max(0, I - 4) * 1.1;
+      if (v.health === undefined) v.health = fullHealth(c);
+      v.health -= crashDamage(c, I, 1.1);
       if (v.health <= 0) {
         loose.splice(i, 1);
         removeSolid(v.solid);
@@ -6786,6 +6787,13 @@ function explode(at, scale = 1) {
     }
   }
 }
+// How much a vehicle takes before it blows up: its spec's hits, this many times
+// over in crashes (and ten points of health each), and SHOT_LIFE times in shots.
+// One crash, however fast, never takes more than ONE_CRASH of a full life.
+const LIFE = { car: 3, bike: 5 }, SHOT_LIFE = 2, ONE_CRASH = 0.3;
+const lifeOf = (sp) => LIFE[sp.kind] ?? 2;
+const fullHealth = (sp) => sp.hits * 10 * lifeOf(sp);
+const crashDamage = (sp, impact, k) => Math.min(Math.max(0, impact - 4) * k, fullHealth(sp) * ONE_CRASH);
 function wreck(v) {
   if (v.kind === "plane") {
     if (v.wrecked) return;
@@ -7027,7 +7035,7 @@ function crashFX(at, impact, what = "wall") {
 // Engine smoke once a vehicle is badly damaged (grey → black as it gets worse).
 function updateDamageSmoke(v) {
   const sp = specOf(v),
-    frac = v.health / (sp.hits * 10);
+    frac = v.health / fullHealth(sp);
   if (frac > 0.45 || v.wrecked) return;
   if (!v.smokePS) {
     const ps = new BABYLON.ParticleSystem("engineSmoke", 120, scene);
@@ -7101,7 +7109,7 @@ function throwPlayer(v, impact, dirSign) {
 function onCrash(v, res) {
   const sp = specOf(v),
     I = res.impact;
-  if (v.health === undefined) v.health = sp.hits * 10;
+  if (v.health === undefined) v.health = fullHealth(sp);
   const at = new V3(
     res.x,
     v.mesh.position.y + Math.min(sp.ht * 0.5, 1.0),
@@ -7110,7 +7118,7 @@ function onCrash(v, res) {
   crashFX(at, I, res.traffic || res.vehicle ? "vehicle" : "wall");
   scare(at.x, at.z, 35);
   v.wobble = Math.min(0.14, I * 0.006);
-  v.health -= Math.max(0, I - 4) * (res.traffic ? 0.9 : 1.1);
+  v.health -= crashDamage(sp, I, res.traffic ? 0.9 : 1.1);
   if (res.traffic) {
     const t = res.traffic;
     crime(t.police ? "ramCop" : "ram", t.police ? undefined : 4 + I * 0.3);
@@ -7123,7 +7131,7 @@ function onCrash(v, res) {
       myMass / 2.1,
     );
     t.hits += I / 7;
-    if (t.hits >= t.spec.hits) {
+    if (t.hits >= t.spec.hits * lifeOf(t.spec)) {
       crime("wreck");
       const w = stealTraffic(t);
       w.solid.off = true;
@@ -7147,12 +7155,12 @@ function onCrash(v, res) {
 }
 function damageVehicle(v) {
   if (v.wrecked || v === vehicle) return;
-  if (++v.hits >= specOf(v).hits) wreck(v);
+  if (++v.hits >= specOf(v).hits * SHOT_LIFE) wreck(v);
 }
 function damageTraffic(t) {
   t.hits++;
   t.stopUntil = performance.now() + 6000;
-  if (t.hits >= t.spec.hits) {
+  if (t.hits >= t.spec.hits * SHOT_LIFE) {
     const v = stealTraffic(t);
     v.solid.off = true;
     wreck(v);
@@ -7436,7 +7444,7 @@ function damageShot(hit, dir, g) {
   else if (hit.traffic) {
     if (hit.traffic.police) crime("shootCop");
     // (until it's wrecked: then it isn't traffic any more)
-    for (let i = 0; i < dmg && hit.traffic.hits < hit.traffic.spec.hits; i++) damageTraffic(hit.traffic);
+    for (let i = 0; i < dmg && hit.traffic.hits < hit.traffic.spec.hits * SHOT_LIFE; i++) damageTraffic(hit.traffic);
   } else if (hit.mission) for (let i = 0; i < dmg; i++) hit.mission.onHit();
   else if (hit.ped && hit.ped.cop) policeHit(hit.ped, dmg, kx, kz, "bullet");
   else if (hit.ped && hit.ped.eventPed) {
@@ -7456,6 +7464,7 @@ function damageShot(hit, dir, g) {
 // rendering group, depth cleared first), so they never poke into a wall.
 const FP_STORE = "firstPerson";
 let firstPerson = false;
+let bikeSeat = true; // seen from the seat of the bike you're on (V changes it for this ride)
 try {
   firstPerson = localStorage.getItem(FP_STORE) === "1";
 } catch (e) {}
@@ -7824,14 +7833,23 @@ function updateViewModel(dt) {
   }
 }
 function toggleFirstPerson() {
+  if (vehicle && vehicle.kind === "bike") {
+    // (just for this ride: the next bike starts from the seat again)
+    bikeSeat = !bikeSeat;
+    viewToast(bikeSeat);
+    return;
+  }
   firstPerson = !firstPerson;
   try {
     localStorage.setItem(FP_STORE, firstPerson ? "1" : "0");
   } catch (e) {}
   fpLastYaw = yaw;
   fpLastPitch = pitch;
+  viewToast(firstPerson);
+}
+function viewToast(fp) {
   toast(
-    firstPerson
+    fp
       ? "FIRST-PERSON VIEW<small>V for third person</small>"
       : "THIRD-PERSON VIEW<small>V for first person</small>",
   );
@@ -7843,8 +7861,14 @@ function toggleFirstPerson() {
 // car, built the first time it's needed). A bike: the camera at the rider's
 // eyes over the bike's own tank and bars, the body hidden but for the arms,
 // whose hands are on the grips (gripBars).
+// Every bike starts in first person, whatever the view on foot (bikeSeat).
 const fpRide = () =>
-  firstPerson && !!vehicle && !homeBusy && (vehicle.kind === "car" || vehicle.kind === "bike");
+  !!vehicle && !homeBusy && (vehicle.kind === "car" ? firstPerson : vehicle.kind === "bike" && bikeSeat);
+// How far the view is tipped when you get on a bike (on top of seatCamera's
+// own tilt: ~13° down in all — the road ahead, the bars along the bottom). The
+// mouse moves it from there.
+const BIKE_PITCH = -0.08;
+let chasePitch = null; // (the chase camera's own, for when you go back to it)
 let rideFp = null, // the vehicle being seen from its seat
   cockpitOn = null;
 const cockpits = new Map(); // spec name → its cockpit
@@ -7886,6 +7910,7 @@ function setRideView(v) {
       for (const m of rigArmShapes) m.setEnabled(!hero);
       dressRigArms(false);
       shouldersHome();
+      if ((vehicle === was ? !bikeSeat : !firstPerson) && chasePitch !== null) pitch = chasePitch;
     }
   }
   if (!v) return;
@@ -7901,6 +7926,8 @@ function setRideView(v) {
     cockpitOn = c;
     v.mesh.isVisible = false;
   } else {
+    chasePitch = pitch;
+    pitch = BIKE_PITCH;
     for (const m of player.getChildMeshes(false)) m.isVisible = false;
     dressRigArms(true);
     for (const m of rigArmShapes) {

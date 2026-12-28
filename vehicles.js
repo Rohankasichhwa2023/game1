@@ -45,6 +45,7 @@ export const slopeRoll = (x, z, h, half = 1) =>
 // skis + track) — a bike balances upright instead.
 export const rollsWithGround = (c) => c.kind === "car" || !!c.groundRoll;
 import { edges, pathAt, asphaltDist, roadDist, WORLD } from "./roads.js";
+import { planTurn, takeTurn, poseAhead, bendSpeed, mayEnter, wayBlocked, parkedInWay, boxesTouch } from "./trafficRules.js";
 
 // ---------------------------------------------------------------- specs
 // max / boost are in m/s (× 3.6 = km/h). Shift multiplies top speed by boost.
@@ -2661,6 +2662,7 @@ export function spawnParked(START) {
     makeVehicle(T.start.bike, START.x - 2.6, START.z - 5.8, Math.PI / 2 + 0.3);
   }
 
+  const kerbFrom = vehicles.length;
   const parkable = (e) =>
     e.w >= 10 &&
     e.district !== "park" &&
@@ -2700,6 +2702,7 @@ export function spawnParked(START) {
       placed++;
     }
   }
+  clearLanes(kerbFrom);
   let bikes = 0;
   for (let tries = 0; tries < 400 && bikes < 50; tries++) {
     const e = pickEdge((x) => x.district !== "park" && x.sw >= 3);
@@ -2714,6 +2717,39 @@ export function spawnParked(START) {
     if (asphaltDist(x, z) < 0.3 || !freeSpot(x, z, 1.3)) continue;
     makeVehicle(pick(T.bikes), x, z, Math.atan2(-rx, -rz));
     bikes++;
+  }
+}
+// Where two roads run into each other at a slant, a car parked along one can end
+// up in the other's lane, and hold its traffic up for good: those are taken away
+// again (afterwards, so the seeded city is the same but for them).
+function clearLanes(from) {
+  const q = {}, out = new Set();
+  for (const e of edges) {
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+    for (let i = 0; i < e.xs.length; i++) {
+      x0 = Math.min(x0, e.xs[i]); x1 = Math.max(x1, e.xs[i]);
+      z0 = Math.min(z0, e.zs[i]); z1 = Math.max(z1, e.zs[i]);
+    }
+    const near = [];
+    for (let i = from; i < vehicles.length; i++) {
+      const p = vehicles[i].mesh.position;
+      if (p.x > x0 - 9 && p.x < x1 + 9 && p.z > z0 - 9 && p.z < z1 + 9 && !out.has(vehicles[i])) near.push(vehicles[i]);
+    }
+    if (near.length) for (let s = 0; s <= e.len; s += 2.5) {
+      const p = pathAt(e, s, q), h = Math.atan2(p.tx, p.tz);
+      for (const side of [-1, 1]) {
+        const x = p.x + p.tz * e.lane * side, z = p.z - p.tx * e.lane * side;
+        for (const v of near) {
+          const m = v.mesh.position;
+          if (Math.abs(m.x - x) < 9 && Math.abs(m.z - z) < 9 && boxesTouch(x, z, h, 1.05, 1.5, m.x, m.z, v.heading, v.spec.hw, v.spec.hd)) out.add(v);
+        }
+      }
+    }
+  }
+  for (const v of out) {
+    vehicles.splice(vehicles.indexOf(v), 1);
+    v.solid.off = true;
+    v.mesh.dispose();
   }
 }
 export function swapToBurnt(v) {
@@ -2820,24 +2856,6 @@ export function spawnTraffic() {
     }
   }
 }
-function nextEdge(t, overflow) {
-  const nd = t.dir > 0 ? t.e.b : t.e.a;
-  const opts = nd.edges.filter((e) => e !== t.e);
-  const e = opts.length ? pick(opts) : t.e;
-  if (e === t.e) {
-    t.dir = -t.dir;
-    t.s = t.dir > 0 ? overflow : e.len - overflow;
-    return;
-  }
-  t.e = e;
-  if (e.a === nd) {
-    t.dir = 1;
-    t.s = overflow;
-  } else {
-    t.dir = -1;
-    t.s = e.len - overflow;
-  }
-}
 // Grids for "is anything in front of me?": each awake car used to test every
 // other car and every pedestrian in the world, every frame. Built once per
 // frame; a car then only looks in the 3×3 cells round it. The exact distance
@@ -2869,6 +2887,17 @@ function ahead(qx, qz, halfW, near, far) {
     lat = dx * aFz - dz * aFx;
   return fwd > near && fwd < far && Math.abs(lat) < aT.spec.hw + halfW + 0.25;
 }
+// Is a car standing (or crawling) where t would be at (x, z), heading h?
+function standingAt(x, z, h, t) {
+  const gx = Math.floor(x / CAR_CELL), gz = Math.floor(z / CAR_CELL);
+  for (let i = -1; i <= 1; i++)
+    for (let j = -1; j <= 1; j++) {
+      const cell = carGrid.get((gx + i) * 65536 + gz + j);
+      if (cell) for (const o of cell)
+        if (o !== t && o.speed < 1.5 && boxesTouch(x, z, h, t.spec.hw, t.spec.hd, o.vx, o.vz, o.heading, o.spec.hw, o.spec.hd)) return true;
+    }
+  return false;
+}
 // ctx: { pos, vehicle, peds }
 export function updateTraffic(dtFrame, now, ctx) {
   for (let i = traffic.length - 1; i >= 0; i--)
@@ -2879,8 +2908,8 @@ export function updateTraffic(dtFrame, now, ctx) {
   for (const o of traffic) gridAdd(carGrid, cellKey(o.vx, o.vz, CAR_CELL), o);
   for (const p of ctx.peds) if (!p.dormant) gridAdd(pedGrid, cellKey(p.x, p.z, PED_CELL), p);
   for (const t of traffic) {
-    // far from the player: no avoidance checks, and only every 4th frame (with
-    // the time saved up, so they still drive at the right speed)
+    // far from the player: only every 4th frame (with the time saved up, so they
+    // still drive at the right speed), and people in the road are not looked for
     const far =
       Math.abs(t.vx - ctx.pos.x) > 200 || Math.abs(t.vz - ctx.pos.z) > 200;
     // (whether its mesh is drawn, or it's drawn far off with the others like
@@ -2939,7 +2968,13 @@ export function updateTraffic(dtFrame, now, ctx) {
       if (ahead(ctx.pos.x, ctx.pos.z, ohw, 0.5, sp.hd + ohd + 4.5))
         blocked = true;
     }
-    if (!blocked && !far) {
+    planTurn(t);
+    t.by = null;
+    // stood behind another car for ages (a knot nobody can drive out of): out of
+    // sight, or after long enough anyway, it's let through
+    if (t.wait > (inView(t.vx, 1, t.vz, sp.hd + 1) ? 40 : 10)) t.free = now + 3000;
+    if (!blocked && !(now < t.free)) {
+      const look = 3.2 + (t.speed * t.speed) / 40 + (far ? t.speed * dt * 1.5 : 0);
       const gx = Math.floor(t.vx / CAR_CELL), gz = Math.floor(t.vz / CAR_CELL);
       cars: for (let i = -1; i <= 1; i++)
         for (let j = -1; j <= 1; j++) {
@@ -2948,8 +2983,9 @@ export function updateTraffic(dtFrame, now, ctx) {
           for (const o of cell) {
             if (o === t || Math.abs(o.vx - t.vx) > 20 || Math.abs(o.vz - t.vz) > 20)
               continue;
-            if (Math.abs(angDiff(o.heading, t.heading)) > 1.1) continue;
-            if (ahead(o.vx, o.vz, o.spec.hw, 1.0, sp.hd + o.spec.hd + 4.5)) {
+            // (whichever way it's heading: crossing, turning, coming the other way)
+            if (wayBlocked(t, o, look)) {
+              t.by = o;
               blocked = true;
               break cars;
             }
@@ -2978,23 +3014,27 @@ export function updateTraffic(dtFrame, now, ctx) {
         cz = t.vz + fz * reach;
       for (const s of query(cx - 3.5, cx + 3.5, cz - 3.5, cz + 3.5)) {
         if (!s.vehicle) continue;
-        if (ahead(s.rot.cx, s.rot.cz, 1.0, 0.5, sp.hd + 6)) {
+        if (parkedInWay(t, s, 3.2 + (t.speed * t.speed) / 40)) {
           blocked = true;
           break;
         }
       }
     }
     const base = (SPEED[t.e.kind] ?? 10) * t.mult;
-    const target = blocked ? 0 : base;
+    // slow for the bend, and wait at a junction another car is crossing
+    const stop = now < t.free ? Infinity : mayEnter(t, now, standingAt);
+    const target = blocked || stop < 0.3 ? 0 : Math.min(base, bendSpeed(t), stop < Infinity ? Math.sqrt(14 * stop) : 99);
+    t.wait = (t.by || stop < 1) && t.speed < 0.3 && !(now < t.free) ? (t.wait || 0) + dt : 0;
     t.speed += clamp(target - t.speed, -24 * dt, 6 * dt);
     t.s += t.dir * t.speed * dt;
     let guard = 0;
     while ((t.s > t.e.len || t.s < 0) && guard++ < 4)
-      nextEdge(t, t.s > t.e.len ? t.s - t.e.len : -t.s);
+      takeTurn(t, t.s > t.e.len ? t.s - t.e.len : -t.s);
 
-    const [x, z, h] = laneTarget(t);
+    const { x, z, h } = poseAhead(t, 0);
     const d = Math.hypot(x - t.vx, z - t.vz);
-    if (d > 0.6) {
+    if (d > 0.6 + t.speed * dt * 1.5) {
+      // (knocked off its line: back to it)
       const k = Math.min(1, dt * (d > 2 ? 1.5 : 5));
       t.vx += (x - t.vx) * k;
       t.vz += (z - t.vz) * k;
@@ -3003,7 +3043,7 @@ export function updateTraffic(dtFrame, now, ctx) {
       t.vz = z;
     }
     const h0 = t.heading;
-    t.heading += angDiff(h, t.heading) * Math.min(1, dt * (sp.hd > 3 ? 4 : 7));
+    t.heading += angDiff(h, t.heading) * Math.min(1, dt * (sp.hd > 3 ? 8 : 12));
     settle(t, dt, h0);
   }
   for (const t of fallenBikes) {
@@ -3303,8 +3343,23 @@ const WHEEL_BACK = 6.5;                         // back toward centre (let go / 
 // part way, the wheel here goes part way too)
 const keySteer = (keys) =>
   typeof keys.__steer === "number" ? clamp(keys.__steer, -1, 1) : (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
+// A bike is leaned into a turn, not flicked: its bars swing over like a damped
+// spring (no jerk at either end), most of the way in ~0.55 s, a little quicker
+// coming back up. (Worked out exactly, so it's the same at any frame rate.)
+const BIKE_IN = 7, BIKE_BACK = 8.5;
+// ... and the faster it goes the wider it turns: sideways pull (m/s²) it can
+// hold, the least it can always turn (rad/s), and its share of the spec's turn
+const BIKE_GRIP = 20, BIKE_LEAST = 0.5, BIKE_TURN = 0.6;
+const bikeTurn = (c, speed, sf) => Math.min(c.turn * BIKE_TURN * sf, Math.max(BIKE_LEAST, BIKE_GRIP / Math.max(1, Math.abs(speed))));
 function steerWheel(v, keys, dt, speedFrac) {
   const target = keySteer(keys);
+  if (v.kind === "bike") {
+    const x = (v.wheel || 0) - target, o = Math.abs(target) < 0.05 ? BIKE_BACK : BIKE_IN;
+    const k = (v.wheelV || 0) + o * x, e = Math.exp(-o * dt);
+    v.wheel = clamp(target + (x + k * dt) * e, -1, 1);
+    v.wheelV = ((v.wheelV || 0) - o * k * dt) * e;
+    return v.wheel;
+  }
   let w = v.wheel || 0;
   const back = target === 0 || (w !== 0 && Math.sign(target) !== Math.sign(w));
   const rate = back ? WHEEL_BACK : WHEEL_IN_SLOW + (WHEEL_IN_FAST - WHEEL_IN_SLOW) * clamp(speedFrac, 0, 1);
@@ -3551,7 +3606,7 @@ export function driveVehicle(v, dt, keys, enterables, supportHeight) {
   // drifting: the body swings round harder; steering against the slide
   // (counter-steer) catches it
   const counter = steer !== 0 && Math.sign(steer) !== Math.sign(slip0) && Math.abs(slip0) > 0.1;
-  const totalTurn = steer * c.turn * sf * Math.sign(v.speed) * dt * (drifting ? 1.75 : counter ? 0.6 : 1);
+  const totalTurn = steer * (v.kind === "bike" ? bikeTurn(c, v.speed, sf) : c.turn * sf) * Math.sign(v.speed) * dt * (drifting ? 1.75 : counter ? 0.6 : 1);
   // how fast the direction of travel catches up with where the car points:
   // drifting it lags well behind, otherwise the tyres grip (a quick recovery)
   const gripK = drifting ? 2.4 : Math.abs(slip0) > 0.04 ? (counter ? 7 : 4.5) : 14;

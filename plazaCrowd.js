@@ -3,13 +3,12 @@
 // the screens, holding phones up for photos, stepping round each other and
 // round you, scattering at gunfire.
 //
-// They're separate from people.js's pedestrians (each of those is ~8 meshes
-// with its own animation and behaviour): this crowd is built for numbers.
+// They're separate from people.js's pedestrians (each of those has its
+// own life and behaviour): this crowd is built for numbers.
 //
 // How it stays cheap:
-//   * GPU: the whole crowd is 5 draw calls. Every body part (torsos, heads,
-//     hair, legs, arms) is one mesh drawn with thin instances — one 4×4 matrix
-//     per person per part in a flat buffer, colours fixed at load.
+//   * GPU: they're drawn by folk.js together with the pedestrians, in the same
+//     few draw calls; only those in view are sent, the near ones in more detail.
 //   * CPU: no per-person scene nodes, no allocations per frame — everything
 //     lives in typed arrays. Walkable ground is a 1 m bitmap worked out once,
 //     so "can I step there?" is one array read. Neighbours come from a
@@ -24,6 +23,7 @@
 //   * Nothing here uses the shared seeded rand(), so the city stays the same.
 import { scene, engine, terrainH, query, circleHit, state as world } from "./engine.js";
 import { asphaltDist, roadDist } from "./roads.js";
+import { folkReady, folkPut, folkAt, packLook, FOLK_KINDS, FOLK_NEAR } from "./folk.js";
 
 const MAX = 900; // people at full quality
 const MIN = 220; // never fewer than this
@@ -48,9 +48,9 @@ let GW = 0, gx0 = 0, gz0 = 0, mask = null;
 let X, Z, Y, H, SPD, WANT, PH, TIM, ST, SC, LAST, TURN;
 // neighbour grid
 let NG = 0, head = null, next = null;
-// meshes + buffers
-const M = {}; // torso, head, hair, legs, arms
-const B = {}; // matrix buffers
+// how they look: colours as folk.js packs them; the leg and arm swing they
+// were last given
+let LOOK, SW, BOB;
 
 const WALK = 0, STAND = 1, PHOTO = 2, FLEE = 3;
 
@@ -85,71 +85,26 @@ function buildMask() {
   return n;
 }
 
-// ---------------------------------------------------------------- the bodies
-function makeMeshes() {
-  const MB = BABYLON.MeshBuilder;
-  const mat = (name) => {
-    const m = new BABYLON.StandardMaterial(name, scene);
-    m.diffuseColor = new BABYLON.Color3(1, 1, 1);
-    m.specularColor = new BABYLON.Color3(0.04, 0.04, 0.04);
-    return m;
-  };
-  const bake = (m) => { m.bakeCurrentTransformIntoVertices(); return m; };
-  const torso = MB.CreateCapsule("pcTorso", { radius: 0.19, height: 0.68, tessellation: 7, subdivisions: 1, capSubdivisions: 2 }, scene);
-  torso.position.y = 1.2; torso.scaling.set(1.1, 1, 0.72);
-  const headM = MB.CreateSphere("pcHead", { diameter: 0.24, segments: 5 }, scene);
-  headM.position.y = 1.68;
-  const hair = MB.CreateSphere("pcHair", { diameter: 0.26, segments: 5, slice: 0.55 }, scene);
-  hair.position.y = 1.7;
-  const leg = MB.CreateCapsule("pcLeg", { radius: 0.085, height: 0.9, tessellation: 6, subdivisions: 1, capSubdivisions: 1 }, scene);
-  leg.position.y = -0.45; // pivots at the hip
-  const arm = MB.CreateCapsule("pcArm", { radius: 0.06, height: 0.64, tessellation: 6, subdivisions: 1, capSubdivisions: 1 }, scene);
-  arm.position.y = -0.3; // pivots at the shoulder
-  const parts = { torso, head: headM, hair, legs: leg, arms: arm };
-  for (const [k, m] of Object.entries(parts)) {
-    bake(m);
-    m.material = mat("pcM_" + k);
-    m.isPickable = false;
-    m.alwaysSelectAsActiveMesh = false;
-    M[k] = m;
-  }
-}
-
+// ---------------------------------------------------------------- the looks
 const SHIRTS = ["#c0392b", "#2c3e50", "#ecf0f1", "#27ae60", "#f1c40f", "#8e44ad", "#3d6fa8", "#d35400", "#1d1d1d", "#7f8c8d", "#e84393", "#00a8a8", "#f5f5f5", "#202838"];
 const PANTS = ["#2b3a55", "#1d1d1d", "#b8a27a", "#4a4a4a", "#3a4a6a", "#2a2a33", "#6b5b45"];
 const SKINS = ["#e0b08c", "#c08462", "#8d5a3c", "#5c3a26", "#f0c8a8"];
 const HAIRS = ["#2a1d14", "#5a3a20", "#b08a50", "#111111", "#7a7a7a", "#8a3a1a"];
 const rgb = (h) => [parseInt(h.slice(1, 3), 16) / 255, parseInt(h.slice(3, 5), 16) / 255, parseInt(h.slice(5, 7), 16) / 255];
 
-function setupInstances() {
-  const per = { torso: 1, head: 1, hair: 1, legs: 2, arms: 2 };
-  const col = {};
-  for (const k in per) { B[k] = new Float32Array(16 * N * per[k]); col[k] = new Float32Array(4 * N * per[k]); }
+let box = null; // round the plaza: the whole crowd out of view is one test
+function setupLooks() {
+  LOOK = new Float32Array(4 * N); SW = new Float32Array(N); BOB = new Float32Array(N);
   for (let i = 0; i < N; i++) {
     const sh = rgb(SHIRTS[Math.floor(R() * SHIRTS.length)]), pa = rgb(PANTS[Math.floor(R() * PANTS.length)]);
     const sk = rgb(SKINS[Math.floor(R() * SKINS.length)]), ha = rgb(HAIRS[Math.floor(R() * HAIRS.length)]);
-    col.torso.set([...sh, 1], i * 4);
-    col.head.set([...sk, 1], i * 4);
-    col.hair.set([...ha, 1], i * 4);
-    col.legs.set([...pa, 1], i * 8); col.legs.set([...pa, 1], i * 8 + 4);
-    // short sleeves now and then: bare arms
-    const sl = R() < 0.3 ? sk : sh;
-    col.arms.set([...sl, 1], i * 8); col.arms.set([...sl, 1], i * 8 + 4);
+    packLook([...sh, ...pa, ...sk, ...ha], LOOK, i * 4);
   }
-  const min = new BABYLON.Vector3(T.x - RAD, -50, T.z - RAD), max = new BABYLON.Vector3(T.x + RAD, 300, T.z + RAD);
-  for (const k in per) {
-    const m = M[k];
-    m.thinInstanceSetBuffer("matrix", B[k], 16, false);
-    m.thinInstanceSetBuffer("color", col[k], 4, true);
-    // one fixed box round the plaza: the whole crowd is culled in one test
-    m.setBoundingInfo(new BABYLON.BoundingInfo(min, max));
-    m.doNotSyncBoundingInfo = true;
-  }
+  box = new BABYLON.BoundingInfo(new BABYLON.Vector3(T.x - RAD, -50, T.z - RAD), new BABYLON.Vector3(T.x + RAD, 300, T.z + RAD));
+  folkReady();
 }
 function setCount(n) {
   nActive = n;
-  M.torso.thinInstanceCount = M.head.thinInstanceCount = M.hair.thinInstanceCount = n;
-  M.legs.thinInstanceCount = M.arms.thinInstanceCount = n * 2;
 }
 
 // ---------------------------------------------------------------- spawn
@@ -185,12 +140,8 @@ export function spawnPlazaCrowd(times) {
   NG = Math.ceil((RAD * 2) / CELL);
   head = new Int32Array(NG * NG);
   next = new Int32Array(N);
-  makeMeshes();
-  setupInstances();
+  setupLooks();
   setCount(N);
-  for (let i = 0; i < N; i++) writeBody(i, false);
-  upload();
-  for (const k in M) M[k].setEnabled(false);
   built = true;
   return N;
 }
@@ -271,55 +222,36 @@ function step(i, dt, ctx) {
   PH[i] += dt * SPD[i] * 4.4;
 }
 
-// write person i's five body-part matrices; `limbs`: animate arms and legs
-function writeBody(i, limbs) {
-  const s = SC[i], x = X[i], y = Y[i], z = Z[i];
-  const c = Math.cos(H[i]), sn = Math.sin(H[i]);
-  const spd = SPD[i];
-  const sw = limbs ? Math.sin(PH[i]) * Math.min(0.55, spd * 0.32) : 0;
-  const bob = limbs ? Math.abs(Math.cos(PH[i])) * Math.min(0.05, spd * 0.03) : 0;
-  const yy = y + bob;
-  mat(B.torso, i, c, sn, 1, 0, 0, 0, 0, x, yy, z, s);
-  mat(B.head, i, c, sn, 1, 0, 0, 0, 0, x, yy, z, s);
-  mat(B.hair, i, c, sn, 1, 0, 0, 0, 0, x, yy, z, s);
-  mat(B.legs, i * 2, c, sn, Math.cos(sw), Math.sin(sw), -0.1, 0.9, 0, x, yy, z, s);
-  mat(B.legs, i * 2 + 1, c, sn, Math.cos(-sw), Math.sin(-sw), 0.1, 0.9, 0, x, yy, z, s);
-  let aL = -sw * 0.8, aR = sw * 0.8;
-  if (ST[i] === PHOTO) aR = -1.45; // phone held up at the screens
-  mat(B.arms, i * 2, c, sn, Math.cos(aL), Math.sin(aL), -0.25, 1.47, 0, x, yy, z, s);
-  mat(B.arms, i * 2 + 1, c, sn, Math.cos(aR), Math.sin(aR), 0.25, 1.47, 0, x, yy, z, s);
-}
-// rotation about x by φ (cp, sp) at pivot (px, py, pz), then heading (c, sn),
-// then scale s and move to (X, Y, Z) — written straight into the buffer
-function mat(buf, k, c, sn, cp, sp, px, py, pz, X0, Y0, Z0, s) {
-  const o = k * 16;
-  buf[o] = c * s; buf[o + 1] = 0; buf[o + 2] = -sn * s; buf[o + 3] = 0;
-  buf[o + 4] = sp * sn * s; buf[o + 5] = cp * s; buf[o + 6] = sp * c * s; buf[o + 7] = 0;
-  buf[o + 8] = cp * sn * s; buf[o + 9] = -sp * s; buf[o + 10] = cp * c * s; buf[o + 11] = 0;
-  buf[o + 12] = (px * c + pz * sn) * s + X0; buf[o + 13] = py * s + Y0; buf[o + 14] = (-px * sn + pz * c) * s + Z0; buf[o + 15] = 1;
-}
-function upload() {
-  for (const k in M) M[k].thinInstanceBufferUpdated("matrix");
+// Everyone in view, as they stand now.
+function draw(camera) {
+  const planes = scene.frustumPlanes && scene.frustumPlanes.length === 6 ? scene.frustumPlanes : null;
+  const cam = camera.globalPosition, light = world.night ? 1 : 0; // (at night the screens light them a little)
+  const nr = (FOLK_NEAR * 0.7) / Math.min(0.9, camera.fov), nr2 = nr * nr; // (packed: fewer of them in detail)
+  people: for (let i = 0; i < nActive; i++) {
+    const x = X[i], y = Y[i] + BOB[i], z = Z[i], dx = x - cam.x, dz = z - cam.z, d2 = dx * dx + dz * dz;
+    const reach = d2 < 1600 ? -6 : -1.3; // (their shadow may still show)
+    if (planes) for (let k = 0; k < 6; k++) {
+      const p = planes[k], n = p.normal;
+      if (n.x * x + n.y * (y + 0.9) + n.z * z + p.d <= reach) continue people;
+    }
+    const s = SC[i], c = Math.cos(H[i]) * s, sn = Math.sin(H[i]) * s, sw = SW[i];
+    // (one with a phone holds it up at the screens)
+    const o = folkPut(i % FOLK_KINDS, d2 < nr2, LOOK, i * 4, light, sw, -sw, 0, 0, -sw * 0.8, -0.06, ST[i] === PHOTO ? -1.45 : sw * 0.8, 0.06), m = folkAt.m;
+    m[o] = c; m[o + 1] = 0; m[o + 2] = -sn; m[o + 3] = 0;
+    m[o + 4] = 0; m[o + 5] = s; m[o + 6] = 0; m[o + 7] = 0;
+    m[o + 8] = sn; m[o + 9] = 0; m[o + 10] = c; m[o + 11] = 0;
+    m[o + 12] = x; m[o + 13] = y; m[o + 14] = z; m[o + 15] = 1;
+  }
 }
 
-let nightOn = null;
 export function updatePlazaCrowd(dt, ctx) {
   if (!built) return;
   const cam = ctx.camera.position;
   const dc = Math.hypot(cam.x - T.x, cam.z - T.z);
   const want = !ctx.off && dc < ACTIVE;
-  if (want !== on) {
-    on = want;
-    for (const k in M) M[k].setEnabled(on);
-  }
+  on = want;
   if (!on) return;
   frame++;
-  // a little light on them at night (the screens are bright)
-  if (nightOn !== world.night) {
-    nightOn = world.night;
-    const e = nightOn ? new BABYLON.Color3(0.16, 0.15, 0.17) : new BABYLON.Color3(0, 0, 0);
-    for (const k in M) M[k].material.emissiveColor = e;
-  }
 
   // adaptive head count: hold the frame rate
   fpsAvg += (engine.getFps() - fpsAvg) * Math.min(1, dt * 1.5);
@@ -340,7 +272,7 @@ export function updatePlazaCrowd(dt, ctx) {
     head[c] = i;
   }
 
-  const inView = ctx.camera.isInFrustum(M.torso);
+  const inView = ctx.camera.isInFrustum(box);
   const now = performance.now() / 1000;
   for (let i = 0; i < nActive; i++) {
     const d = Math.hypot(X[i] - cam.x, Z[i] - cam.z);
@@ -349,9 +281,12 @@ export function updatePlazaCrowd(dt, ctx) {
     const dtI = Math.min(0.5, LAST[i] ? now - LAST[i] : dt);
     LAST[i] = now;
     step(i, dtI, ctx);
-    if (inView) writeBody(i, d < 60);
+    // arms and legs move only near enough to see
+    const spd = SPD[i], limbs = d < 60;
+    SW[i] = limbs ? Math.sin(PH[i]) * Math.min(0.55, spd * 0.32) : 0;
+    BOB[i] = limbs ? Math.abs(Math.cos(PH[i])) * Math.min(0.05, spd * 0.03) : 0;
   }
-  if (inView) upload();
+  if (inView) draw(ctx.camera);
 }
 
 export function plazaCrowdStatus() {

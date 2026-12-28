@@ -775,7 +775,7 @@ export function updateClub(dt) {
   const t = performance.now() / 1000;
   const bpm = BPM[cur.style], beat = (t * bpm) / 60, ph = beat % 1, bi = Math.floor(beat), bar = Math.floor(beat / 4);
   for (const f of cur.tick) f(dt, cur.t);
-  animateGoons(cur.people, dt);
+  animateGoons(cur.people, dt, INSIDE_MASK);
   cur.hype = Math.max(0, cur.hype - dt);
   if (cur.kind === "club") updateClubRoom(dt, t, beat, ph, bi, bar);
   else updateLoungeRoom(dt, t, beat, ph, bi, bar);

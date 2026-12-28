@@ -11,6 +11,7 @@
 // -z; yaw turns it. Wall props (torch, portrait, plaque, banner, shelfWall)
 // are placed with at = a point on the wall's face and yaw = WALL_YAW[side].
 import { PROP_MODELS } from "./kit.js";
+import { fractalTree } from "../fractalTree.js";
 import { wallBanner } from "./builders.js";
 import { ORDERS } from "./state.js";
 import * as ART from "./art.js";
@@ -822,15 +823,12 @@ export const PROPS = {
   tree: {
     build(k, o, y) {
       const t = k.template("tree", (T) => {
-        T.cyl(0, 0, 0, 3.2, 0.36, "#4a3626", { dTop: 0.22, n: 8 });
-        for (const [x, yy, z, d] of [
-          [0, 3.6, 0, 2.6],
-          [0.9, 3.1, 0.4, 1.8],
-          [-0.8, 3.2, -0.3, 1.9],
-          [0.2, 4.4, -0.5, 1.7],
-          [-0.3, 2.8, 0.8, 1.5],
-        ])
-          T.sphere(x, yy, z, d, "#3a5a2a", { jitter: 0.35, seg: 7 });
+        // (four at most in a room, seen from right underneath: a split more
+        // than the city's trees)
+        const t = fractalTree({ seed: 61, height: 5.3, width: 4.4, trunk: 2.1, girth: 0.38, forks: [3, 3, 3], spread: 0.7, lift: 0.15, leaf: 0.55, sides: 8 });
+        T.mesh(t.wood, "#4a3626");
+        T.mesh(t.leaves[0], "#3a5a2a", { jitter: 0.3 });
+        T.mesh(t.leaves[1], "#456a31", { jitter: 0.3 });
       });
       k.inst(t, 0, y, 0, o.spin || 0, o.scale || 1);
     },

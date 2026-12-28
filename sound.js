@@ -283,62 +283,77 @@ function tone({
 }
 
 // ---------------------------------------------------------------- one-shots
-// kind: which gun (guns.js) — each has its own crack, body and thump
-export function gunshot(kind = "pistol") {
+// kind: which gun (guns.js) — each has its own crack, body, thump, the clack
+// of its action and a tail rolling off the walls. No two shots are quite the
+// same (v). last: 0 … 1 as the magazine runs out — a hollow click comes
+// through, so you hear it before you're empty.
+const SHOT = {
+  pistol: { crack: [1000, 0.9, 0.06], body: [2600, 0.6, 0.22, 320], thump: [155, 48, 0.65, 0.13], clack: [3400, 0.16, 0.035], tail: [1100, 0.13, 0.5] },
+  smg: { crack: [1400, 0.72, 0.04], body: [3000, 0.45, 0.13, 520], thump: [185, 68, 0.48, 0.075], clack: [4200, 0.15, 0.025], tail: [1300, 0.06, 0.28] },
+  rifle: { crack: [1150, 0.95, 0.055], body: [2700, 0.65, 0.2, 280], thump: [125, 40, 0.8, 0.12], clack: [3000, 0.16, 0.035], tail: [950, 0.11, 0.5] },
+  shotgun: { crack: [650, 0.95, 0.1], body: [1600, 0.9, 0.45, 160], thump: [95, 30, 1, 0.28], clack: null, tail: [700, 0.26, 1.1] },
+  sniper: { crack: [1500, 1, 0.06], body: [3200, 0.85, 0.4, 220], thump: [85, 27, 1, 0.34], clack: null, tail: [800, 0.32, 1.5] },
+};
+export function gunshot(kind = "pistol", last = 0) {
   if (!live()) return;
-  if (kind === "smg") {
-    // light and quick: a short snap, little tail
-    burst({ type: "highpass", f: 1300, peak: 0.7, attack: 0.001, decay: 0.05 });
-    burst({ type: "lowpass", f: 2800, peak: 0.4, attack: 0.001, decay: 0.16, sweepTo: 500 });
-    tone({ f: 190, to: 70, peak: 0.4, attack: 0.002, decay: 0.08 });
-    return;
-  }
-  if (kind === "rifle") {
-    // a hard crack with a punch under it
-    burst({ type: "highpass", f: 1100, peak: 0.95, attack: 0.001, decay: 0.07 });
-    burst({ type: "lowpass", f: 2600, peak: 0.6, attack: 0.001, decay: 0.3, sweepTo: 280 });
-    tone({ f: 120, to: 40, peak: 0.7, attack: 0.002, decay: 0.14 });
-    return;
-  }
+  const S = SHOT[kind] || SHOT.pistol, v = 0.94 + Math.random() * 0.12;
+  burst({ type: "highpass", f: S.crack[0] * v, peak: S.crack[1], attack: 0.001, decay: S.crack[2] });
+  burst({ type: "lowpass", f: S.body[0] * v, peak: S.body[1], attack: 0.001, decay: S.body[2], sweepTo: S.body[3] });
+  tone({ f: S.thump[0] * v, to: S.thump[1], peak: S.thump[2], attack: 0.002, decay: S.thump[3] });
+  if (S.clack) burst({ type: "bandpass", f: S.clack[0] * v, q: 4, peak: S.clack[1], attack: 0.001, decay: S.clack[2], at: 0.035 });
+  burst({ type: "lowpass", f: S.tail[0] * v, peak: S.tail[1], attack: 0.03, decay: S.tail[2], sweepTo: 180, at: 0.04 });
+  if (last > 0) tone({ type: "square", f: 1500 + 700 * last, peak: 0.05 + 0.07 * last, attack: 0.001, decay: 0.03 });
   if (kind === "shotgun") {
-    // a deep boom, a long rolling tail, then the pump racking
-    burst({ type: "highpass", f: 600, peak: 0.9, attack: 0.001, decay: 0.12 });
-    burst({ type: "lowpass", f: 1500, peak: 0.85, attack: 0.002, decay: 0.6, sweepTo: 160 });
-    tone({ f: 95, to: 30, peak: 0.9, attack: 0.002, decay: 0.3 });
-    burst({ type: "bandpass", f: 2600, q: 3, peak: 0.25, attack: 0.002, decay: 0.05, at: 0.42 });
-    burst({ type: "bandpass", f: 1900, q: 3, peak: 0.3, attack: 0.002, decay: 0.06, at: 0.56 });
-    return;
+    // the pump
+    burst({ type: "bandpass", f: 2600, q: 3, peak: 0.28, attack: 0.002, decay: 0.05, at: 0.42 });
+    burst({ type: "bandpass", f: 1900, q: 3, peak: 0.34, attack: 0.002, decay: 0.06, at: 0.56 });
+  } else if (kind === "sniper") {
+    // the bolt: up and back, forward and down
+    burst({ type: "bandpass", f: 2700, q: 4, peak: 0.24, attack: 0.002, decay: 0.045, at: 0.55 });
+    burst({ type: "bandpass", f: 2000, q: 4, peak: 0.28, attack: 0.002, decay: 0.05, at: 0.68 });
+    burst({ type: "bandpass", f: 2400, q: 4, peak: 0.26, attack: 0.002, decay: 0.045, at: 0.92 });
   }
-  if (kind === "sniper") {
-    // the loudest: a supersonic crack, a heavy thump, an echo off the buildings
-    burst({ type: "highpass", f: 1500, peak: 1, attack: 0.001, decay: 0.06 });
-    burst({ type: "lowpass", f: 3200, peak: 0.8, attack: 0.001, decay: 0.5, sweepTo: 220 });
-    tone({ f: 85, to: 28, peak: 1, attack: 0.002, decay: 0.35 });
-    burst({ type: "lowpass", f: 900, peak: 0.3, attack: 0.02, decay: 0.9, sweepTo: 150, at: 0.22 });
-    burst({ type: "bandpass", f: 2200, q: 3, peak: 0.2, attack: 0.002, decay: 0.06, at: 0.75 });
-    return;
-  }
-  burst({ type: "highpass", f: 900, peak: 0.9, attack: 0.001, decay: 0.09 });
-  burst({
-    type: "lowpass",
-    f: 2400,
-    peak: 0.55,
-    attack: 0.001,
-    decay: 0.35,
-    sweepTo: 300,
-  });
-  tone({ f: 150, to: 45, peak: 0.6, attack: 0.002, decay: 0.16 });
 }
-// Reloading: the magazine out (end = false) or in and the slide racked (end = true).
-export function reload(end = false) {
+// Your shot landing: a dry tick; a head, a bright "dink"; a last hit, a thump
+// under it. (kind: "hit", "head" or "kill")
+export function hitTick(kind = "hit", head = false) {
   if (!live()) return;
-  if (!end) {
-    burst({ type: "bandpass", f: 1500, q: 4, peak: 0.25, attack: 0.002, decay: 0.05 });
-    burst({ type: "bandpass", f: 900, q: 3, peak: 0.18, attack: 0.002, decay: 0.07, at: 0.12 });
-  } else {
-    burst({ type: "bandpass", f: 1200, q: 4, peak: 0.3, attack: 0.002, decay: 0.05 });
-    burst({ type: "bandpass", f: 2600, q: 4, peak: 0.28, attack: 0.002, decay: 0.04, at: 0.14 });
+  burst({ type: "bandpass", f: 3300, q: 2.5, peak: 1.6, attack: 0.001, decay: 0.03 });
+  tone({ type: "triangle", f: 1250, to: 760, peak: 0.5, attack: 0.001, decay: 0.045 });
+  if (head) {
+    tone({ f: 2350, to: 2250, peak: 0.42, attack: 0.001, decay: 0.2 });
+    tone({ f: 3710, peak: 0.18, attack: 0.001, decay: 0.12 });
   }
+  if (kind === "kill") {
+    tone({ f: 210, to: 70, peak: 0.5, attack: 0.002, decay: 0.13, at: 0.03 });
+    tone({ type: "triangle", f: 880, to: 620, peak: 0.16, attack: 0.002, decay: 0.09, at: 0.055 });
+  }
+}
+// Reloading, a step at a time: 0 the magazine out · 1 the new one in · 2 the
+// slide / bolt racked · 3 a single shell pushed in
+export function reload(step = 0) {
+  if (!live()) return;
+  const c = (f, peak, decay, at = 0) => burst({ type: "bandpass", f, q: 4, peak: peak * 3, attack: 0.002, decay, at });
+  if (step === 0) {
+    c(1700, 0.24, 0.035);
+    c(850, 0.22, 0.08, 0.06);
+  } else if (step === 1) {
+    c(900, 0.3, 0.05);
+    c(1500, 0.32, 0.04, 0.07);
+  } else if (step === 2) {
+    c(2300, 0.3, 0.045);
+    c(2900, 0.34, 0.04, 0.11);
+  } else {
+    c(1250, 0.26, 0.04);
+    c(2100, 0.2, 0.03, 0.06);
+  }
+}
+// the sights coming up (a rustle), and a spent case on the ground
+export function sightsUp() {
+  if (live()) burst({ type: "bandpass", f: 1500, q: 0.8, peak: 0.2, attack: 0.02, decay: 0.07 });
+}
+export function brass() {
+  if (live()) tone({ type: "triangle", f: 4200 + Math.random() * 1500, peak: 0.07, attack: 0.001, decay: 0.07 });
 }
 // pulling the trigger on an empty magazine
 export function dryFire() {

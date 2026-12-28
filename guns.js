@@ -19,67 +19,91 @@ import { litMat, hex } from "./engine.js";
 
 export const GUN_ORDER = ["pistol", "smg", "shotgun", "rifle", "sniper"];
 
-// rate: seconds between shots · dmg: per pellet (a cop takes 4, a mugger 3)
-// pellets / spread (radians, aimed; hip fire is `hip` times wider) · range (m)
-// mag / reload (s) · kick: the view jumps up (radians) · aimFov: zoom aimed
-// two: held in both hands · loud: how far people hear it (m) · knock: push
+// rate: seconds between shots · dmg: per pellet (a cop takes 4, a mugger 3; a
+// head takes HEADSHOT times that) · pellets · range (m) · mag / reload (s;
+// shell: one round at a time instead, s each)
+// spread (radians): down the sights · hipSpread: from the hip · moveSpread:
+// added walking (twice that running) · bloom / bloomMax: how fast and how far
+// spraying opens it
+// up / side: how far a shot throws the view (radians) · settle: how fast it
+// comes back · ads: seconds to bring the sights up · aimFov: zoom aimed
+// back / tip: how far the gun itself jumps back and up in your hands
+// dot: a red dot sight · two: held in both hands · loud: how far people hear it (m) · knock: push
+export const HEADSHOT = 4;
 export const GUNS = {
   pistol: {
     name: "Pistol", short: "Pistol", desc: "Quick and accurate",
-    rate: 0.16, dmg: 1, pellets: 1, spread: 0, hip: 1, range: 260,
-    mag: 15, reload: 1.1, kick: 0, shake: 0, aimFov: 0.62, two: false, loud: 45, knock: 1,
+    rate: 0.16, dmg: 1, pellets: 1, range: 260, mag: 15, reload: 1.3, dot: true,
+    spread: 0.001, hipSpread: 0.012, moveSpread: 0.01, bloom: 0.22, bloomMax: 0.022,
+    up: 0.016, side: 0.005, settle: 9, ads: 0.13, aimFov: 0.72, back: 0.05, tip: 0.2,
+    shake: 0, two: false, loud: 45, knock: 1,
   },
   smg: {
     name: "SMG", short: "SMG", desc: "A storm of bullets, up close",
-    rate: 0.075, dmg: 1, pellets: 1, spread: 0.022, hip: 1.8, range: 130,
-    mag: 32, reload: 1.5, kick: 0.004, shake: 0, aimFov: 0.6, two: true, loud: 45, knock: 1,
+    rate: 0.075, dmg: 1, pellets: 1, range: 130, mag: 32, reload: 1.7, dot: true,
+    spread: 0.007, hipSpread: 0.024, moveSpread: 0.006, bloom: 0.09, bloomMax: 0.02,
+    up: 0.0066, side: 0.0055, settle: 8, ads: 0.15, aimFov: 0.68, back: 0.03, tip: 0.05,
+    shake: 0, two: true, loud: 45, knock: 1,
   },
   shotgun: {
     name: "Shotgun", short: "Shotgun", desc: "Eight pellets a shot — get close",
-    rate: 0.9, dmg: 1, pellets: 8, spread: 0.07, hip: 1.3, range: 42,
-    mag: 6, reload: 2.2, kick: 0.05, shake: 0.22, aimFov: 0.68, two: true, loud: 60, knock: 2.2,
+    rate: 0.9, dmg: 1, pellets: 8, range: 42, mag: 6, reload: 2.4, shell: 0.4, dot: true,
+    spread: 0.055, hipSpread: 0.075, moveSpread: 0.006, bloom: 0, bloomMax: 0,
+    up: 0.062, side: 0.012, settle: 5.5, ads: 0.2, aimFov: 0.74, back: 0.12, tip: 0.28,
+    shake: 0.2, two: true, loud: 60, knock: 2.2,
   },
   rifle: {
     name: "Assault rifle", short: "Rifle", desc: "Fast, hard-hitting, long range",
-    rate: 0.11, dmg: 2, pellets: 1, spread: 0.008, hip: 3, range: 320,
-    mag: 30, reload: 1.9, kick: 0.007, shake: 0, aimFov: 0.5, two: true, loud: 55, knock: 1.3,
+    rate: 0.1, dmg: 2, pellets: 1, range: 320, mag: 30, reload: 2, dot: true,
+    spread: 0.0015, hipSpread: 0.026, moveSpread: 0.012, bloom: 0.1, bloomMax: 0.022,
+    up: 0.0092, side: 0.0058, settle: 7, ads: 0.19, aimFov: 0.56, back: 0.045, tip: 0.06,
+    shake: 0, two: true, loud: 55, knock: 1.3,
   },
   sniper: {
     name: "Sniper rifle", short: "Sniper", desc: "Aim to look down the scope · one shot, one down",
-    rate: 1.3, dmg: 8, pellets: 1, spread: 0, hip: 1, hipSpread: 0.045, range: 700,
-    mag: 5, reload: 2.6, kick: 0.06, shake: 0.08, aimFov: 0.15, scope: true, two: true, loud: 80, knock: 2.5,
+    rate: 1.3, dmg: 8, pellets: 1, range: 700, mag: 5, reload: 2.8, scope: true,
+    spread: 0, hipSpread: 0.05, moveSpread: 0.02, bloom: 0, bloomMax: 0,
+    up: 0.05, side: 0.01, settle: 5, ads: 0.28, aimFov: 0.15, back: 0.13, tip: 0.25,
+    shake: 0.08, two: true, loud: 80, knock: 2.5,
   },
 };
 
 // ---------------------------------------------------------------- the models
 // Parts as [w, l, h, f, u, colour]: width, length (along the barrel), height;
 // where its centre is, forward of the hand (f) and above it (u). The hand
-// holds the pistol grip. muzzle: [f, u].
+// holds the pistol grip; an optional 7th number is how far off to each side it
+// is (one part each side). muzzle: [f, u] · sight: the height you look along ·
+// at: where the grip is when you do (m in front of the eyes).
 const C = {
   metal: "#202226", polymer: "#2c2e33", steel: "#4a4e55", wood: "#6e4528", olive: "#3d4535", glass: "#1d3442",
 };
-const MODELS = {
+export const MODELS = {
   pistol: {
-    muzzle: [0.2, 0.068],
+    muzzle: [0.2, 0.068], sight: 0.134, at: 0.54,
     parts: [
       [0.048, 0.24, 0.072, 0.07, 0.068, "metal"],    // slide
       [0.044, 0.06, 0.13, -0.005, 0, "polymer"],     // grip
-      [0.02, 0.03, 0.018, 0.17, 0.11, "metal"],      // front sight
+      [0.008, 0.02, 0.018, 0.175, 0.111, "steel"],   // front sight
+      [0.036, 0.05, 0.01, -0.01, 0.109, "metal"],    // a small red dot sight: base,
+      [0.005, 0.02, 0.042, -0.01, 0.134, "metal", 0.021], // sides
+      [0.047, 0.02, 0.005, -0.01, 0.157, "metal"],   // and top
     ],
   },
   smg: {
-    muzzle: [0.38, 0.075],
+    muzzle: [0.38, 0.075], sight: 0.152, at: 0.5,
     parts: [
       [0.05, 0.3, 0.085, 0.1, 0.07, "metal"],        // body
       [0.03, 0.14, 0.03, 0.3, 0.075, "steel"],       // barrel
       [0.042, 0.055, 0.12, 0, 0, "polymer"],         // grip
       [0.035, 0.045, 0.17, 0.1, -0.04, "metal"],     // magazine
       [0.03, 0.16, 0.04, -0.13, 0.065, "metal"],     // folding stock
-      [0.02, 0.05, 0.025, 0.14, 0.125, "metal"],     // sight
+      [0.042, 0.08, 0.014, 0.06, 0.119, "metal"],    // red dot sight: base,
+      [0.006, 0.04, 0.054, 0.06, 0.152, "metal", 0.025], // sides
+      [0.056, 0.04, 0.006, 0.06, 0.181, "metal"],    // and top
     ],
   },
   shotgun: {
-    muzzle: [0.71, 0.09],
+    muzzle: [0.71, 0.09], sight: 0.154, at: 0.52,
     parts: [
       [0.036, 0.62, 0.036, 0.4, 0.09, "steel"],      // barrel
       [0.03, 0.48, 0.03, 0.33, 0.055, "metal"],      // magazine tube
@@ -87,10 +111,14 @@ const MODELS = {
       [0.05, 0.2, 0.08, 0.06, 0.075, "metal"],       // receiver
       [0.045, 0.32, 0.085, -0.18, 0.04, "wood"],     // stock
       [0.04, 0.06, 0.1, -0.01, 0, "wood"],           // grip
+      [0.01, 0.014, 0.014, 0.69, 0.115, "steel"],    // bead
+      [0.042, 0.08, 0.014, 0.06, 0.121, "metal"],    // red dot sight: base,
+      [0.006, 0.04, 0.054, 0.06, 0.154, "metal", 0.025], // sides
+      [0.056, 0.04, 0.006, 0.06, 0.183, "metal"],    // and top
     ],
   },
   rifle: {
-    muzzle: [0.64, 0.08],
+    muzzle: [0.64, 0.08], sight: 0.158, at: 0.5,
     parts: [
       [0.05, 0.34, 0.085, 0.1, 0.075, "metal"],      // receiver
       [0.055, 0.2, 0.065, 0.37, 0.075, "polymer"],   // handguard
@@ -98,11 +126,13 @@ const MODELS = {
       [0.042, 0.055, 0.12, 0, 0, "polymer"],         // grip
       [0.035, 0.06, 0.18, 0.13, -0.06, "metal"],     // magazine
       [0.04, 0.22, 0.075, -0.2, 0.06, "polymer"],    // stock
-      [0.035, 0.12, 0.04, 0.12, 0.14, "metal"],      // optic
+      [0.045, 0.09, 0.014, 0.1, 0.124, "metal"],     // red dot sight: its base,
+      [0.006, 0.045, 0.058, 0.1, 0.158, "metal", 0.027], // sides
+      [0.06, 0.045, 0.006, 0.1, 0.189, "metal"],     // and top (the dot: gunfeel.js)
     ],
   },
   sniper: {
-    muzzle: [0.87, 0.075],
+    muzzle: [0.87, 0.075], sight: 0.14, at: 0.4,
     parts: [
       [0.05, 0.32, 0.07, 0.08, 0.07, "olive"],       // receiver
       [0.03, 0.64, 0.03, 0.55, 0.075, "steel"],      // barrel
@@ -123,13 +153,14 @@ const col4 = (h) => {
   const c = hex(h);
   return new BABYLON.Color4(c.r, c.g, c.b, 1);
 };
-// one gun as one mesh; place(f, u, w, l, h) → [x, y, z, sx, sy, sz] in the parent's frame
+// one gun as one mesh; place(f, u, w, l, h, side) → [x, y, z, sx, sy, sz] in the parent's frame
 function model(scene, name, id, place) {
   if (!mat) {
     mat = litMat("gunV", new BABYLON.Color3(1, 1, 1), 0.5);
   }
-  const boxes = MODELS[id].parts.map(([w, l, h, f, u, c]) => {
-    const [x, y, z, sx, sy, sz] = place(f, u, w, l, h);
+  const parts = MODELS[id].parts.flatMap((p) => (p[6] ? [p, [...p.slice(0, 6), -p[6]]] : [p]));
+  const boxes = parts.map(([w, l, h, f, u, c, side = 0]) => {
+    const [x, y, z, sx, sy, sz] = place(f, u, w, l, h, side);
     const cc = col4(C[c]);
     const b = BABYLON.MeshBuilder.CreateBox(name, { width: sx, height: sy, depth: sz, faceColors: [cc, cc, cc, cc, cc, cc] }, scene);
     b.position.set(x, y, z);
@@ -149,7 +180,7 @@ export function buildHandGuns(scene, parent) {
   const out = { mesh: {}, muzzle: {} };
   const U0 = 0.068; // (the slide, not the grip, is level with the hand)
   for (const id of GUN_ORDER) {
-    const m = model(scene, "gunPart", id, (f, u, w, l, h) => [0, -f, -(u - U0), w, l, h]);
+    const m = model(scene, "gunPart", id, (f, u, w, l, h, s) => [s, -f, -(u - U0), w, l, h]);
     m.parent = parent;
     out.mesh[id] = m;
     const [mf, mu] = MODELS[id].muzzle;
@@ -167,7 +198,7 @@ export function buildViewGuns(scene, parent, prep) {
   const out = { mesh: {}, muzzle: {} };
   const F0 = 0.31;
   for (const id of GUN_ORDER) {
-    const m = model(scene, "vmGunPart", id, (f, u, w, l, h) => [0, u, f + F0, w, h, l]);
+    const m = model(scene, "vmGunPart", id, (f, u, w, l, h, s) => [s, u, f + F0, w, h, l]);
     m.parent = parent;
     prep(m);
     out.mesh[id] = m;
@@ -179,8 +210,9 @@ export function buildViewGuns(scene, parent, prep) {
   }
   return out;
 }
-// Where the other hand holds a long gun: [f, u] from the grip hand.
-export const FOREGRIP = { smg: [0.2, 0.03], shotgun: [0.38, 0.05], rifle: [0.33, 0.05], sniper: [0.36, 0.05] };
+// Where the other hand holds a gun: [f, u] from the grip hand (the pistol: round
+// the first hand, in first person only).
+export const FOREGRIP = { pistol: [-0.01, -0.02], smg: [0.2, 0.03], shotgun: [0.38, 0.05], rifle: [0.33, 0.05], sniper: [0.36, 0.05] };
 // how far back of the grip each gun's stock ends (the butt, at the shoulder)
 export const STOCK = {};
 for (const id of GUN_ORDER) STOCK[id] = -Math.min(...MODELS[id].parts.map(([, l, , f]) => f - l / 2));

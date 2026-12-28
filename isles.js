@@ -46,6 +46,8 @@ import { buildIsleLine, trainMapData } from "./train.js";
 import { buildAcademyGate, updateAcademyGate, gateWorld, GATE } from "./academyGate.js";
 import { CASTLE, PITCH, castleClear, castleForest, castlePaths } from "./castleLayout.js";
 import { buildCastle, castleNight } from "./castle.js";
+import { shadowsOn, bindShadows } from "./shadows.js";
+import { fractalTree } from "./fractalTree.js";
 import { setObstacles } from "./isleObstacles.js";
 
 const { GS, GE, gAt, isleGround, isleSmooth, isleNy, riverNear, riverPaths, PEAKS, ISLANDS, FJORDS, CANYON, ARCHES, SITES, perlin, fbm, sstep } = IG;
@@ -501,7 +503,8 @@ const H_RECT = () => new BABYLON.Vector4(ISLE.x - GE, ISLE.z - GE, 1 / (2 * GE),
 const FOG_U = ["fogColor", "fogRange", "hazeK"];
 const M = {};
 function shaderMat(name, sh, attributes, uniforms, samplers = [], opts = {}) {
-  const m = new BABYLON.ShaderMaterial(name, scene, { vertex: sh, fragment: sh }, { attributes, uniforms, samplers, needAlphaBlending: !!opts.alpha });
+  const m = new BABYLON.ShaderMaterial(name, scene, { vertex: sh, fragment: sh }, { attributes, uniforms, samplers: opts.shadows ? [...samplers, "pcDepth", "pcMap"] : samplers, uniformBuffers: opts.shadows ? ["PcssU"] : [], defines: opts.shadows && shadowsOn() ? ["#define PCSS"] : [], needAlphaBlending: !!opts.alpha });
+  if (opts.shadows && shadowsOn()) m.onBindObservable.add(() => bindShadows(m.getEffect()));
   if (opts.alpha) {
     m.disableDepthWrite = true;
     m.backFaceCulling = false;
@@ -509,7 +512,7 @@ function shaderMat(name, sh, attributes, uniforms, samplers = [], opts = {}) {
   return m;
 }
 function makeMaterials() {
-  M.terrain = shaderMat("isleTerrainM", "isleTerrain", ["position", "normal", "color"], ["world", "viewProjection", "camPos", "sunDir", "sunCol", "skyAmb", "groundAmb", "snowLine", "wet", ...FOG_U]);
+  M.terrain = shaderMat("isleTerrainM", "isleTerrain", ["position", "normal", "color"], ["world", "viewProjection", "camPos", "sunDir", "sunCol", "skyAmb", "groundAmb", "snowLine", "wet", ...FOG_U], [], { shadows: true });
   M.terrain.setFloat("snowLine", 520);
   M.sea = shaderMat("isleSeaM", "isleSea", ["position"], ["world", "viewProjection", "time", "storm", "camPos", "toSun", "sunCol", "dayLight", "skyColor", "deepColor", "shallowColor", "hRect", ...FOG_U], ["hmap"]);
   M.sea.setColor3("deepColor", new C3(0.03, 0.1, 0.14));
@@ -1770,7 +1773,26 @@ function vegTemplates() {
   layer.pineLo = flat([cone(0.9, 0.44, 0.1, 4, [0.09, 0.18, 0.09])]);
   const leaf = [0.3, 0.4, 0.13],
     leaf2 = [0.36, 0.45, 0.16];
-  layer.birchHi = flat([trunk(0.55, 0.035, [0.82, 0.8, 0.74], 5), blob(0.22, 0, 0.66, 0, leaf), blob(0.17, 0.09, 0.52, 0.05, leaf2), blob(0.16, -0.08, 0.5, -0.06, leaf)]);
+  // The birch up close: branches that split into smaller branches
+  // (fractalTree.js), about the size of the plainer shapes it has further off.
+  // paint() draws on the isles' random numbers, which go on to place the
+  // forests, so exactly as many are used up as the ball-shaped birch here
+  // before it took (one a vertex): every tree stays where it was.
+  {
+    const was = [trunk(0.55, 0.035, [0.82, 0.8, 0.74], 5), blob(0.22, 0, 0.66, 0, leaf), blob(0.17, 0.09, 0.52, 0.05, leaf2), blob(0.16, -0.08, 0.5, -0.06, leaf)];
+    for (const m of was) m.dispose();
+    const { wood, leaves } = fractalTree({ seed: 83, height: 0.92, width: 0.54, trunk: 0.24, girth: 0.036, forks: [3, 2], spread: 0.45, lift: 0.2, leaf: 0.13, tall: 1.5, droop: 0.45, sides: 5 });
+    const tint = (m, rgb) => {
+      const n = m.getTotalVertices(), c = new Float32Array(n * 4);
+      for (let i = 0; i < n; i++) {
+        const k = 1 + (((i * 7919) % 13) / 13 - 0.5) * 0.14;
+        c.set([rgb[0] * k, rgb[1] * k, rgb[2] * k, 1], i * 4);
+      }
+      m.setVerticesData(BABYLON.VertexBuffer.ColorKind, c);
+      return m;
+    };
+    layer.birchHi = flat([tint(wood, [0.82, 0.8, 0.74]), tint(leaves[0], leaf), tint(leaves[1], leaf2)]);
+  }
   layer.birchMid = flat([blob(0.25, 0, 0.6, 0, leaf)]);
   {
     const o = MB.CreatePolyhedron("o", { type: 1, size: 0.24 }, scene);
@@ -1988,6 +2010,7 @@ function vegMesh(tpl, buf, name, box) {
   m.thinInstanceSetBuffer("matrix", buf, 16, true);
   m.setBoundingInfo(new BABYLON.BoundingInfo(box.minimum, box.maximum));
   m.isPickable = false;
+  m.__still = true; // (for shadows.js)
   m.setEnabled(false);
   return m;
 }

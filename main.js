@@ -220,7 +220,22 @@ import { spawnPlazaCrowd, updatePlazaCrowd, plazaScare, plazaCrowdStatus } from 
 import { updateTimesSquare } from "./timesSquare.js";
 import { pushCircle as pushOffTrees } from "./isleObstacles.js";
 import * as sfx from "./sound.js";
-import { GUNS, GUN_ORDER, FOREGRIP, STOCK, buildHandGuns, buildViewGuns } from "./guns.js";
+import { GUNS, GUN_ORDER, FOREGRIP, STOCK, MODELS as GUN_MODELS, HEADSHOT, buildHandGuns, buildViewGuns } from "./guns.js";
+import {
+  kickRecoil,
+  stepRecoil,
+  absorbRecoil,
+  resetRecoil,
+  flinch,
+  spreadNow,
+  drawCrosshair,
+  hitMark,
+  killNote,
+  hitFrom,
+  drawHitFrom,
+  throwCase,
+  updateCases,
+} from "./gunfeel.js";
 import {
   buildAirport,
   airportMap,
@@ -235,6 +250,7 @@ import {
   planeGround,
   AIRPORT_RESPAWN,
 } from "./planes.js";
+import { cycleShadows, shadowState } from "./shadows.js";
 import { perfBegin, perfEnd, togglePerfOverlay, setPerfNote } from "./perf.js";
 import { TOUCH, initTouch } from "./touch.js";
 import {
@@ -1561,6 +1577,12 @@ window.addEventListener("keydown", (e) => {
     if (!e.repeat) togglePerfOverlay();
     return;
   }
+  // F2: soft shadows (high / low / off)
+  if (e.code === "F2") {
+    e.preventDefault();
+    if (!e.repeat) toast(cycleShadows(), 2000);
+    return;
+  }
   // F4: how many people get Mixamo models (off / 10 / 20 / 30), to compare with F3
   if (e.code === "F4" && !e.altKey) {
     e.preventDefault();
@@ -1592,6 +1614,12 @@ window.addEventListener("keydown", (e) => {
   if (e.code === "KeyN") skipTime();
   if (e.code === "KeyV") toggleFirstPerson();
   if (e.code === "KeyG") weapon === "gun" && !vehicle ? nextGun() : cycleStyle();
+  // 1–5: that gun (unless the number is an answer to someone)
+  const slot = /^Digit([1-5])$/.exec(e.code);
+  if (slot && !vehicle && !swordFight && !inConversation() && getComputedStyle(document.getElementById("missionChoice")).display === "none") {
+    if (weapon !== "gun") setWeapon("gun");
+    pickGun(GUN_ORDER[slot[1] - 1]);
+  }
   // counter (or block while held); with a gun out, reload
   if (e.code === "KeyR") (weapon === "gun" && !vehicle ? (reloadQueued = true) : (counterQueued = true));
   // out in the Stormholm Isles: call up (or clear) a storm
@@ -1645,41 +1673,86 @@ try {
 const GUN = () => GUNS[gunId];
 const ammo = {};
 for (const id of GUN_ORDER) ammo[id] = GUNS[id].mag;
-let reloadT = 0;
+let reloadT = 0,
+  reloadLen = 1, // (the reload under way: how long in all, and which of its sounds are done)
+  reloadCue = 0,
+  reloadHeld = false; // (the trigger held since before it started)
+let drawT = 0; // a gun just taken out: seconds till it's up
 let vmGuns = null; // (the first-person models: built with the view model, below)
-// the sniper rifle, aimed: looking down its scope (seen from the eyes)
-const scoped = () => weapon === "gun" && aiming && !!GUN().scope && !vehicle && !swimming;
+// Down the sights: seen from the eyes, whichever view you're in (the third
+// person camera moves in to them, and back out when you let go).
+const sighted = () => weapon === "gun" && aiming && !vehicle && !swimming;
+// ... the sniper rifle: looking down its scope
+const scoped = () => sighted() && !!GUN().scope;
+let adsT = 0, // how far the sights have come up (0 … 1, at a steady rate)
+  ads = 0; // ... eased
 function showGun() {
   for (const id of GUN_ORDER) handGuns.mesh[id].setEnabled(id === gunId);
   if (vmGuns) for (const id of GUN_ORDER) vmGuns.mesh[id].setEnabled(id === gunId);
 }
-function nextGun() {
+function nextGun(step = 1) {
   if (weapon !== "gun") return setWeapon("gun");
-  gunId = GUN_ORDER[(GUN_ORDER.indexOf(gunId) + 1) % GUN_ORDER.length];
+  const n = GUN_ORDER.length;
+  pickGun(GUN_ORDER[(GUN_ORDER.indexOf(gunId) + step + n) % n]);
+}
+function pickGun(id) {
+  if (id === gunId) return;
+  gunId = id;
   try {
     localStorage.setItem(GUN_STORE, gunId);
   } catch (e) {}
   reloadT = 0;
   firing = false;
+  drawT = 0.32;
+  adsT = 0;
+  gunRaise = 0;
+  shotCooldown = Math.max(shotCooldown, 0.28);
+  resetRecoil();
   showGun();
+  sfx.reload(2);
   const g = GUN();
-  toast(`${g.name.toUpperCase()}<small>${g.desc} · G next gun</small>`, 1600);
+  toast(`${g.name.toUpperCase()}<small>${g.desc}${TOUCH ? "" : " · <kbd>1</kbd>–<kbd>5</kbd> or <kbd>G</kbd> to change"}</small>`, 1600);
 }
 function startReload() {
   const g = GUN();
   if (weapon !== "gun" || reloadT > 0 || ammo[gunId] >= g.mag) return;
-  reloadT = g.reload;
-  sfx.reload(false);
+  // (a shotgun: shell by shell, with a moment first to tip it over)
+  reloadLen = reloadT = g.shell ? g.shell + 0.25 : g.reload;
+  reloadCue = 0;
+  reloadHeld = firing;
 }
 function updateReload(dt) {
-  if (reloadT <= 0) return;
+  drawT = Math.max(0, drawT - dt);
+  if (!firing) reloadHeld = false;
+  if (weapon !== "gun") return;
+  const g = GUN();
+  if (reloadT <= 0) {
+    // (run dry and the trigger let go: it reloads by itself)
+    if (ammo[gunId] <= 0 && !firing && shotCooldown <= 0 && drawT <= 0) startReload();
+    return;
+  }
   reloadT -= dt;
+  if (g.shell) {
+    if (reloadT > 0) return;
+    ammo[gunId]++;
+    sfx.reload(3);
+    if (ammo[gunId] < g.mag) reloadLen = reloadT = g.shell;
+    else {
+      reloadT = 0;
+      shotCooldown = Math.max(shotCooldown, 0.3);
+      sfx.reload(2);
+    }
+    return;
+  }
+  // the magazine out, the new one in, the bolt racked: heard as the hands do it
+  const k = 1 - reloadT / reloadLen;
+  while (reloadCue < 3 && k >= RELOAD_CUES[reloadCue]) sfx.reload(reloadCue++);
   if (reloadT <= 0) {
     reloadT = 0;
-    ammo[gunId] = GUN().mag;
-    sfx.reload(true);
+    ammo[gunId] = g.mag;
   }
 }
+const RELOAD_CUES = [0.14, 0.56, 0.8];
 const handToHand = () => weapon === "fists" || weapon === "sword";
 const swordReady = () => !!(hero && hero.sword);
 // (on a touch screen there's no mouse to capture: the game is always "locked",
@@ -1766,12 +1839,13 @@ function setWeapon(w) {
   aiming = false;
   webHeld = false;
   zipHeld = false; // a swing in progress lets go
-  reloadT = 0;
+  reloadT = adsT = ads = gunRaise = 0;
+  resetRecoil();
   if (!vehicle) gun.setEnabled(weapon === "gun");
 }
 const weaponLabel = () =>
   weapon === "gun"
-    ? `${GUN().name} <b class="ammo">${reloadT > 0 ? "reloading" : `${ammo[gunId]} / ${GUN().mag}`}</b> <small><kbd>G</kbd> next gun · <kbd>R</kbd> reload · <kbd>F</kbd> switch</small>`
+    ? `${GUN().name} <b class="ammo${ammo[gunId] <= GUN().mag * 0.25 ? " low" : ""}">${reloadT > 0 && !GUN().shell ? "reloading" : `${ammo[gunId]} / ${GUN().mag}`}</b> <small><kbd>1</kbd>–<kbd>5</kbd> guns · <kbd>R</kbd> reload · <kbd>F</kbd> switch</small>`
     : weapon === "web"
       ? "Web shooter <small><kbd>F</kbd> switch</small>"
       : weapon === "sword"
@@ -1813,17 +1887,26 @@ document.addEventListener("pointermove", (e) => {
   if (!locked() || TOUCH) return;
   syncButtons(e);
   // (aimed, slower: and slower still the further a gun zooms in)
-  const sens = aiming ? 0.0013 * Math.min(1, GUN().aimFov / 0.62) ** 0.7 : 0.0025;
+  const sens = aiming ? 0.0025 + (0.0013 * Math.min(1, GUN().aimFov / 0.62) ** 0.7 - 0.0025) * ads : 0.0025;
   yaw += e.movementX * sens;
   pitch = clamp(pitch + e.movementY * sens * 0.8, -1.45, 1.25); // -1.45 ≈ looking almost straight up
+  absorbRecoil(e.movementX * sens, e.movementY * sens * 0.8);
   if (Math.abs(e.movementX) > 1) lastMouseAt = performance.now();
   if (Math.abs(e.movementY) > 1) lastMouseYAt = performance.now();
 });
-let lastMouseYAt = 0;
+let lastMouseYAt = 0,
+  wheelAt = 0;
 canvas.addEventListener(
   "wheel",
   (e) => {
-    camDist = clamp(camDist + Math.sign(e.deltaY) * 0.8, 2, 18);
+    // (from the eyes there's no distance to change: the wheel goes through the guns)
+    if (firstPerson && weapon === "gun" && !vehicle && locked()) {
+      const now = performance.now();
+      if (now - wheelAt > 140 && e.deltaY) {
+        wheelAt = now;
+        nextGun(Math.sign(e.deltaY));
+      }
+    } else camDist = clamp(camDist + Math.sign(e.deltaY) * 0.8, 2, 18);
     e.preventDefault();
   },
   { passive: false },
@@ -1837,6 +1920,7 @@ initTouch({
     const k = (aiming ? 1.6 * Math.min(1, GUN().aimFov / 0.62) ** 0.7 : 3.4) / Math.max(innerWidth, 1);
     yaw += dx * k;
     pitch = clamp(pitch + dy * k * 0.8, -1.45, 1.25);
+    absorbRecoil(dx * k, dy * k * 0.8);
     const now = performance.now();
     if (Math.abs(dx) > 0.5) lastMouseAt = now;
     if (Math.abs(dy) > 0.5) lastMouseYAt = now;
@@ -1880,7 +1964,7 @@ initTouch({
     swim: vehicle ? null : diving ? "dive" : swimming ? (diveSpot() ? "deep" : "swim") : null,
     jet: !!(vehicle && vehicle.kind === "plane" && vehicle.spec && vehicle.spec.boostK),
     gun: GUN().short,
-    ammo: reloadT > 0 ? "…" : `${ammo[gunId]}/${GUN().mag}`,
+    ammo: reloadT > 0 && !GUN().shell ? "…" : `${ammo[gunId]}/${GUN().mag}`,
   }),
   unlock: () => sfx.unlock(),
 });
@@ -6602,7 +6686,12 @@ function raycast(o, d, tmin, tmax) {
     const th = rayBox(o, d, pedBox, tmin, best);
     if (th !== null && th < best) {
       best = th;
-      hit = { ped: p };
+      hit = { ped: p, head: false };
+      // the head: high enough, and passing near enough to the middle of them
+      if (!down && o.y + d.y * th > py + 1.46) {
+        const l = Math.hypot(d.x, d.z);
+        hit.head = l > 0.05 && Math.abs((p.x - o.x) * d.z - (p.z - o.z) * d.x) / l < 0.19;
+      }
     }
   }
   const tg = groundHit(o, d, tmin, best);
@@ -7131,9 +7220,42 @@ function alignGun() {
   gun.rotationQuaternion.copyFrom(_alQ);
 }
 let shotCooldown = 0;
+// Every frame, before the camera moves: the sights coming up or down, and the
+// recoil pushing the view.
+function updateGunFeel(dt) {
+  const g = GUN();
+  const up = sighted() && reloadT <= 0 && drawT <= 0 && downTimer <= 0 && !homeBusy;
+  if (up && adsT === 0) sfx.sightsUp();
+  adsT = up ? Math.min(1, adsT + dt / g.ads) : Math.max(0, adsT - dt / (g.ads * 0.8));
+  if (!sighted() && !firstPerson) adsT = 0; // (back behind you: nothing to lower)
+  ads = adsT * adsT * (3 - 2 * adsT);
+  if (weapon === "gun" && !vehicle) {
+    const r = stepRecoil(dt, g);
+    if (r.up || r.right) {
+      pitch = clamp(pitch - r.up, -1.45, 1.25);
+      yaw += r.right;
+    }
+  } else resetRecoil();
+  updateCases(dt, sfx.brass);
+}
+// The crosshair, over someone who's an enemy: looked up ten times a second.
+let foeT = 0, foeOn = false;
+function overFoe(dt) {
+  if ((foeT -= dt) > 0) return foeOn;
+  foeT = 0.1;
+  const { o, d, tmin } = aimRay();
+  const h = raycast(o, d, tmin, Math.min(120, GUN().range)).hit;
+  // (not the gangs in the alleys: it would give away who's waiting for you)
+  return (foeOn = !!(h && h.ped && (h.ped.goon || h.ped.cop) && !h.ped.alley && !isDown(h.ped)));
+}
 function tryFire() {
   if (!(firing && locked() && shotCooldown <= 0 && downTimer <= 0)) return;
-  if (reloadT > 0) return;
+  if (drawT > 0) return;
+  if (reloadT > 0) {
+    // (loading shells: a fresh pull of the trigger breaks off and fires)
+    if (!GUN().shell || ammo[gunId] <= 0 || reloadHeld) return;
+    reloadT = 0;
+  }
   if (ammo[gunId] <= 0) {
     // (empty: a click, and the reload starts by itself)
     shotCooldown = 0.25;
@@ -7164,7 +7286,8 @@ function fire() {
   const g = GUN();
   shotCooldown += g.rate;
   ammo[gunId]--;
-  sfx.gunshot(gunId);
+  const few = Math.max(1, Math.round(g.mag * 0.25));
+  sfx.gunshot(gunId, g.mag > 8 ? clamp(1 - ammo[gunId] / few, 0, 1) : 0);
   crime("shot");
   aimTimer = 0.7;
   // 1) what is under the crosshair?
@@ -7183,31 +7306,29 @@ function fire() {
   const mz = handGuns.muzzle[gunId];
   forceWorld(mz);
   const m = mz.getAbsolutePosition().clone();
-  // how wide the shot goes: aimed, or from the hip
-  const spread = aiming ? g.spread : g.hipSpread ?? g.spread * g.hip;
-  // the kick: the view jumps up (and a touch sideways); big guns shake it
-  if (g.kick) {
-    pitch = clamp(pitch - g.kick * (0.75 + Math.random() * 0.5), -1.45, 1.25);
-    yaw += (Math.random() - 0.5) * g.kick * 0.6;
-  }
+  const spread = aimSpread();
+  volley.kind = null;
+  // the kick: the view climbs (gunfeel.js), the big guns shake it
+  kickRecoil(g, ads);
   if (g.shake) shake = Math.max(shake, g.shake);
   scare(pos.x, pos.z, g.loud);
   if (fpWas) {
     // first person: the shot goes straight down the line of sight; the gun in
     // your hand comes up at once if it was still coming up
-    vmR.up = 1;
-    if (!vmR.sh.isEnabled()) vmR.sh.setEnabled(true);
-    poseVmArm(vmR);
-    vmGuns.mesh[gunId].setEnabled(true);
-    vmKick = gunId === "pistol" || gunId === "smg" ? 1 : 1.6;
+    gunRaise = 1;
+    vmKick = Math.min(1.25, vmKick * 0.5 + 1);
+    vmKickRoll = Math.random() - 0.5;
+    ejectCase(g, true);
     for (let i = 0; i < g.pellets; i++) {
       const pd = spreadDir(d, spread);
       const hit = i === 0 && spread === 0 ? aim : raycast(o, pd, tmin, g.range);
       // (no muzzle flash, tracer or flash where it lands: the kick, the sound and the hit show it)
       if (hit.hit) shotHit(hit.hit, pd, g);
     }
+    showVolley();
     return;
   }
+  ejectCase(g, false, m, d);
   // 3) each bullet travels from the muzzle to where it's going; a wall or car
   //    in between (e.g. shooting round a corner) stops it first
   for (let i = 0; i < g.pellets; i++) {
@@ -7230,10 +7351,71 @@ function fire() {
     }
     if (hit) shotHit(hit, dir, g);
   }
+  showVolley();
 }
+// How wide a shot can go just now (radians): the sights, your feet, the spray.
+function aimSpread() {
+  const v = playerVel();
+  return spreadNow(GUN(), ads, Math.hypot(v.x, v.z) / 4.4, !onGround && !swimming);
+}
+// The spent case, out to the right (a shotgun's is thrown when it's pumped,
+// a sniper rifle's when its bolt is worked).
+const _csF = new V3(), _csR = new V3(), _csU = new V3(), _csP = new V3();
+function ejectCase(g, fp, muzzle, d) {
+  const go = () => {
+    if (vehicle || homeBusy) return;
+    if (fp) {
+      camera.getDirectionToRef(BABYLON.Axis.Z, _csF);
+      camera.getDirectionToRef(BABYLON.Axis.X, _csR);
+      camera.getDirectionToRef(BABYLON.Axis.Y, _csU);
+      _csP.copyFrom(camera.position)
+        .addInPlace(_csF.scale(0.58))
+        .addInPlace(_csR.scale(0.05 + 0.13 * (1 - ads)))
+        .addInPlace(_csU.scale(-0.07 - 0.08 * (1 - ads)));
+    } else {
+      _csF.copyFrom(d);
+      _csU.set(0, 1, 0);
+      V3.CrossToRef(_csU, _csF, _csR);
+      _csR.normalize();
+      _csP.copyFrom(muzzle).addInPlace(_csF.scale(-0.3));
+    }
+    throwCase(scene, _csP, _csR, _csU, _csF, playerVel(), pos.y, g.shell || g.scope);
+  };
+  if (g.shell || g.scope) setTimeout(go, g.shell ? 430 : 680);
+  else go();
+}
+// What the shot just fired did to people and cars (all its pellets together):
+// the mark on the crosshair, its sound, and who went down.
+const volley = { kind: null, head: false, down: null };
+const RANK = { hit: 1, head: 2, kill: 3 };
+function tally(kind, head, who) {
+  if (!volley.kind) volley.head = false;
+  if (!volley.kind || RANK[kind] > RANK[volley.kind]) volley.kind = kind;
+  volley.head = volley.head || head;
+  if (kind === "kill") {
+    killNote(who, head);
+  }
+}
+function showVolley() {
+  if (!volley.kind) return;
+  hitMark(volley.kind);
+  sfx.hitTick(volley.kind, volley.head);
+}
+const isDown = (p) => !!p.dead || p.state === "down";
 // g: the gun (guns.js) — how hard it hits and how far it throws people
 function shotHit(hit, dir, g = GUNS.pistol) {
-  const dmg = g.dmg,
+  const p = hit.ped;
+  const was = !!p && isDown(p);
+  damageShot(hit, dir, g);
+  if (p) {
+    if (was || p.eventPed) return;
+    // (a passer-by knocked over isn't an enemy down)
+    const who = p.cop ? "Officer down" : p.alley || p.goon ? "Enemy down" : null;
+    tally(who && isDown(p) ? "kill" : hit.head ? "head" : "hit", !!hit.head, who);
+  } else if (hit.mission || hit.traffic || (hit.solid && hit.solid.vehicle)) tally("hit", false);
+}
+function damageShot(hit, dir, g) {
+  const dmg = g.dmg * (hit.head ? HEADSHOT : 1),
     kx = dir.x * g.knock,
     kz = dir.z * g.knock;
   if (hit.solid && hit.solid.vehicle) for (let i = 0; i < dmg; i++) damageVehicle(hit.solid.vehicle);
@@ -7263,7 +7445,7 @@ let firstPerson = false;
 try {
   firstPerson = localStorage.getItem(FP_STORE) === "1";
 } catch (e) {}
-const fpActive = () => (firstPerson || scoped()) && !vehicle;
+const fpActive = () => (firstPerson || sighted()) && !vehicle;
 const VM_GROUP = 2; // reticles use 1; the hands go over everything
 const vmRoot = new BABYLON.TransformNode("vmRoot", scene);
 vmRoot.parent = camera;
@@ -7357,13 +7539,18 @@ function makeVmArm(side) {
 const vmL = makeVmArm(-1),
   vmR = makeVmArm(1);
 // the guns in the right fist (guns.js: barrel above the hand, grip down into it)
-const vmGun = pivot(vmR.el, 0, 0, 0);
+const vmGun = pivot(vmRoot, 0, 0, 0); // (the arms reach for it: holdGun)
+vmGun.setEnabled(false);
 vmGuns = buildViewGuns(scene, vmGun, (m) => {
   m.renderingGroupId = VM_GROUP;
   m.layerMask = BOTH_MASK;
 });
 showGun();
 let vmKick = 0, // recoil (1 on a shot, decays)
+  vmKickRoll = 0, // (which way it twists)
+  gunRaise = 0, // the gun: 0 lowered out of view … 1 up
+  gunRun = 0, // ... carried across you, running
+  gunLoad = 0, // ... tipped over, being reloaded
   fpEye = 1.66,
   fpSwayX = 0,
   fpSwayY = 0,
@@ -7409,21 +7596,113 @@ const vmPose = (o, yaw, pitch, bend, x, y, z) => {
 function poseVmArm(a) {
   const c = a.cur,
     down = 1 - a.up;
-  const kick = a === vmR ? vmKick : 0;
-  a.sh.position.set(c.x, c.y - down * 0.5, c.z - kick * 0.07 - down * 0.1);
-  a.sh.rotation.set(-(c.pitch - down * 0.7 + kick * 0.16), c.yaw, 0);
+  a.sh.position.set(c.x, c.y - down * 0.5, c.z - down * 0.1);
+  a.sh.rotation.set(-(c.pitch - down * 0.7), c.yaw, 0);
   a.el.rotation.x = c.bend;
 }
 const _tL = {},
   _tR = {};
-// long guns in first person: [yaw, pitch, bend, x, y, z] for each arm, aimed
-// and from the hip (the left hand's z is for the rifle's foregrip)
-const VM_LONG = {
-  aimR: [-0.03, 0.02, 0, 0.1, -0.26, 0.05],
-  aimL: [0.18, 0.35, 0, -0.04, -0.46, 0.25],
-  hipR: [-0.12, -0.04, -0.06, 0.22, -0.25, 0.08],
-  hipL: [0.2, 0.3, 0, -0.01, -0.46, 0.43],
-};
+// ---- the gun in front of you
+// It's placed first — at the hip, or with its sights on the middle of the view
+// — and the hands then go to it, so they stay on it through the kick, the sway
+// and a reload. [x, y, z] of the grip, yaw, pitch, roll.
+const GUN_HIP = [0.15, -0.2, 0.5, -0.05, 0.02, 0],
+  PISTOL_HIP = [0.13, -0.175, 0.56, -0.05, 0.02, 0],
+  GUN_RUN = [0.1, -0.25, 0.46, -0.75, -0.3, 0.25],
+  GUN_LOAD = [0.1, -0.19, 0.48, -0.28, 0.2, -0.45];
+// the left hand through a reload: [how far through, how far off the foregrip
+// (0) … on the magazine (1) …, and how far down out of view]
+const LOAD_HAND = [[0, 0, 0], [0.12, 1, 0], [0.26, 1, 1], [0.42, 1, 1], [0.55, 1, 0], [0.64, 1, 0], [0.78, 0.35, 0], [0.86, 0.35, 0], [1, 0, 0]];
+const ease = (k) => k * k * (3 - 2 * k);
+const _gp = [0, 0, 0, 0, 0, 0],
+  _gm = new BABYLON.Matrix(),
+  _gv = new V3(),
+  _gw = new V3();
+// a point on the gun (side, u above the grip, f forward of it), in the view's space
+function onGun(side, u, f, out) {
+  _gw.set(side, u, f);
+  V3.TransformNormalToRef(_gw, _gm, out);
+  return out.addInPlaceFromFloats(_gp[0], _gp[1], _gp[2]);
+}
+// an arm whose fist is at p, coming in along (yaw, pitch)
+function armTo(a, p, yw, pt) {
+  const L = 0.62, c = Math.cos(pt);
+  vmPose(a.cur, yw, pt, 0, p.x - Math.sin(yw) * c * L, p.y - Math.sin(pt) * L, p.z - Math.cos(yw) * c * L);
+  a.up = 1;
+  if (!a.sh.isEnabled()) a.sh.setEnabled(true);
+  poseVmArm(a);
+}
+function holdGun(dt, up) {
+  const g = GUN(), M = GUN_MODELS[gunId];
+  // (coming up at your shoulder: quick · a gun just taken out: a little slower)
+  gunRaise += ((up ? 1 : 0) - gunRaise) * (1 - Math.exp(-dt * (up ? (drawT > 0 ? 11 : 20) : 10)));
+  if (!up && gunRaise < 0.03) {
+    gunRaise = 0;
+    return false;
+  }
+  const v = playerVel(), sp = Math.hypot(v.x, v.z);
+  const busy = aiming || firing || aimTimer > 0 || reloadT > 0;
+  gunRun += ((!busy && onGround && sp > 6 ? 1 : 0) - gunRun) * (1 - Math.exp(-dt * (busy ? 24 : 9)));
+  gunLoad += ((reloadT > 0 ? 1 : 0) - gunLoad) * (1 - Math.exp(-dt * 12));
+  const hip = g.two ? GUN_HIP : PISTOL_HIP;
+  for (let i = 0; i < 6; i++) {
+    let q = hip[i];
+    q += (GUN_RUN[i] - q) * gunRun;
+    q += (GUN_LOAD[i] - q) * gunLoad;
+    const sight = i === 1 ? -M.sight : i === 2 ? M.at : 0;
+    _gp[i] = q + (sight - q) * ads;
+  }
+  // the kick: back into the shoulder and up, held firmer down the sights
+  const k = vmKick, held = 1 - 0.62 * ads;
+  _gp[2] -= k * g.back * (1 - 0.35 * ads);
+  _gp[1] += k * g.tip * 0.05 * held;
+  _gp[4] += k * g.tip * held;
+  _gp[5] += k * vmKickRoll * 0.16 * held;
+  // breathing, running, dropping down from a jump
+  const t = performance.now() / 1000, free = 1 - 0.85 * ads;
+  _gp[1] += Math.sin(t * 1.7) * 0.0022 * free - landT * 0.07 * free;
+  _gp[0] += Math.cos(t * 0.85) * 0.0016 * free + Math.cos(walkPhase) * 0.02 * gunRun;
+  _gp[5] += Math.cos(walkPhase) * 0.05 * gunRun - fpSwayX * 1.6 * free;
+  _gp[3] += fpSwayX * 0.9 * free;
+  if (!onGround && !swing) _gp[1] += clamp(-vy, -6, 6) * 0.003 * free;
+  // lowered: down and pointing at the ground
+  const low = 1 - gunRaise;
+  _gp[1] -= low * 0.4;
+  _gp[4] -= low * 0.7;
+  BABYLON.Matrix.RotationYawPitchRollToRef(_gp[3], -_gp[4], _gp[5], _gm);
+  onGun(0, 0, -0.31, _gv); // (the models are built with the fist 0.31 out)
+  vmGun.position.copyFrom(_gv);
+  vmGun.rotation.set(-_gp[4], _gp[3], _gp[5]);
+  // the hands
+  armTo(vmR, onGun(0, -0.005, -0.005, _gv), -0.42, 0.52);
+  const [fg, fu] = FOREGRIP[gunId];
+  let f = fg, u = fu - 0.035, side = -0.012, drop = 0;
+  if (reloadT > 0) {
+    const p = 1 - reloadT / reloadLen;
+    if (g.shell) {
+      // a shell from the belt up into the tube
+      f = 0.12;
+      u = -0.02;
+      drop = clamp(1 - p * 1.5, 0, 1);
+    } else {
+      let i = 1;
+      while (i < LOAD_HAND.length - 1 && p > LOAD_HAND[i][0]) i++;
+      const A = LOAD_HAND[i - 1], B = LOAD_HAND[i], q = ease(clamp((p - A[0]) / (B[0] - A[0]), 0, 1));
+      const on = A[1] + (B[1] - A[1]) * q;
+      drop = A[2] + (B[2] - A[2]) * q;
+      f += (MAG_AT[gunId] - f) * on;
+      u += (-0.12 - u) * on;
+    }
+  }
+  if (!g.two && reloadT <= 0) side = -0.03;
+  onGun(side, u, f, _gv);
+  _gv.x -= drop * 0.1;
+  _gv.y -= drop * 0.42;
+  armTo(vmL, _gv, 0.62, 0.55);
+  return true;
+}
+// where each gun's magazine goes in (m forward of the grip)
+const MAG_AT = { pistol: 0, smg: 0.1, shotgun: 0.12, rifle: 0.13, sniper: 0.08 };
 // A body arm pose (shoulder swing / spread, elbow) as a view-model pose.
 function vmFromBody(a, sx, sz, el, mv, o) {
   return vmPose(
@@ -7439,7 +7718,7 @@ function vmFromBody(a, sx, sz, el, mv, o) {
 function updateViewModel(dt) {
   const fp = fpActive() && !homeBusy;
   // down a scope: nothing in front of the eye but the scope itself (see #scope)
-  const sc = fp && scoped();
+  const sc = fp && scoped() && ads > 0.85;
   if (vmRoot.isEnabled() === sc) vmRoot.setEnabled(!sc);
   if (fp !== fpWas) {
     fpWas = fp;
@@ -7447,7 +7726,8 @@ function updateViewModel(dt) {
     if (!fp) {
       vmL.sh.setEnabled(false);
       vmR.sh.setEnabled(false);
-      vmL.up = vmR.up = 0;
+      vmL.up = vmR.up = gunRaise = 0;
+      vmGun.setEnabled(false);
     }
   }
   if (!fp) return;
@@ -7459,8 +7739,8 @@ function updateViewModel(dt) {
   const gunUp =
     weapon === "gun" &&
     !swimming &&
-    downTimer <= 0 &&
-    (aiming || firing || aimTimer > 0);
+    !wallClimb &&
+    downTimer <= 0;
   if (w) {
     if (w.arm === armL) tL = vmReach(vmL, w.ax, w.ay, w.az, _tL);
     else tR = vmReach(vmR, w.ax, w.ay, w.az, _tR);
@@ -7480,25 +7760,7 @@ function updateViewModel(dt) {
     // fists: the same pose as the body's (guard, punches, blocks), seen from the eyes
     tL = vmFromBody(vmL, mv.aLx, mv.aLz, mv.eL, mv, _tL);
     tR = vmFromBody(vmR, mv.aRx, mv.aRz, mv.eR, mv, _tR);
-  } else if (gunUp && !tR) {
-    // hip: low on the right; aiming: brought in under the crosshair
-    const two = GUN().two;
-    if (two) {
-      // a long gun: held lower, the stock back toward the shoulder, and the
-      // left hand coming up from below to hold it under the barrel
-      const fg = FOREGRIP[gunId][0] - 0.33;
-      const p = VM_LONG;
-      tR = vmPose(_tR, ...(aiming ? p.aimR : p.hipR));
-      if (!tL) {
-        const l = aiming ? p.aimL : p.hipL;
-        tL = vmPose(_tL, l[0], l[1], l[2], l[3], l[4], l[5] + fg);
-      }
-    } else
-      tR = aiming
-        ? vmPose(_tR, -0.13, 0.0, 0, 0.095, -0.165, -0.05)
-        : vmPose(_tR, -0.12, -0.04, -0.06, 0.2, -0.22, 0);
   }
-  vmGun.setEnabled(weapon === "gun" && !w && !mv);
   // sway: the hands trail the view a touch as you turn; bob as you walk
   const kS = 1 - Math.exp(-dt * 9);
   const dYaw = angDiff(yaw, fpLastYaw),
@@ -7506,13 +7768,17 @@ function updateViewModel(dt) {
   fpLastYaw = yaw;
   fpLastPitch = pitch;
   fpSwayX += (clamp(-dYaw * 0.35, -0.05, 0.05) - fpSwayX) * kS;
+  const loose = weapon === "gun" ? 1 - 0.88 * ads : 1; // (steadied down the sights)
   fpSwayY += (clamp(dPitch * 0.35, -0.04, 0.04) - fpSwayY) * kS;
   const walk = onGround && !swing && !zip ? moveAmt : 0;
   vmRoot.position.set(
-    fpSwayX + Math.cos(walkPhase) * 0.012 * walk,
-    fpSwayY - Math.abs(Math.sin(walkPhase)) * 0.016 * walk,
+    (fpSwayX + Math.cos(walkPhase) * 0.012 * walk) * loose,
+    (fpSwayY - Math.abs(Math.sin(walkPhase)) * 0.016 * walk) * loose,
     0,
   );
+  const holding = holdGun(dt, gunUp && !w && !tR);
+  if (vmGun.isEnabled() !== holding) vmGun.setEnabled(holding);
+  if (holding) return; // (both hands are on it)
   const kP = 1 - Math.exp(-dt * 18);
   for (const [a, t] of [
     [vmL, tL],
@@ -7694,6 +7960,29 @@ function seatCamera(dt) {
   const fovT = (bike ? 1.2 : 1.15) + f * 0.14;
   camera.fov += (fovT - camera.fov) * (1 - Math.exp(-dt * 4));
 }
+// Bringing the sights up in third person: the camera goes in to your eyes, and
+// the view turns that little bit that keeps the same thing in the middle.
+let camIn = 0,
+  camEyes = false;
+const _camIn = new V3(), _eye = new V3();
+function sightsIn() {
+  const o = camera.position,
+    d = camera.getDirection(BABYLON.Axis.Z).normalize();
+  const past = Math.max(0.3, V3.Dot(camTarget.subtract(o), d) + 0.5);
+  const { t } = raycast(o, d, past, GUN().range);
+  const footY = visY === null || Math.abs(visY - pos.y) > 1 ? pos.y : visY;
+  fpEye = 1.66;
+  _eye.set(pos.x, footY + fpEye, pos.z);
+  o.subtractToRef(_eye, _camIn);
+  camIn = 1;
+  const x = o.x + d.x * t - _eye.x, y = o.y + d.y * t - _eye.y, z = o.z + d.z * t - _eye.z;
+  const h = Math.hypot(x, z);
+  if (h < 1.5) return; // (right up against something)
+  yaw += angDiff(Math.atan2(x, z), yaw);
+  pitch = clamp(-Math.atan2(y, h), -1.45, 1.25);
+  fpLastYaw = yaw;
+  fpLastPitch = pitch;
+}
 // Camera at the eyes, looking where the mouse points.
 function updateFirstPersonCamera(dt) {
   const v = playerVel(),
@@ -7717,7 +8006,12 @@ function updateFirstPersonCamera(dt) {
   camOff.set(0, 0, 0);
   camPivotY = camPrevY = pos.y;
   // never any roll: the horizon stays level (see keepCameraLevel)
-  camera.rotation.set(clamp(pitch - vmKick * 0.025, -1.5, 1.5), yaw, 0);
+  camera.rotation.set(clamp(pitch - vmKick * 0.004, -1.5, 1.5), yaw, 0);
+  // coming in from the third person camera (sightsIn)
+  if (camIn > 0.001) {
+    camera.position.addInPlace(_camIn.scale(camIn));
+    camIn *= Math.exp(-dt * 22);
+  } else camIn = 0;
   if (shake > 0.001) {
     const s = shake * shake * 0.18;
     camera.position.addInPlaceFromFloats(
@@ -7727,10 +8021,10 @@ function updateFirstPersonCamera(dt) {
     );
     shake = Math.max(0, shake - dt * 1.6);
   }
-  const fovT = aiming
-    ? GUN().aimFov
-    : 1.05 + clamp((airborne ? sp : 0) / SWING_MAX, 0, 1) * 0.25;
-  camera.fov += (fovT - camera.fov) * (1 - Math.exp(-dt * fovRate()));
+  const open = 1.05 + clamp((airborne ? sp : 0) / SWING_MAX, 0, 1) * 0.25,
+    fovT = open + (GUN().aimFov - open) * ads;
+  // (coming up, the zoom keeps to the sights; the rest eases)
+  camera.fov += (fovT - camera.fov) * (1 - Math.exp(-dt * (ads > 0 ? 34 : fovRate())));
 }
 
 // ---------------------------------------------------------------- camera
@@ -7957,7 +8251,12 @@ function updateCamera(dt) {
     seatCamera(dt);
     return;
   }
-  if (fpActive()) {
+  const eyes = fpActive();
+  if (eyes !== camEyes) {
+    camEyes = eyes;
+    if (eyes && !firstPerson && !homeBusy) sightsIn();
+  }
+  if (eyes) {
     updateFirstPersonCamera(dt);
     return;
   }
@@ -8748,19 +9047,23 @@ function updateHud(dt) {
       : "",
   );
   setHud("weapon", weaponEl, vehicle ? "" : weaponLabel());
-  // (a gun that sprays: the cross opens out to about where its shots go)
-  const wide = weapon === "gun" && !vehicle && (aiming ? GUN().spread : GUN().hipSpread ?? GUN().spread * GUN().hip) > 0.03;
-  const cls = aiming
-    ? wide ? "hud aim wide" : "hud aim"
-    : weapon === "web"
-      ? anchorT.ok && anchorT.aimed
-        ? "hud web lock"
-        : "hud web"
-      : wide ? "hud wide" : "hud";
+  const cls = weapon === "web" ? (anchorT.ok && anchorT.aimed ? "hud web lock" : "hud web") : "hud";
   if (crossEl.className !== cls) crossEl.className = cls;
-  const sc = scoped() && locked();
-  crossEl.style.display = locked() && !vehicle && !sc ? "block" : "none";
+  const play = locked() && !vehicle && !playerDead,
+    armed = play && weapon === "gun",
+    sc = armed && scoped() && ads > 0.85;
+  crossEl.style.display = play && weapon !== "gun" ? "block" : "none";
   if (scopeEl.classList.contains("on") !== sc) scopeEl.classList.toggle("on", sc);
+  // the gun's own: opened out to where its shots can go; down the sights, the
+  // sights are what you aim with
+  drawCrosshair(
+    armed && ads < 0.6 ? aimSpread() : null,
+    camera.fov,
+    armed && ads < 0.6 && overFoe(dt),
+    armed && !!GUN().dot && sighted() && ads > 0.9,
+    armed && reloadT <= 0 && ammo[gunId] <= GUN().mag * 0.2 ? (TOUCH ? "RELOAD" : "RELOAD (R)") : "",
+  );
+  drawHitFrom(dt, yaw);
 
   hudTimer -= dt;
   if (hudTimer > 0) return;
@@ -9501,6 +9804,15 @@ window.__city = {
   setTime,
   fire,
   edges,
+  shadowState,
+  cycleShadows,
+  // (for tests: the guns)
+  pickGun,
+  trigger: (fire, aim) => ((firing = fire), (aiming = aim)),
+  hurt: hurtPlayer,
+  get gunState() {
+    return { gunId, ammo: ammo[gunId], reloadT, ads, yaw, pitch, spread: aimSpread(), fp: fpWas, fov: camera.fov, marked: volley.kind };
+  },
   get vehicle() {
     return vehicle; // (what you're riding: for tests)
   },
@@ -10175,6 +10487,8 @@ function hurtPlayer(n, fx = 0, fz = 0) {
   if (vehicle) n *= 0.5;
   playerHP -= n;
   hurtAt = performance.now();
+  hitFrom(fx, fz);
+  if (!vehicle) flinch(n);
   hurtFlash = Math.min(1, hurtFlash + 0.25 + n / 30);
   shake = Math.max(shake, 0.05 + n * 0.006);
   sfx.hurt();
@@ -10663,6 +10977,7 @@ engine.runRenderLoop(() => {
       vehicle,
     });
   if (!homeBusy) trackVelocity(dt);
+  updateGunFeel(dt);
   updateCamera(dt);
   // first person: the hands hang off the camera, so they (and the shot / web
   // that leaves them) are placed after it has moved this frame

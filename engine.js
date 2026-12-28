@@ -9,6 +9,7 @@
 // front) and emit rotated world geometry + rotated colliders.
 
 import { terrainH } from "./terrain.js";
+import { installShadows, isShadowPlugin, shadowCaster, shadowsPicked, setShadowStatics } from "./shadows.js";
 export { terrainH, terrainSlope, addTerrainFlat, landH, groundAt, SWAY, SWAY_ROUTES, SWAY_SEGS, swayPath } from "./terrain.js";
 export { landSdf, seaAt, deckAt, onBridge } from "./water.js";
 
@@ -91,6 +92,8 @@ camera.fov = 1.0;
 camera.minZ = 0.12;
 camera.maxZ = 3200;
 camera.inputs.clear();
+// (now: it adds itself to every material made from here on)
+installShadows({ scene, engine, sun, hemi, camera, LITE });
 
 // Glow only for things that should bloom (lamps, car lights, signs, tracers).
 // (a quarter-size glow buffer: bloom is blurry anyway, and at 512 it was the
@@ -150,6 +153,7 @@ export function flatMat(name, color, nightK = 0.2) {
   const m = new BABYLON.StandardMaterial(name, scene);
   m.disableLighting = true;
   m.emissiveColor = color;
+  if (nightK !== 1) m.__shaded = true; // (it can be in shadow: shadows.js)
   if (nightK !== 1) flatMats.push({ m, day: color.clone(), k: nightK });
   return m;
 }
@@ -157,6 +161,7 @@ export function flatTexMat(name, tex, nightK = 0.2) {
   const m = new BABYLON.StandardMaterial(name, scene);
   m.disableLighting = true;
   m.emissiveTexture = tex;
+  m.__shaded = true;
   flatMats.push({ m, tex, k: nightK });
   return m;
 }
@@ -895,7 +900,7 @@ function plainKey(m) {
       m.needDepthPrePass || m.useLogarithmicDepth || m.transparencyMode > 0) return null;
   const e = m.emissiveColor;
   if (e.r + e.g + e.b > 0.003) return null;
-  if (m.pluginManager && m.pluginManager._plugins && m.pluginManager._plugins.some((p) => p.isEnabled)) return null;
+  if (m.pluginManager && m.pluginManager._plugins && m.pluginManager._plugins.some((p) => p.isEnabled && !isShadowPlugin(p))) return null;
   for (const f of ["diffuseFresnelParameters", "opacityFresnelParameters", "reflectionFresnelParameters", "refractionFresnelParameters", "emissiveFresnelParameters"])
     if (m[f] && m[f].isEnabled) return null;
   const q = (v) => Math.round(v * 64), sp = m.specularColor, am = m.ambientColor;
@@ -1406,6 +1411,7 @@ export function setDetailLevel(k) {
         size[i] = glowing.has(m.uniqueId) || (mat && mat.disableLighting && !dimmed.has(mat)) ? s * LIGHT_K : s;
         m.__lk = size[i] > s ? LIGHT_K : 1;
       });
+      setShadowStatics(stat);
     }
     const planes = this.frustumPlanes, out = cand.data;
     // anything wholly past the (linear) fog end is drawn as pure fog colour,
@@ -1433,11 +1439,11 @@ export function setDetailLevel(k) {
     for (let i = 0; i < dyn.length; i++) {
       const m = dyn[i];
       if (!m.isEnabled() || m.isDisposed()) continue;   // (switched off since the last tidy-up)
-      if (!canCull || m.__dnc === gen) { out.push(m); continue; }
+      if (!canCull || m.__dnc === gen) { out.push(m); shadowCaster(m); continue; }
       if (m.__dnc !== -gen - 1) {                       // first look this build: can it be culled?
         const mat = m.material;
         if (m.alwaysSelectAsActiveMesh || m.hasThinInstances || m.infiniteDistance || m.applyFog === false || !m.getBoundingInfo ||
-            (mat && mat.fogEnabled === false) || m.renderingGroupId > 1) { m.__dnc = gen; out.push(m); continue; }
+            (mat && mat.fogEnabled === false) || m.renderingGroupId > 1) { m.__dnc = gen; out.push(m); shadowCaster(m); continue; }
         m.__dnc = -gen - 1;
         m.__dlk = mat && (mat.disableLighting || glowSet.has(m.uniqueId) || (mat.emissiveColor && mat.emissiveColor.r + mat.emissiveColor.g + mat.emissiveColor.b > 0.6)) ? LIGHT_K : 1;
         // past its last LOD level nothing is drawn (a parked car past
@@ -1459,6 +1465,7 @@ export function setDetailLevel(k) {
       if (dx * dx + dy * dy + dz * dz > far * far) { m.__dskip = frame + DYN_RECHECK - ((m.uniqueId & 3)); continue; }
       m.__dskip = 0;
       out.push(m);
+      if (dx * dx + dy * dy + dz * dz < 40000) shadowCaster(m); // (200 m: past the shadow map)
     }
     for (let i = 0; i < stat.length; i++) {
       if (skip[i] > travel) continue;
@@ -1489,6 +1496,7 @@ export function setDetailLevel(k) {
     }
     cand.length = out.length;
     hlCam = cam; hlFog = fogEnd; hlDetail = detailK;
+    shadowsPicked();
     return cand;
   };
   // A block mesh (see flushBlock): the whole block in one draw once it's far,
@@ -1579,7 +1587,7 @@ function freezable(m) {
   for (const f of ["diffuseFresnelParameters", "opacityFresnelParameters", "reflectionFresnelParameters", "refractionFresnelParameters", "emissiveFresnelParameters"])
     if (m[f] && m[f].isEnabled) return false;
   // (every StandardMaterial carries Babylon's detail-map plugin, off: only one in use counts)
-  if (m.pluginManager && m.pluginManager._plugins && m.pluginManager._plugins.some((p) => p.isEnabled && !(p instanceof VcDiffuse))) return false;
+  if (m.pluginManager && m.pluginManager._plugins && m.pluginManager._plugins.some((p) => p.isEnabled && !(p instanceof VcDiffuse) && !isShadowPlugin(p))) return false;
   return true;
 }
 function manage(m) {

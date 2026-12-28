@@ -3,8 +3,9 @@
 // makes the streets feel inhabited: boulevard trees, café terraces, hydrants.
 import {
   scene, rand, rr, pick, hex, litMat, flatMat, flatTexMat, mergedTemplate, addSolid, addSolidR, makeAcc, addBox,
-  setXF, clearXF, makeXF, V3, radialTex, terrainH, staticInstance, ambientParticles, landSdf,
+  setXF, clearXF, makeXF, V3, radialTex, terrainH, staticInstance, ambientParticles, landSdf, LITE,
 } from "./engine.js";
+import { fractalTree } from "./fractalTree.js";
 import { makeWaterMat } from "./waterMat.js";
 import { noiseTex, slabTex, cobbleTex } from "./textures.js";
 import { edges, pathAt, roadDist, asphaltDist, districtAt, PARIS, CITY, SHORE_X, reserved, landmarks, lampSpots } from "./roads.js";
@@ -57,22 +58,20 @@ export function buildGround() {
 const T = {};
 function initTreeTemplates() {
   const bark = litMat("bark", hex("#6b5a48"));
-  const mk = (name, trunkH, trunkD, blobs, leafHex) => {
-    const leaf = litMat(name + "Leaf", hex(leafHex));
-    const parts = [];
-    const tr = MB.CreateCylinder("trunk", { diameterTop: trunkD * 0.7, diameterBottom: trunkD, height: trunkH, tessellation: 7 }, scene);
-    tr.position.y = trunkH / 2; parts.push({ mesh: tr, mat: bark });
-    for (const [x, y, z, d, sy] of blobs) {
-      // (4 segments: there are thousands of these trees on screen in London)
-      const s = MB.CreateSphere("blob", { diameter: d, segments: 4 }, scene);
-      s.position.set(x, y, z); s.scaling.y = sy ?? 0.85;
-      parts.push({ mesh: s, mat: leaf });
-    }
-    return mergedTemplate(name, parts);
+  // broadleaf trees: branches that split into smaller branches (fractalTree.js);
+  // phones get one split fewer, with bigger clumps of leaves
+  const mk = (name, leafHex, leaf2Hex, o) => {
+    if (LITE) o = { ...o, forks: o.forks.slice(0, 2), leaf: o.leaf * 1.35 };
+    const { wood, leaves } = fractalTree(o);
+    return mergedTemplate(name, [
+      { mesh: wood, mat: bark },
+      { mesh: leaves[0], mat: litMat(name + "Leaf", hex(leafHex)) },
+      { mesh: leaves[1], mat: litMat(name + "Leaf2", hex(leaf2Hex)) },
+    ]);
   };
-  T.plane = mk("plane", 3.4, 0.4, [[0, 4.9, 0, 3.8], [1.0, 5.6, 0.4, 3.0], [-0.9, 5.4, -0.5, 3.0], [0.2, 6.3, -0.2, 2.6]], "#5d8238");
-  T.oak = mk("oak", 2.8, 0.55, [[0, 4.4, 0, 4.6], [1.3, 4.9, 0.6, 3.4], [-1.2, 5.0, -0.7, 3.6], [0.3, 5.9, 0.2, 3.2]], "#4a7334");
-  T.street = mk("streetTree", 2.6, 0.28, [[0, 3.6, 0, 2.6, 1], [0, 4.4, 0, 1.9, 1]], "#66923f");
+  T.plane = mk("plane", "#5d8238", "#6b9142", { seed: 11, height: 7.6, width: 5.4, trunk: 2.9, girth: 0.42, forks: [3, 3, 2], spread: 0.55, lift: 0.2, leaf: 0.85 });
+  T.oak = mk("oak", "#4a7334", "#577f3b", { seed: 29, height: 7.3, width: 6.4, trunk: 2.4, girth: 0.58, forks: [3, 3, 2], spread: 0.75, lift: 0.12, leaf: 0.95 });
+  T.street = mk("streetTree", "#66923f", "#74a049", { seed: 47, height: 5.4, width: 2.9, trunk: 2.1, girth: 0.28, forks: [3, 2, 2], spread: 0.5, lift: 0.25, leaf: 0.55 });
   const pineLeaf = litMat("pineLeaf", hex("#2f5a35"));
   const pparts = [];
   const ptr = MB.CreateCylinder("ptrunk", { diameter: 0.35, height: 1.6, tessellation: 6 }, scene);
@@ -83,11 +82,17 @@ function initTreeTemplates() {
   });
   T.pine = mergedTemplate("pine", pparts);
 }
+const TRUNK_R = { plane: 0.21, oak: 0.29, street: 0.14, pine: 0.175 }; // (half the girths above)
 export function addTree(x, z, kind, scale = 1) {
   if (landSdf(x, z) > -1.5) return null;          // not in the sea (or on a bridge)
   const gy = terrainH(x, z);
-  const t = staticInstance(T[kind], x, gy && gy - 0.1, z, rand() * Math.PI * 2, scale);
-  addSolid(x - 0.25 * scale, gy, z - 0.25 * scale, x + 0.25 * scale, gy + 3.2 * scale, z + 0.25 * scale);
+  // (on a hillside: down to the lowest ground round the trunk, or its downhill
+  // side hangs in the air with its open end showing)
+  let low = gy;
+  const r = TRUNK_R[kind] * scale;
+  if (gy) for (let k = 0; k < 8; k++) low = Math.min(low, terrainH(x + Math.cos(k * Math.PI / 4) * r, z + Math.sin(k * Math.PI / 4) * r));
+  const t = staticInstance(T[kind], x, gy && low - 0.1, z, rand() * Math.PI * 2, scale);
+  addSolid(x - 0.25 * scale, low, z - 0.25 * scale, x + 0.25 * scale, gy + 3.2 * scale, z + 0.25 * scale);
   return t;
 }
 const nearLamp = (x, z, r = 3) => lampSpots.some((l) => Math.abs(l.x - x) < r && Math.abs(l.z - z) < r);

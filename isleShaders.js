@@ -20,6 +20,8 @@
 //                expanded in the vertex shader, fading out as you get close.
 //   isleMist     low sheets of mist lying in the valleys, fading out where
 //                the land rises through them.
+import { shadowGLSL } from "./shadows.js";
+
 const S = BABYLON.Effect.ShadersStore;
 
 // (a sine-free hash: the sine one breaks up at these distances from the
@@ -92,6 +94,9 @@ uniform vec3 skyAmb;
 uniform vec3 groundAmb;
 uniform float snowLine;
 uniform float wet;
+#ifdef PCSS
+${shadowGLSL}
+#endif
 ${NOISE}
 ${FOG}
 void main() {
@@ -144,12 +149,18 @@ void main() {
   // light: sky above, ground bounce below, the sun; ambient occlusion
   float ao = vCol.r;
   float ndl = max(dot(n, sunDir), 0.0);
+#ifdef PCSS
+  float sunK = 1.0 - pcOcclusion(vPos, n, 1.5);
+#else
+  float sunK = 1.0;
+#endif
+  ndl *= sunK;
   vec3 amb = mix(groundAmb, skyAmb, n.y * 0.5 + 0.5) * ao;
   vec3 lit = col * (amb + sunCol * ndl * (0.55 + 0.45 * ao));
   // a little sheen on wet rock and snow toward the sun
   vec3 v = normalize(camPos - vPos);
   vec3 hv = normalize(v + sunDir);
-  lit += sunCol * pow(max(dot(n, hv), 0.0), 40.0) * (0.12 * w + 0.15 * snowW);
+  lit += sunCol * sunK * pow(max(dot(n, hv), 0.0), 40.0) * (0.12 * w + 0.15 * snowW);
   gl_FragColor = vec4(applyFog(lit, dist, h), 1.0);
 }`;
 

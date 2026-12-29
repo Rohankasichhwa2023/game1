@@ -57,6 +57,14 @@ export function buildGround() {
 }
 
 // ---------------------------------------------------------------- trees
+// (their shapes: fire.js grows the same ones burnt bare)
+export const SHAPE = {
+  plane: { seed: 11, height: 7.6, width: 5.4, trunk: 2.9, girth: 0.42, forks: [3, 3, 2], spread: 0.55, lift: 0.2, leaf: 0.85 },
+  oak: { seed: 29, height: 7.3, width: 6.4, trunk: 2.4, girth: 0.58, forks: [3, 3, 2], spread: 0.75, lift: 0.12, leaf: 0.95 },
+  street: { seed: 47, height: 5.4, width: 2.9, trunk: 2.1, girth: 0.28, forks: [3, 2, 2], spread: 0.5, lift: 0.25, leaf: 0.55 },
+  pine: { seed: 5, height: 5.9, width: 3.6, trunk: 1.2, girth: 0.35, tiers: LITE ? 4 : 5, sides: 8 },
+};
+export const cityTrees = [];   // { x, y, z, kind, scale, tpl }: for fire.js
 const T = {};
 function initTreeTemplates() {
   // broadleaf trees: branches that split into smaller branches (fractalTree.js),
@@ -68,10 +76,10 @@ function initTreeTemplates() {
     if (LITE) o = { ...o, forks: o.forks.slice(0, 2), leaf: o.leaf * 1.35 };
     return ready(leafyTree(name, o, bark, leaf, leaf2));
   };
-  T.plane = mk("plane", "#5f8a3a", "#6f9a45", { seed: 11, height: 7.6, width: 5.4, trunk: 2.9, girth: 0.42, forks: [3, 3, 2], spread: 0.55, lift: 0.2, leaf: 0.85 });
-  T.oak = mk("oak", "#4c7a35", "#5a873d", { seed: 29, height: 7.3, width: 6.4, trunk: 2.4, girth: 0.58, forks: [3, 3, 2], spread: 0.75, lift: 0.12, leaf: 0.95 });
-  T.street = mk("streetTree", "#689a40", "#78a84b", { seed: 47, height: 5.4, width: 2.9, trunk: 2.1, girth: 0.28, forks: [3, 2, 2], spread: 0.5, lift: 0.25, leaf: 0.55 });
-  T.pine = ready(pineTree("pine", { seed: 5, height: 5.9, width: 3.6, trunk: 1.2, girth: 0.35, tiers: LITE ? 4 : 5, sides: 8 }, bark, "#2f5f38", "#386b3f"));
+  T.plane = mk("plane", "#5f8a3a", "#6f9a45", SHAPE.plane);
+  T.oak = mk("oak", "#4c7a35", "#5a873d", SHAPE.oak);
+  T.street = mk("streetTree", "#689a40", "#78a84b", SHAPE.street);
+  T.pine = ready(pineTree("pine", SHAPE.pine, bark, "#2f5f38", "#386b3f"));
 }
 const TRUNK_R = { plane: 0.21, oak: 0.29, street: 0.14, pine: 0.175 }; // (half the girths above)
 export function addTree(x, z, kind, scale = 1) {
@@ -83,6 +91,7 @@ export function addTree(x, z, kind, scale = 1) {
   const r = TRUNK_R[kind] * scale;
   if (gy) for (let k = 0; k < 8; k++) low = Math.min(low, terrainH(x + Math.cos(k * Math.PI / 4) * r, z + Math.sin(k * Math.PI / 4) * r));
   const t = staticInstance(T[kind], x, gy && low - 0.1, z, rand() * Math.PI * 2, scale);
+  cityTrees.push({ x, y: low, z, kind, scale, tpl: T[kind] });
   addSolid(x - 0.25 * scale, low, z - 0.25 * scale, x + 0.25 * scale, gy + 3.2 * scale, z + 0.25 * scale);
   return t;
 }

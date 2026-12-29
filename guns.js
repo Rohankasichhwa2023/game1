@@ -19,7 +19,7 @@ import { litMat, hex } from "./engine.js";
 
 export const GUN_ORDER = ["pistol", "smg", "shotgun", "rifle", "sniper"];
 
-// rate: seconds between shots · dmg: per pellet (a cop takes 4, a mugger 3; a
+// rate: seconds between shots · dmg: per pellet (an officer takes 10, a tactical one 18, a mugger 3; a
 // head takes HEADSHOT times that) · pellets · range (m) · mag / reload (s;
 // shell: one round at a time instead, s each)
 // spread (radians): down the sights · hipSpread: from the hip · moveSpread:

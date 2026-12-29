@@ -16,7 +16,7 @@
 // soft shadows (shadows.js) put it out in the shade, with the rest of the sun.
 import { scene, engine, sun, hemi, clamp } from "./engine.js";
 
-export const GLOSS = { PAINT: 1, GLASS: 2, METAL: 3, VERTEX: 4 };
+export const GLOSS = { PAINT: 1, GLASS: 2, METAL: 3, VERTEX: 4, LENS: 5 }; // (LENS: a tail lamp, close up only)
 // a kind as a vertex colour's alpha (1: not glossy)
 export const glossAlpha = (kind) => (kind ? 1 - kind / 4 : 1);
 
@@ -60,10 +60,17 @@ vec3 csGloss(vec3 c, float kind, vec3 n, vec3 v, vec3 at) {
   float f2 = f * f;
   vec3 e = csWorld(reflect(-v, n), at);
   if (kind < 1.5) {
-    vec3 deep = c * (0.8 + 0.32 * nv);
-    return mix(deep, e, 0.07 + 0.68 * f2 * f2);
+    float up = max(n.y, 0.0);
+    vec3 deep = c * (0.5 + 0.62 * nv * nv);
+    deep += (c * 0.6 + 0.02) * mix(csHorizon.rgb, csZenith.rgb, up) * (0.2 + 0.55 * up * up);
+    return mix(deep, e, 0.11 + 0.72 * f2 * f);
   }
-  if (kind < 2.5) return mix(c * 0.7, e, 0.34 + 0.6 * f2 * f);
+  if (kind < 2.5) return mix(c * 0.6, e * 0.9, 0.13 + 0.72 * f2 * f);
+  if (kind > 4.5) {
+    float rib = abs(fract(at.y * 46.0) - 0.5) * 2.0;
+    vec3 lens = c * (0.55 + 0.45 * rib) + c * 1.6 * csWall.w;
+    return mix(lens, e, 0.05 + 0.6 * f2 * f);
+  }
   return mix(c * 0.55, e * (0.45 + c * 0.75), 0.6 + 0.3 * f2);
 }
 `;

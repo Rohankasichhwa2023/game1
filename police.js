@@ -13,12 +13,20 @@
 // slower traffic, and straight at you once they have you in sight — ramming
 // your car, or pulling up and getting out if you're on foot. At one star the
 // officers want to cuff you (stand still long enough and you're BUSTED); from
-// two up they shoot.
-import { traffic, spawnPolice, dropTraffic, policeKit, specOf } from "./vehicles.js";
+// two up they shoot, take cover to reload and work round to a clear shot. Four
+// stars bring tactical teams and a tank, five a second tank and helicopters
+// (policeHeli.js).
+//
+// They aren't tied to the roads: where you're off them (the airport, a park, a
+// beach), cars leave the road and officers run, by the map in policeNav.js.
+import { traffic, spawnPolice, dropTraffic, policeKit, specOf, knockTraffic, TANK_GUN } from "./vehicles.js";
 import { nodes, edges, pathAt, otherEnd, nearestEdge } from "./roads.js";
 import { spawnGoon, removeGoon, knockDown } from "./people.js";
 import { blocked, freeSpot, stepToward, turn } from "./combat.js";
-import { terrainH, clamp, angDiff } from "./engine.js";
+import { terrainH, clamp, angDiff, scene, litMat, hex } from "./engine.js";
+import { initNav, navTo, navWork, navClear, navDist, navAim } from "./policeNav.js";
+import { initHeli, buildHeli, updateHelis, resetHelis, heliSees, heliList, heliNear } from "./policeHeli.js";
+export { heliTargets } from "./policeHeli.js";
 
 // hooks from main.js: shotClear(a, b), hurtPlayer(n, fx, fz), tracer(a, b),
 // spark(p, s, l), shotSound(x, z), bust(), ram(t, impact, nx, nz),
@@ -27,6 +35,9 @@ let H = {};
 export function initPolice(hooks) {
   H = hooks || {};
   buildHud();
+  buildHeli(policeKit()); // (now, not mid-chase)
+  initNav((x, z) => (H.water ? H.water(x, z) : false));
+  initHeli({ ...H, crime });
 }
 
 // ---------------------------------------------------------------- heat & stars
@@ -38,9 +49,10 @@ const HEAT = {
   ram: 5, // a car rammed (more for a hard hit)
   jack: 12, // a car taken from its driver
   wreck: 30, // a car blown up
+  arson: 16, // something set alight (dragon fire)
   hitCop: 60,
   copDown: 95,
-  shootCop: 20,
+  shootCop: 7, // (they take a good few hits)
   ramCop: 24,
   jackCop: 80,
 };
@@ -65,7 +77,9 @@ export function crime(kind, amount) {
   if (wanted.stars > 0) spotted(); // (someone's calling it in: they know where you are)
   if (wanted.stars > before) {
     hud.pulse = 1;
-    if (!before && H.toast) H.toast("WANTED<small>Lose the police: get out of sight. Up on the rooftops they can't follow</small>", 3600);
+    if (!before && H.toast) H.toast("WANTED<small>Lose the police: get out of sight. Up on the rooftops their cars can't follow</small>", 3600);
+    if (before < 4 && wanted.stars === 4 && H.toast) H.toast("TANK INBOUND<small>When its gun stops moving, it's about to fire: run</small>", 4200);
+    else if (before < 5 && wanted.stars === 5 && H.toast) H.toast("HELICOPTERS INBOUND<small>Get something over your head, or shoot them down</small>", 4200);
   }
 }
 function spotted() {
@@ -80,6 +94,10 @@ export const isWanted = () => wanted.stars > 0;
 // Dijkstra from the goal (where you are / were last seen) over every road
 // node; a unit at a junction takes the road that's shortest from there.
 let dist = null, goalE = null, goalS = 0, fieldT = 0;
+let goalGap = 0; // how far off that road you are
+let starts = []; // roads a new unit could come from: [edge, …]
+const navGoal = { x: 1e9, z: 1e9 };
+let navT = 0;
 const field = { x: 1e9, z: 1e9 };
 const hp = [], hd = []; // binary heap: node ids, their distances
 function heapPush(id, d) {
@@ -176,6 +194,9 @@ function buildField(x, z) {
     }
   }
   for (const t of units) if (t.u) t.u.next = null; // (re-plan the next turn)
+  const g = pathAt(e, goalS, Q);
+  goalGap = Math.hypot(g.x - x, g.z - z);
+  starts = edges.filter((ed) => ed.len >= 12 && Math.min(dist[ed.a.id], dist[ed.b.id]) < 700);
 }
 // road distance to the goal from s along e, driving in direction dir
 function costFrom(e, s, dir) {
@@ -237,9 +258,12 @@ function resnap(t) {
 const UNIT = {
   car: { top: 27, acc: 9, brake: 22, rmin: 5.5, crew: 2 },
   bike: { top: 30, acc: 11, brake: 24, rmin: 4, crew: 1 },
+  tank: { top: 13, acc: 4.5, brake: 14, rmin: 4, crew: 0 },
 };
 const CARS = [0, 1, 2, 3, 4, 5],
-  BIKES = [0, 1, 1, 2, 2, 3];
+  BIKES = [0, 1, 1, 2, 2, 3],
+  TANKS = [0, 0, 0, 0, 1, 2],
+  HELIS = [0, 0, 0, 0, 0, 2];
 const units = []; // traffic entries we're driving
 const patrols = []; // police in the ordinary traffic (they join a chase nearby)
 let spawnT = 0;
@@ -304,7 +328,7 @@ function activate(t) {
     crewOut: false,
     crewCool: 0,
   };
-  if (!t.beacon) {
+  if (!t.beacon && t.police !== "tank") {
     t.beacon = (t.police === "bike" ? kit.bikeBeacon : kit.carBeacon).createInstance("beacon");
     t.beacon.parent = t.mesh;
   }
@@ -328,19 +352,21 @@ function release(t) {
 function spawnUnit(kind) {
   if (!dist) return null;
   const cd = H.camDir ? H.camDir() : null;
+  if (!starts.length) return null;
   for (let tries = 0; tries < 240; tries++) {
     const strict = tries < 160; // (then: anywhere far enough, seen or not)
-    const e = edges[Math.floor(Math.random() * edges.length)];
-    if (e.len < 12 || e === goalE) continue;
+    const e = starts[Math.floor(Math.random() * starts.length)];
+    if (e === goalE && e.len < 200) continue;
     const s = 4 + Math.random() * (e.len - 8);
     const ca = dist[e.a.id] + s, cb = dist[e.b.id] + e.len - s;
-    const c = Math.min(ca, cb);
-    if (c < 100 || c > 240) continue;
+    const c = e === goalE ? Math.abs(s - goalS) : Math.min(ca, cb);
+    // (few roads about, as out at the airport: from further off)
+    if (c < 100 || c > (tries < 110 ? 240 : 700)) continue;
     const p = pathAt(e, s, Q);
     const ex = p.x - me.x, ez = p.z - me.z, eu = Math.hypot(ex, ez);
-    if (eu < (strict ? 70 : 110)) continue;
+    if (eu < (strict ? 70 : 110) || eu > 400) continue;
     if (strict && cd && eu < 170 && (ex * cd.x + ez * cd.z) / eu > 0.3) continue; // (in view)
-    const dir = ca < cb ? -1 : 1;
+    const dir = e === goalE ? (goalS > s ? 1 : -1) : ca < cb ? -1 : 1;
     const t = spawnPolice(kind, e, s, dir);
     t.speed = UNIT[kind].top * 0.6;
     activate(t);
@@ -361,9 +387,15 @@ function drive(t, dt) {
   const fx = Math.sin(t.heading), fz = Math.cos(t.heading);
   const dx = me.x - t.vx, dz = me.z - t.vz, d = Math.hypot(dx, dz);
   const high = me.y - terrainH(me.x, me.z) > 3;
+  const tank = u.kind === "tank";
+  if (tank) {
+    updateGun(t, dt, d);
+    shove(t, fx, fz);
+  }
   u.ramCool -= dt;
   u.crewCool -= dt;
   let target = U.top * (wanted.stars >= 3 ? 1.12 : 1);
+  if (tank && d > 110) target = 21; // (hurrying to the scene)
   let wantH = t.heading;
 
   // can it go straight at you? (close, in sight, on the ground)
@@ -387,6 +419,16 @@ function drive(t, dt) {
       resnap(t);
     }
   } else if (u.sees && d < 30 && wanted.stars > 0) u.mode = "direct";
+  else if (u.mode === "nav") {
+    if (goalGap < 7 || !Number.isFinite(navDist(t.vx, t.vz))) {
+      u.mode = "road";
+      resnap(t);
+    }
+  } else if (goalGap > 10 && wanted.stars > 0) {
+    // you're off the road: leave it where that's the shorter way
+    const nd = navDist(t.vx, t.vz);
+    if (nd < 330 && nd < costFrom(t.e, t.s, t.dir) + goalGap + 15) u.mode = "nav";
+  }
 
   if (u.reverse > 0) {
     // backing off a wall / your car
@@ -407,8 +449,8 @@ function drive(t, dt) {
     wantH = Math.atan2(tx - t.vx, tz - t.vz);
     if (pv && Math.abs(pv.speed) > 4) target = Math.min(target, Math.hypot(pvel.x, pvel.z) + 10);
     else {
-      target = clamp((d - (pv ? 8 : 7)) * 1.6, 0, target);
-      if (d < 22 && t.speed < 1.2 && !u.crewOut && u.crewCool <= 0) deploy(t);
+      target = clamp((d - (tank ? 17 : pv ? 8 : 7)) * 1.6, 0, target);
+      if (!tank && d < 22 && t.speed < 1.2 && !u.crewOut && u.crewCool <= 0) deploy(t);
     }
     if (Math.abs(angDiff(wantH, t.heading)) > 1.3) target = Math.min(target, 7);
     // a wall in the way: stop, back off
@@ -420,6 +462,34 @@ function drive(t, dt) {
     if (u.stuck > 0.9) {
       u.stuck = 0;
       u.reverse = 1.1;
+    }
+  } else if (u.mode === "nav") {
+    // over open ground, the way policeNav.js knows
+    navAim(t.vx, t.vz, 3 + Math.round(t.speed * 0.22), P1);
+    wantH = Math.atan2(P1.x - t.vx, P1.z - t.vz);
+    navAim(t.vx, t.vz, 9, P2);
+    const bend = Math.abs(angDiff(Math.atan2(P2.x - t.vx, P2.z - t.vz), t.heading));
+    target = Math.min(target, tank ? 11 : 19) * clamp(1.15 - bend * 0.7, 0.3, 1);
+    const nd = navDist(t.vx, t.vz), stopped = !pv || Math.abs(pv.speed) < 3;
+    if (stopped && nd < (u.behind ? 45 : 24)) {
+      target = Math.min(target, clamp((nd - 8) * 1.2, 0, target));
+      if (u.behind) target = 0;
+      if (!tank && t.speed < 1.2 && !u.crewOut && u.crewCool <= 0) deploy(t);
+    }
+    // up against something: back off; again and again: the rest on foot
+    const ax = t.vx + fx * (sp.hd + 0.5 + t.speed * 0.12), az = t.vz + fz * (sp.hd + 0.5 + t.speed * 0.12);
+    if (stop(ax, az)) {
+      target = 0;
+      u.stuck += dt;
+    } else u.stuck = Math.max(0, u.stuck - dt * 0.5);
+    if (u.stuck > 0.7) {
+      u.stuck = 0;
+      u.jams = (u.jams || 0) + 1;
+      if (!tank && u.jams > 2 && nd < 130 && u.crewCool <= 0 && !u.crewOut) {
+        u.jams = 0;
+        t.speed = 0;
+        deploy(t);
+      } else u.reverse = 1.1;
     }
   } else if (u.mode === "road") {
     // along the roads: pure pursuit of a point ahead in the lane
@@ -454,10 +524,10 @@ function drive(t, dt) {
     const stopped = !pv || Math.abs(pv.speed) < 3;
     const lx = wanted.seen ? me.x : wanted.last.x, lz = wanted.seen ? me.z : wanted.last.z;
     const dl = Math.hypot(lx - t.vx, lz - t.vz);
-    const roadEnd = dl > 10 && dl < 90 && dist && costFrom(t.e, t.s, t.dir) < 12;
+    const roadEnd = !tank && dl > 10 && dl < 110 && dist && costFrom(t.e, t.s, t.dir) < 12;
     if (stopped && ((wanted.seen && d < 24) || roadEnd)) {
       target = Math.min(target, roadEnd ? 0 : clamp((d - 9) * 1.5, 0, target));
-      if (t.speed < 1.2 && !u.crewOut && u.crewCool <= 0) deploy(t);
+      if (!tank && t.speed < 1.2 && !u.crewOut && u.crewCool <= 0) deploy(t);
     }
     // cursor along the road follows the car
     pathAt(t.e, t.s, Q);
@@ -482,6 +552,29 @@ function drive(t, dt) {
     pathAt(t.e, t.s, Q);
     if (Math.hypot(Q.x - t.vx, Q.z - t.vz) > 14) resnap(t);
   }
+  // off the roads there are no lanes: keep clear of the other units
+  u.behind = false;
+  if (u.mode !== "road" || goalGap > 10 || d < 45 || tank)
+    for (const o of units) {
+      if (o === t || o.gone || !o.u) continue;
+      const ox = o.vx - t.vx, oz = o.vz - t.vz, l = Math.hypot(ox, oz) || 0.01, room = sp.hw + o.spec.hw + Math.min(sp.hd, o.spec.hd) * 0.7 + 0.6;
+      const f = ox * fx + oz * fz, side = ox * fz - oz * fx;
+      if (f > 0 && f < sp.hd + o.spec.hd + 3 + t.speed * 0.5 && Math.abs(side) < sp.hw + o.spec.hw + 0.3) {
+        // (one in front: round it, or stop short of it)
+        u.behind = o.speed < 1;
+        target = Math.min(target, Math.max(o.speed, f > sp.hd + o.spec.hd + 1.5 ? 5 : 0));
+        if (u.mode !== "parked") wantH += side >= 0 ? -0.6 : 0.6;
+      }
+      if (l < room && u.mode !== "parked") {
+        const k = Math.min(1, dt * 5) * (room - l), nx = t.vx - (ox / l) * k + oz * 0.001, nz = t.vz - (oz / l) * k - ox * 0.001;
+        if (!stop(nx, nz)) {
+          t.vx = nx;
+          t.vz = nz;
+        }
+      }
+    }
+  // (a tank with you in its sights stands and shoots)
+  if (tank && u.gunSees && d < 48 && !(pv && Math.abs(pv.speed) > 6)) target = 0;
   t.speed += clamp(target - t.speed, -U.brake * dt, U.acc * dt);
   // steer (no tighter than the car can turn at this speed)
   const rate = Math.min(2.6, Math.max(0.6, Math.abs(t.speed)) / U.rmin);
@@ -541,6 +634,10 @@ const COP_LOOKS = [
   { shirt: "#1f2d4d", sleeve: "#1f2d4d", skin: "#8d5a3c", hair: "#0e0e0e", pants: "#141a2a", build: 1.2 },
   { shirt: "#1f2d4d", sleeve: "#1f2d4d", skin: "#e0b08c", hair: "#5a3a20", pants: "#141a2a", build: 1.05 },
 ];
+const SWAT_LOOKS = [
+  { shirt: "#17191c", sleeve: "#17191c", skin: "#c08462", hair: "#101010", pants: "#1d2023", build: 1.3 },
+  { shirt: "#20241f", sleeve: "#20241f", skin: "#8d5a3c", hair: "#0e0e0e", pants: "#1a1d1a", build: 1.35 },
+];
 const cops = []; // { p, hp, unit, cool, burst, burstT, strafe, flipT, arrestT, back, deadT }
 let lookN = 0;
 const arrest = { k: 0 }; // 0..1: how close you are to being cuffed
@@ -553,11 +650,13 @@ function deploy(t) {
   for (let i = 0; i < u.U.crew; i++) {
     const side = i ? -1 : 1;
     const [x, z] = freeSpot(t.vx + rx * side * 1.4, t.vz + rz * side * 1.4);
-    const n = lookN++ % COP_LOOKS.length;
-    const p = spawnGoon(x, z, { key: "police" + n, look: COP_LOOKS[n], heading: t.heading });
+    const swat = wanted.stars >= 5 || (wanted.stars === 4 && i === 0);
+    const looks = swat ? SWAT_LOOKS : COP_LOOKS, n = lookN++ % looks.length, K = swat ? SKILL.swat : SKILL.patrol;
+    const p = spawnGoon(x, z, { key: (swat ? "swat" : "police") + n, look: looks[n], heading: t.heading });
+    if (swat) p.gun.scaling.set(1.1, 2.3, 1.1); // (a carbine)
     p.cop = true;
     p.gun.setEnabled(wanted.stars >= 2);
-    const c = { p, hp: 4, unit: t, cool: 0.8 + Math.random(), burst: 0, burstT: 0, strafe: Math.random() < 0.5 ? -1 : 1, flipT: 2, arrestT: 0, back: false, deadT: 0, stagger: 0 };
+    const c = { p, K, hp: K.hp, mag: K.mag, rush: lookN % 3 === 0, unit: t, cool: 0.6 + Math.random() * 0.8, burst: 0, burstT: 0, strafe: Math.random() < 0.5 ? -1 : 1, flipT: 2, arrestT: 0, back: false, deadT: 0, stagger: 0 };
     cops.push(c);
     u.crew.push(c);
   }
@@ -582,23 +681,31 @@ function copDown(c) {
   p.speed = 0;
   c.deadT = 0;
   if (c.unit && c.unit.u) c.unit.u.crew = c.unit.u.crew.filter((q) => q !== c);
+  // (nobody left to drive it: the car stays where it is — take it, if you like —
+  // and another unit is sent)
   if (c.unit && c.unit.u && !c.unit.u.crew.length) {
-    c.unit.u.crewOut = false;
-    c.unit.u.crewCool = 6;
+    c.unit.u.empty = true;
+    c.unit.u.emptyT = 0;
   }
   crime("copDown");
 }
 // An officer hit by you (main.js routes bullets / punches here). false: not a cop.
+// (they flinch from a head shot or a heavy round, and now and then from any
+// other: not from every bullet, or a fast gun would hold them where they stand)
 export function policeHit(p, dmg, fx, fz, how = "bullet") {
   const c = cops.find((q) => q.p === p);
   if (!c) return false;
   if (p.dead) return true;
-  c.hp -= dmg;
+  c.hp -= how === "bullet" ? dmg : dmg * 1.8;
+  c.hurt = true;
   if (how === "kick" || how === "punch") {
     c.stagger = how === "kick" ? 0.9 : 0.35;
     p.x += fx * (how === "kick" ? 1.4 : 0.5);
     p.z += fz * (how === "kick" ? 1.4 : 0.5);
-  } else c.stagger = 0.2;
+  } else if (dmg >= 4 || !(c.steadyT > 0)) {
+    c.stagger = dmg >= 4 ? 0.35 : 0.2;
+    c.steadyT = 1.8;
+  }
   if (c.hp <= 0) {
     knockDown(p, fx * 5, fz * 5);
     copDown(c);
@@ -609,6 +716,8 @@ function updateCops(dt) {
   const dead = H.playerDead && H.playerDead();
   const onFoot = !pv;
   let near = 0;
+  firingNow = 0;
+  for (const c of cops) if (c.burst > 0 && !c.p.dead) firingNow++;
   for (let i = cops.length - 1; i >= 0; i--) {
     const c = cops[i], p = c.p;
     const dx = me.x - p.x, dz = me.z - p.z, d = Math.hypot(dx, dz) || 0.01;
@@ -643,6 +752,7 @@ function updateCops(dt) {
       cops.splice(i, 1);
       continue;
     }
+    c.steadyT = (c.steadyT || 0) - dt;
     if (c.stagger > 0) {
       c.stagger -= dt;
       p.state = "stagger";
@@ -679,8 +789,8 @@ function updateCops(dt) {
     c.goal = null;
     if (wanted.stars <= 1) {
       // "Stop! Police!": run you down and cuff you
-      const stop = onFoot ? 1.3 : specOf(pv).hw + 0.9;
-      if (d > stop) stepToward(p, me.x, me.z, d > 4 ? 5.0 : 2.6, dt, d > 4 ? "flee" : "walk");
+      const near1 = onFoot ? 1.3 : specOf(pv).hw + 0.9;
+      if (d > near1) go(p, me.x, me.z, d > 4 ? 5.0 : 2.6, dt, d > 4 ? "flee" : "walk");
       else {
         p.speed = 0;
         p.state = "aim";
@@ -694,76 +804,267 @@ function updateCops(dt) {
       near = Math.max(near, c.arrestT / 1.6);
       continue;
     }
-    // 2 stars up: hold a ring round you, sidestep, shoot in bursts
-    c.flipT -= dt;
-    if (c.flipT <= 0) {
-      c.strafe = -c.strafe;
-      c.flipT = 1.5 + Math.random() * 2.5;
-    }
-    const ux = dx / d, uz = dz / d;
-    let mx = 0, mz = 0;
-    if (d > 15) {
-      mx += ux;
-      mz += uz;
-    } else if (d < 6) {
-      mx -= ux;
-      mz -= uz;
-    }
-    mx += -uz * c.strafe * 0.7;
-    mz += ux * c.strafe * 0.7;
-    const ml = Math.hypot(mx, mz);
-    if (ml > 0.1 && !dead) {
-      const sp = d > 25 ? 5 : 2.6, step = sp * dt, n = Math.max(1, Math.ceil(step / 0.35));
-      let moved = 0;
-      for (let k = 0; k < n; k++) {
-        const nx = p.x + (mx / ml) * (step / n), nz = p.z + (mz / ml) * (step / n);
-        if (!blocked(nx, nz, terrainH(nx, nz))) {
-          p.x = nx;
-          p.z = nz;
-          moved = sp;
-        } else {
-          c.strafe = -c.strafe;
-          break;
-        }
-      }
-      p.speed = moved;
-    } else p.speed = 0;
-    p.state = "aim";
-    p.heading = turn(p.heading, Math.atan2(dx, dz), dt * 7);
-    if (dead) continue;
-    const y = terrainH(p.x, p.z);
-    if (c.burst > 0) {
-      c.burstT -= dt;
-      if (c.burstT <= 0) {
-        c.burst--;
-        c.burstT = 0.18;
-        copShoot(c, d, y);
-      }
-    } else if ((c.cool -= dt) <= 0) {
-      c.cool = 1.9 + Math.random() * 1.5 - wanted.stars * 0.12;
-      if (d < 55 && H.shotClear && H.shotClear({ x: p.x, y: y + 1.5, z: p.z }, { x: me.x, y: me.y + 1.3, z: me.z }))
-        c.burst = 1 + Math.floor(Math.random() * (wanted.stars >= 4 ? 3 : 2));
-    }
+    // 2 stars up: a gunfight
+    fight(c, dt, d, dx, dz, dead);
   }
   arrest.k = near;
   if (near >= 1 && !dead) busted();
 }
-function copShoot(c, d, y) {
-  const p = c.p;
-  const fx = Math.sin(p.heading), fz = Math.cos(p.heading);
-  const from = { x: p.x + fx * 0.6, y: y + 1.45, z: p.z + fz * 0.6 };
-  if (H.spark) H.spark(new BABYLON.Vector3(from.x, from.y, from.z), 0.2, 0.05);
+// ---- a gunfight with one of them
+// How good they are: patrol officers at two and three stars, and from four up
+// half of each crew (then all of it) is a tactical team: armoured, faster on
+// the trigger, longer bursts. acc: chance a shot hits you point blank, stood
+// still, once they've settled their aim · cool: s between bursts · mag: shots
+// before a reload.
+const SKILL = {
+  patrol: { hp: 10, acc: 0.29, dmg: 7, burst: [2, 4], rate: 0.16, cool: [1.2, 2.1], mag: 12, reload: 2.4, speed: 3.2 },
+  swat: { hp: 18, acc: 0.34, dmg: 6, burst: [3, 5], rate: 0.11, cool: [1.1, 1.9], mag: 24, reload: 2.1, speed: 3.7 },
+};
+// only so many fire at once, however many are there (the rest move up)
+const SHOOTERS = [0, 1, 2, 3, 3, 4];
+let firingNow = 0;
+const stop = (x, z) => blocked(x, z, terrainH(x, z)) || (H.water ? H.water(x, z) : false);
+const NA = { x: 0, z: 0 };
+// Towards (x, z), round walls when the way to you is known (policeNav.js).
+function go(p, x, z, sp, dt, state = "flee") {
+  const far = Math.hypot(x - p.x, z - p.z);
+  if (far > 5 && Math.hypot(x - navGoal.x, z - navGoal.z) < 14 && navDist(p.x, p.z) < far * 6 + 40 && navAim(p.x, p.z, 2, NA)) {
+    stepToward(p, NA.x, NA.z, sp, dt, state);
+    return far;
+  }
+  return stepToward(p, x, z, sp, dt, state);
+}
+// Somewhere close you can't shoot at: behind their car, or round a corner.
+function findCover(c, dx, dz, d) {
+  const p = c.p, ux = dx / d, uz = dz / d;
+  let best = null, bs = 1e9;
+  const eye = { x: me.x, y: me.y + 1.4, z: me.z };
+  for (const t of units) {
+    const ddx = t.vx - p.x, ddz = t.vz - p.z, l = Math.hypot(ddx, ddz);
+    if (t.u && t.u.kind === "bike" || l > 13 || Math.abs(t.speed) > 1) continue;
+    // (the far side of it from you)
+    const ax = t.vx - me.x, az = t.vz - me.z, al = Math.hypot(ax, az) || 1, k = t.spec.hd * 0.5 + t.spec.hw + 0.5;
+    if (al < 6) continue;
+    const x = t.vx + (ax / al) * k, z = t.vz + (az / al) * k, s = Math.hypot(x - p.x, z - p.z);
+    if (s < bs && !stop(x, z)) {
+      bs = s;
+      best = { x, z };
+    }
+  }
+  for (let i = 0; i < 12; i++) {
+    const a = Math.random() * 6.283, r = 2.5 + Math.random() * 6.5, x = p.x + Math.cos(a) * r, z = p.z + Math.sin(a) * r;
+    if (r > bs || (x - p.x) * ux + (z - p.z) * uz > d * 0.5 || stop(x, z)) continue;
+    if (H.shotClear && !H.shotClear({ x, y: terrainH(x, z) + 1.3, z }, eye)) {
+      bs = r;
+      best = { x, z };
+    }
+  }
+  return best;
+}
+function fight(c, dt, d, dx, dz, dead) {
+  const p = c.p, K = c.K, ux = dx / d, uz = dz / d, y = terrainH(p.x, p.z);
+  // a clear shot? (looked up five times a second); expo: how long they've had you
+  if ((c.losT = (c.losT || 0) - dt) <= 0) {
+    c.losT = 0.18 + Math.random() * 0.06;
+    c.los = d < 75 && (!H.shotClear || H.shotClear({ x: p.x, y: y + 1.5, z: p.z }, { x: me.x, y: me.y + 1.3, z: me.z }));
+  }
+  c.expo = c.los ? (c.expo || 0) + dt : Math.max(0, (c.expo || 0) - dt * 1.5);
+  c.blind = c.los ? 0 : (c.blind || 0) + dt;
+  c.flipT -= dt;
+  if (c.flipT <= 0) {
+    c.strafe = -c.strafe;
+    c.flipT = 1.4 + Math.random() * 2.4;
+  }
+  // out of rounds, or badly hit: into cover while they reload
+  if (c.mag <= 0 && !(c.reload > 0)) {
+    c.reload = K.reload;
+    c.cover = findCover(c, dx, dz, d);
+  } else if (c.hurt && c.hp < K.hp * 0.55 && !c.fled) {
+    c.fled = true;
+    c.cover = findCover(c, dx, dz, d);
+    c.coverT = 2.2;
+  }
+  c.hurt = false;
+  if (c.reload > 0 && (c.reload -= dt) <= 0) c.mag = K.mag;
+  if (c.coverT > 0) c.coverT -= dt;
+  const hide = c.cover && (c.reload > 0 || c.coverT > 0);
+  if (!hide) c.cover = null;
+
+  const face = () => (p.heading = turn(p.heading, Math.atan2(dx, dz), dt * 8));
+  if (dead) {
+    p.speed = 0;
+    p.state = "aim";
+    face();
+    return;
+  }
+  if (hide) {
+    if (Math.hypot(c.cover.x - p.x, c.cover.z - p.z) > 0.5) {
+      stepToward(p, c.cover.x, c.cover.z, 5, dt, "flee");
+      return;
+    }
+    p.speed = 0;
+    p.state = "aim";
+    face();
+  } else if ((d > 34 || c.blind > 0.7) && d > 3.5) {
+    // too far off, or no shot from here: come and find you
+    go(p, me.x, me.z, 5.3, dt, "flee");
+    return;
+  } else {
+    // close in to their range, keep spread out, keep moving
+    const r1 = c.rush ? 9 : 19, r0 = c.rush ? 4 : 9;
+    let mx = -uz * c.strafe * 0.75, mz = ux * c.strafe * 0.75;
+    if (d > r1) {
+      mx += ux;
+      mz += uz;
+    } else if (d < r0) {
+      mx -= ux;
+      mz -= uz;
+    }
+    for (const o of cops) {
+      if (o === c || o.p.dead) continue;
+      const ox = p.x - o.p.x, oz = p.z - o.p.z, l = Math.hypot(ox, oz);
+      if (l < 4 && l > 0.01) {
+        mx += (ox / l) * (1 - l / 4) * 1.6;
+        mz += (oz / l) * (1 - l / 4) * 1.6;
+      }
+    }
+    const ml = Math.hypot(mx, mz), sp = d > 25 ? 5 : K.speed, step = sp * dt, n = Math.max(1, Math.ceil(step / 0.35));
+    let moved = 0;
+    if (ml > 0.1)
+      for (let k = 0; k < n; k++) {
+        const nx = p.x + (mx / ml) * (step / n), nz = p.z + (mz / ml) * (step / n);
+        if (stop(nx, nz)) {
+          c.strafe = -c.strafe;
+          break;
+        }
+        p.x = nx;
+        p.z = nz;
+        moved = sp;
+      }
+    p.speed = moved;
+    p.state = "aim";
+    face();
+  }
+  // ---- fire: bursts, when there's a line of it
+  if (c.burst > 0) {
+    if (!c.los || c.mag <= 0) {
+      c.burst = 0;
+      return;
+    }
+    firingNow++;
+    c.burstT -= dt;
+    for (let k = 0; k < 2 && c.burst > 0 && c.burstT <= 0; k++) {
+      c.burst--;
+      c.mag--;
+      c.burstT += K.rate;
+      copShoot(c, d);
+    }
+  } else if ((c.cool -= dt) <= 0 && c.los && c.mag > 0 && !(c.reload > 0) && firingNow < SHOOTERS[wanted.stars]) {
+    c.cool = K.cool[0] + Math.random() * (K.cool[1] - K.cool[0]);
+    c.burst = K.burst[0] + Math.floor(Math.random() * (K.burst[1] - K.burst[0] + 1));
+    c.burstT = 0;
+    firingNow++;
+  }
+}
+function copShoot(c, d) {
+  const p = c.p, K = c.K;
   if (H.shotSound) H.shotSound(p.x, p.z);
-  let chance = (0.15 + wanted.stars * 0.025) * Math.max(0.15, 1 - d / 62);
+  // (the first shots as you break cover go wide; so do ones at a runner)
+  let chance = (K.acc + wanted.stars * 0.012) * clamp(1 - d / 75, 0.15, 1) * (0.4 + 0.6 * Math.min(1, c.expo / 1.2));
   const sp = Math.hypot(pvel.x, pvel.z);
-  if (sp > 6) chance *= 0.55;
-  if (me.y - terrainH(me.x, me.z) > 2) chance *= 0.5;
-  const hit = Math.random() < chance;
-  const to = hit
-    ? { x: me.x, y: me.y + 1.1 + Math.random() * 0.5, z: me.z }
-    : { x: me.x + (Math.random() - 0.5) * 3.5, y: me.y + 0.2 + Math.random() * 2.2, z: me.z + (Math.random() - 0.5) * 3.5 };
-  if (H.tracer) H.tracer(new BABYLON.Vector3(from.x, from.y, from.z), new BABYLON.Vector3(to.x, to.y, to.z));
-  if (hit && H.hurtPlayer) H.hurtPlayer(5 + Math.random() * 2.5, (me.x - p.x) / (d || 1), (me.z - p.z) / (d || 1));
+  chance *= sp > 5 ? 0.58 : sp > 2.5 ? 0.8 : 1;
+  if (me.y - terrainH(me.x, me.z) > 2) chance *= 0.6;
+  if (Math.random() < chance && H.hurtPlayer) H.hurtPlayer(K.dmg * (0.85 + Math.random() * 0.3), (me.x - p.x) / (d || 1), (me.z - p.z) / (d || 1));
+}
+
+// ---------------------------------------------------------------- the tank
+// It rolls up the road (or over the grass) to where it can see you, stops, and
+// turns its turret on you. Then the gun holds still on that spot for a moment
+// before it fires: that's when to move. The shell bursts where it lands.
+const TANK = { range: 120, hold: 0.75, load: 4.2, shell: 85, turn: 1.0 };
+const shells = [];
+let shellT = null;
+function updateGun(t, dt, d) {
+  const u = t.u;
+  if (!t.turret) return;
+  if ((u.gunT = (u.gunT || 0) - dt) <= 0) {
+    u.gunT = 0.25;
+    const y = terrainH(t.vx, t.vz) + TANK_GUN.y;
+    u.gunSees =
+      wanted.stars > 0 && !hiddenNow && d < TANK.range && d > 7 && me.y > -1.2 && Math.abs(me.y - y) < d * 0.45 &&
+      !(H.playerDead && H.playerDead()) &&
+      (!H.shotClear || H.shotClear({ x: t.vx, y: y + 0.3, z: t.vz }, { x: me.x, y: me.y + 1.1, z: me.z }));
+  }
+  u.load = Math.max(0, (u.load ?? 2.5) - dt);
+  let yaw = u.gunYaw ?? 0;
+  if (u.hold > 0) {
+    // locked on: a breath, then fire
+    if ((u.hold -= dt) <= 0) {
+      u.load = TANK.load + Math.random();
+      for (const o of units) if (o.u && o !== t && o.u.kind === "tank") o.u.load = Math.max(o.u.load || 0, 2.4); // (turn about)
+      fireShell(t, u.at);
+      t.speed -= 1.2; // (it rocks back)
+    }
+    yaw = Math.atan2(u.at.x - t.vx, u.at.z - t.vz) - t.heading;
+  } else {
+    const want = u.gunSees ? Math.atan2(me.x + pvel.x * 0.5 - t.vx, me.z + pvel.z * 0.5 - t.vz) - t.heading : 0;
+    const off = angDiff(want, yaw);
+    yaw += clamp(off, -TANK.turn * dt, TANK.turn * dt);
+    if (u.gunSees && u.load <= 0 && Math.abs(off) < 0.05 && !friendsNear(me.x, me.z, t)) {
+      u.hold = TANK.hold;
+      u.at = { x: me.x + pvel.x * 0.5, y: Math.max(me.y + 0.4, terrainH(me.x, me.z)), z: me.z + pvel.z * 0.5 };
+      if (H.tankAims) H.tankAims(t.vx, t.vz);
+    }
+  }
+  u.gunYaw = angDiff(yaw, 0);
+  t.turret.rotation.y = u.gunYaw;
+}
+// (it won't shell its own officers)
+const friendsNear = (x, z) => cops.some((c) => !c.p.dead && Math.hypot(c.p.x - x, c.p.z - z) < 5.5);
+function fireShell(t, at) {
+  const a = t.heading + (t.u.gunYaw || 0), y = terrainH(t.vx, t.vz) + TANK_GUN.y;
+  const x = t.vx + Math.sin(a) * TANK_GUN.z, z = t.vz + Math.cos(a) * TANK_GUN.z;
+  if (!shellT) {
+    shellT = BABYLON.MeshBuilder.CreateSphere("tankShell", { diameter: 0.26, segments: 5 }, scene);
+    shellT.material = litMat("tankShellM", hex("#191a1c"));
+    shellT.setEnabled(false);
+  }
+  const m = shellT.createInstance("shell"), dx = at.x - x, dy = at.y - y, dz = at.z - z, l = Math.hypot(dx, dy, dz) || 1;
+  m.scaling.z = 2.4;
+  m.position.set(x, y, z);
+  m.rotation.set(-Math.asin(dy / l), Math.atan2(dx, dz), 0);
+  shells.push({ m, x, y, z, dx: dx / l, dy: dy / l, dz: dz / l, left: l });
+  if (H.tankFires) H.tankFires(x, z);
+}
+function updateShells(dt) {
+  for (let i = shells.length - 1; i >= 0; i--) {
+    const s = shells[i], step = Math.min(s.left, TANK.shell * dt);
+    const n = { x: s.x + s.dx * step, y: s.y + s.dy * step, z: s.z + s.dz * step };
+    const wall = H.shotClear && !H.shotClear(s, { x: n.x + s.dx * 0.5, y: n.y + s.dy * 0.5, z: n.z + s.dz * 0.5 });
+    if (!wall) {
+      s.x = n.x;
+      s.y = n.y;
+      s.z = n.z;
+      s.left -= step;
+      s.m.position.set(s.x, s.y, s.z);
+    }
+    if (wall || s.left <= 0.01) {
+      s.m.dispose();
+      shells.splice(i, 1);
+      if (H.blast) H.blast({ x: s.x, y: s.y, z: s.z }, 1);
+    }
+  }
+}
+// ordinary cars in its way are shoved aside
+function shove(t, fx, fz) {
+  if (t.speed < 1.5) return;
+  for (const o of traffic) {
+    if (o === t || o.u || o.knockT > 0 || o.fallen) continue;
+    const dx = o.vx - t.vx, dz = o.vz - t.vz;
+    if (Math.abs(dx) > 9 || Math.abs(dz) > 9) continue;
+    const f = dx * fx + dz * fz, l = dx * fz - dz * fx;
+    if (f > 0 && f < t.spec.hd + o.spec.hd && Math.abs(l) < t.spec.hw + o.spec.hw) knockTraffic(o, fz * (l >= 0 ? 1 : -1) + fx * 0.5, -fx * (l >= 0 ? 1 : -1) + fz * 0.5, 9, 2);
+  }
 }
 function busted() {
   arrest.k = 0;
@@ -772,11 +1073,19 @@ function busted() {
 }
 
 // ---------------------------------------------------------------- per frame
-let lookT = 0, flashT = 0;
+let lookT = 0, flashT = 0, hiddenNow = false, tankAt = 0;
+function helis(dt, ctx) {
+  const n = HELIS[wanted.stars];
+  if (!n && !heliList().length) return;
+  updateHelis(dt, {
+    me, want: n, last: wanted.last, seen: wanted.seen, hidden: hiddenNow, speed: Math.hypot(pvel.x, pvel.z),
+    dead: H.playerDead && H.playerDead(), camDir: H.camDir ? H.camDir() : null,
+  });
+}
 // ctx: { pos, vehicle, vel: {x, z}, hidden (indoors) }
 export function updatePolice(dt, now, ctx) {
   me = ctx.pos;
-  pv = ctx.vehicle && ctx.vehicle.kind !== "train" ? ctx.vehicle : null;
+  pv = ctx.vehicle && ctx.vehicle.kind !== "train" && ctx.vehicle.kind !== "dragon" ? ctx.vehicle : null; // (over their heads: not running them down)
   if (ctx.vel) pvel = ctx.vel;
   // below a star, heat fades
   if (!wanted.stars) wanted.heat = Math.max(0, wanted.heat - dt * 2);
@@ -789,6 +1098,21 @@ export function updatePolice(dt, now, ctx) {
       continue;
     }
     if (t.knockT > 0) t.u.knocked = true;
+    if (t.u.empty) {
+      const far = Math.hypot(t.vx - me.x, t.vz - me.z);
+      if ((t.u.emptyT += dt) > 20 && (far > 260 || (far > 40 && !inView(t.vx, t.vz)))) {
+        dropTraffic(t);
+        units.splice(i, 1);
+      }
+      continue;
+    }
+    // (left far behind: out of the chase, and another takes its place nearer you)
+    const gone = Math.hypot(t.vx - me.x, t.vz - me.z);
+    if (gone > (t.police === "tank" ? 430 : 560) && !t.u.crewOut) {
+      release(t);
+      units.splice(i, 1);
+      continue;
+    }
     // (stood down while its crew was out: off it goes once they're back in)
     if (t.u.standDown && !t.u.crewOut) {
       release(t);
@@ -810,6 +1134,9 @@ export function updatePolice(dt, now, ctx) {
   }
   updateHud(dt, now);
   flash(dt);
+  hiddenNow = !!ctx.hidden;
+  updateShells(dt);
+  helis(dt, ctx);
   if (!wanted.stars) return;
   if (ctx.hidden) {
     // indoors: out of sight
@@ -828,7 +1155,8 @@ export function updatePolice(dt, now, ctx) {
       const d = Math.hypot(x - me.x, z - me.z);
       return d < 12 || (d < R && H.shotClear && H.shotClear({ x, y: y + 1.5, z }, eyeTo));
     };
-    for (const t of units) if (sees(t.vx, t.vz, terrainH(t.vx, t.vz))) { seen = true; break; }
+    for (const t of units) if (!t.u.empty && sees(t.vx, t.vz, terrainH(t.vx, t.vz))) { seen = true; break; }
+    if (!seen && heliSees()) seen = true; // (even up on a roof)
     if (!seen) for (const w of watchers) if (sees(w.x, w.z, terrainH(w.x, w.z))) { seen = true; break; }
     if (!seen) for (const c of cops) if (!c.p.dead && sees(c.p.x, c.p.z, terrainH(c.p.x, c.p.z))) { seen = true; break; }
     if (seen) {
@@ -845,15 +1173,30 @@ export function updatePolice(dt, now, ctx) {
     buildField(gx, gz);
   }
   if (!dist) buildField(gx, gz);
+  // ... and over open ground, once it's needed: officers out, or you off the road
+  navWork();
+  if ((navT -= dt) <= 0 && (goalGap > 10 || cops.length) && (Math.hypot(gx - navGoal.x, gz - navGoal.z) > 4 || navT < -6)) {
+    navT = 0.8;
+    navGoal.x = gx;
+    navGoal.z = gz;
+    navTo(gx, gz);
+  }
   // patrols nearby join in; more units as the stars go up
-  const cap = CARS[wanted.stars] + BIKES[wanted.stars];
+  const cap = CARS[wanted.stars] + BIKES[wanted.stars] + TANKS[wanted.stars];
+  let working = 0;
+  for (const t of units) if (t.u && !t.u.empty) working++;
   for (const t of patrols)
-    if (units.length < cap && !t.ctl && !t.gone && Math.hypot(t.vx - me.x, t.vz - me.z) < 170 && !(t.knockT > 0)) activate(t);
+    if (working < cap && !t.ctl && !t.gone && Math.hypot(t.vx - me.x, t.vz - me.z) < 170 && !(t.knockT > 0)) {
+      activate(t);
+      working++;
+    }
   if ((spawnT -= dt) <= 0) {
     spawnT = wanted.stars >= 3 ? 1.4 : 2.6;
-    let cars = 0, bikes = 0;
-    for (const t of units) t.police === "bike" ? bikes++ : cars++;
-    if (cars < CARS[wanted.stars]) spawnUnit("car");
+    let cars = 0, bikes = 0, tanks = 0;
+    for (const t of units) if (!t.u.empty) t.police === "bike" ? bikes++ : t.police === "tank" ? tanks++ : cars++;
+    if (tanks < TANKS[wanted.stars] && now > tankAt) {
+      if (spawnUnit("tank")) tankAt = now + 25000; // (another only after a while)
+    } else if (cars < CARS[wanted.stars]) spawnUnit("car");
     else if (bikes < BIKES[wanted.stars]) spawnUnit("bike");
   }
 }
@@ -871,7 +1214,8 @@ export function updatePoliceFoot(dt) {
   if (cops.length) updateCops(dt);
 }
 function search(dt) {
-  wanted.searchT += dt * (wanted.engaged ? 1 : 0.4);
+  // (they may have a long way to come: off the roads, longer still)
+  wanted.searchT += dt * (wanted.engaged ? 1 : goalGap > 40 ? 0.2 : 0.4);
   if (wanted.searchT >= searchTime()) escaped();
 }
 function inView(x, z) {
@@ -888,6 +1232,7 @@ function escaped() {
   wanted.searchT = 0;
   for (let i = units.length - 1; i >= 0; i--) {
     const t = units[i];
+    if (t.u.empty) continue;
     if (t.u.crewOut) t.u.standDown = true;
     else {
       release(t);
@@ -915,6 +1260,11 @@ export function resetPolice() {
   for (let i = traffic.length - 1; i >= 0; i--) if (traffic[i].leaving) dropTraffic(traffic[i]);
   dist = null;
   field.x = field.z = 1e9;
+  navGoal.x = navGoal.z = 1e9;
+  navClear();
+  resetHelis();
+  for (const s of shells) s.m.dispose();
+  shells.length = 0;
 }
 
 // ---------------------------------------------------------------- for main.js: siren, map, HUD
@@ -935,9 +1285,11 @@ export function sirenSource() {
 export function policeMarkers() {
   const out = [];
   for (const t of units) out.push({ x: t.vx, z: t.vz, car: true });
+  for (const h of heliList()) out.push({ x: h.x, z: h.z, car: true });
   for (const c of cops) if (!c.p.dead) out.push({ x: c.p.x, z: c.p.z, car: false });
   return out;
 }
+export const heliSource = () => heliNear(me); // (its rotor, for the sound)
 export const policeBlink = () => Math.floor(flashT * 4) % 2;
 export const isPoliceCar = (t) => !!(t && t.police);
 
@@ -991,6 +1343,7 @@ function updateHud(dt, now) {
   } else if (hud.bar.style.display !== "none") hud.bar.style.display = "none";
 }
 // (for testing in the console)
+export const policeTest = { units, cops, helis: heliList, navDist, get gap() { return goalGap; }, get starts() { return starts.length; } };
 export const policeDebug = () => {
   let n = 0, inRange = 0;
   if (dist) for (const nd of nodes) { if (dist[nd.id] < 1e8) n++; if (dist[nd.id] >= 110 && dist[nd.id] <= 230) inRange++; }

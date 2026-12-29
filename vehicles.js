@@ -16,6 +16,7 @@ import {
   angDiff,
   litMat,
   flatMat,
+  canvasTex,
   mergedTemplate,
   addSolidR,
   query,
@@ -31,6 +32,7 @@ import {
 } from "./engine.js";
 import { gloss, glossAlpha, GLOSS } from "./carGloss.js";
 import { carBody } from "./carBody.js";
+import { nightjarParts, wraithParts } from "./garageCars.js";
 import { riverDist, RW } from "./london.js";
 import { ISLE, REALM, MIST } from "./realm.js";
 const SEA_Y = 0.045; // the water surface (coast.js)
@@ -69,6 +71,27 @@ export const SPECS = {
     camH: 2.0,
     hits: 6,
     label: "Drive car",
+  },
+  // (the police's, at four stars: police.js; nobody else gets to drive it)
+  tank: {
+    name: "tank",
+    kind: "car",
+    hw: 1.6,
+    hd: 3.3,
+    ht: 2.3,
+    circles: [-2, 0, 2],
+    r: 1.6,
+    accel: 5,
+    max: 45 * KMH,
+    boost: 1,
+    rev: 5,
+    brake: 20,
+    turn: 1,
+    camDist: 12,
+    camH: 4,
+    hits: 55,
+    mass: 60,
+    label: "Tank",
   },
   suv: {
     name: "SUV",
@@ -270,6 +293,54 @@ export const SPECS = {
     label: "Ride superbike",
     grip: [0.3, 0.91, 0.42],
     // (tucked down behind the screen, knees up on the rear-sets)
+    pose: { lean: 0.55, hip: -1.5, knee: 1.7, sh: -0.78, el: -0.35 },
+  },
+  // The garage's own pair, one of each in the world (garage.js): nothing wrecks
+  // them (unique), nothing gets through the car's armour (armoured), and both
+  // have a pair of guns up front (guns: where the muzzles are; main.js).
+  nightjar: {
+    name: "nightjar",
+    kind: "car",
+    hw: 1.08,
+    hd: 2.55,
+    ht: 1.15,
+    circles: [-1.6, -0.55, 0.55, 1.6],
+    r: 1.06,
+    accel: 30,
+    max: 230 * KMH,
+    boost: 1.5,
+    rev: 12,
+    brake: 48,
+    turn: 2.05,
+    camDist: 8.4,
+    camH: 1.9,
+    hits: 40,
+    unique: true,
+    armoured: true,
+    guns: [0.62, 0.4, 2.62],
+    label: "Drive the Nightjar",
+  },
+  wraith: {
+    name: "wraith",
+    kind: "bike",
+    hw: 0.4,
+    hd: 1.28,
+    ht: 1.15,
+    circles: [-0.75, 0, 0.75],
+    r: 0.42,
+    accel: 32,
+    max: 220 * KMH,
+    boost: 1.5,
+    rev: 5,
+    brake: 48,
+    turn: 2.6,
+    camDist: 6.8,
+    camH: 1.65,
+    hits: 40,
+    unique: true,
+    guns: [0.27, 0.62, 1.3],
+    label: "Ride the Wraith",
+    grip: [0.33, 0.98, 0.42],
     pose: { lean: 0.55, hip: -1.5, knee: 1.7, sh: -0.78, el: -0.35 },
   },
   // long, low and heavy: lazy to steer, a wide torquey pull, sat back with
@@ -496,7 +567,7 @@ function build(name, M, partsFn, glowIt, lo = 0) {
   LO = lo;
   const groups = new Map(); // material -> meshes
   const add = (mesh, key) => {
-    const m = M[key];
+    const m = !lo && M[key] && M[key].__near ? M[key].__near : M[key];
     if (!m) {
       mesh.dispose();
       return;
@@ -542,14 +613,14 @@ function build(name, M, partsFn, glowIt, lo = 0) {
       m.position.set(x, y, z);
       add(m, mat);
     },
-    torus(dia, thick, x, y, z, mat, rx = 0, rz = 0, sy = 1) {
+    torus(dia, thick, x, y, z, mat, rx = 0, rz = 0, sy = 1, tess = dia > 0.5 ? 20 : 12) {
       if (!M[mat]) return;
       const t = MB.CreateTorus(
         "t",
         {
           diameter: dia,
           thickness: thick,
-          tessellation: LO > 1 ? 6 : LO ? 8 : dia > 0.5 ? 20 : 12,
+          tessellation: LO > 1 ? 6 : LO ? 8 : tess,
         },
         scene,
       );
@@ -869,7 +940,7 @@ function burntCopy(t, M, B, name, partsFn) {
   const mm = new BABYLON.MultiMaterial(name + "M", scene);
   for (const sm of t.subMeshes) {
     const orig = subs[sm.materialIndex];
-    const key = Object.keys(M).find((k) => M[k] === orig);
+    const key = Object.keys(M).find((k) => M[k] && (M[k] === orig || M[k].__near === orig));
     const mat = key ? B[key] : orig;
     if (!mat) continue;
     let i = mm.subMaterials.indexOf(mat);
@@ -911,8 +982,28 @@ function carParts(o) {
     if (!o.noChrome) P.pad("chrome", (o.grilleW ?? (W - 0.5) * 2) * 0.96, 0.014, 0.12, 0, o.noseY - (o.grilleY ?? 0.24), face - 0.044, 0.006);
     if (!o.noChrome) P.pad("dark", (W - 0.38) * 2, 0.08, 0.14, 0, y0 + 0.17, face - 0.07, 0.035);
     P.pad("dark", (W - 0.38) * 2, 0.08, 0.14, 0, y0 + 0.15, -face + 0.07, 0.035);
-    P.pad("plate", 0.44, 0.11, 0.03, 0, o.plateY ?? (y0 + o.noseY) / 2 - 0.02, face + 0.015, 0.012);
-    P.pad("plate", 0.44, 0.12, 0.03, 0, (y0 + 0.11 + o.tailY - 0.13) / 2, -face - 0.015, 0.012);
+    const plate = (y, z) => {
+      P.box(0.4, 0.13, 0.02, 0, y, z, "plate", 0, 0, z > 0 ? Math.PI : 0); // (the right way up at both ends)
+      if (!LO) P.pad("chrome", 0.43, 0.16, 0.024, 0, y, z - Math.sign(z) * 0.006, 0.02);
+    };
+    plate(o.plateY ?? (y0 + o.noseY) / 2 - 0.02, face + 0.02);
+    const py = (y0 + 0.11 + o.tailY - 0.13) / 2;
+    plate(py, -face - 0.02);
+    if (!LO) {
+      // exhaust tips under the back bumper
+      for (const s of [-1, 1]) {
+        P.pad("chrome", 0.2, 0.075, 0.14, s * (W - 0.36), y0 + 0.075, -h2 + 0.12, 0.03);
+        P.pad("dark", 0.165, 0.045, 0.145, s * (W - 0.36), y0 + 0.075, -h2 + 0.115, 0.02);
+      }
+      if (!o.noChrome) {
+        // a bright bar over the plate, the gaps round the bonnet and the boot
+        P.pad("chrome", 0.62, 0.022, 0.03, 0, py + 0.115, -face - 0.012, 0.01);
+        for (const s of [-1, 1]) {
+          k.hood("dark", s * (W - 0.24), 0.012, o.wsBase + 0.02, h2 - 0.2);
+          if (o.rearBase > -h2 + 0.45) k.hood("dark", s * (W - 0.24), 0.012, -h2 + 0.12, o.rearBase - 0.02);
+        }
+      }
+    }
     if (o.extra) o.extra(P, k);
   };
 }
@@ -1284,11 +1375,11 @@ function busParts(P) {
   P.face("glass", nose, 1, 2.3, 1.45, 0, 2.15, 0.015);
   P.face("light", nose, 1, 1.8, 0.24, 0, 2.97, 0.025);
   P.face("dark", nose, 1, 1.2, 0.2, 0, 0.9, 0.015);
-  P.face("plate", nose, 1, 0.5, 0.13, 0, 0.7, 0.075);
+  P.box(0.5, 0.15, 0.03, 0, 0.7, nose(0, 0.7) + 0.08, "plate", 0, 0, Math.PI);
   // rear: window, engine grille, bumper
   P.face("glass", tail, -1, 2.0, 0.7, 0, 2.45, 0.015);
   P.face("dark", tail, -1, 1.8, 0.5, 0, 1.2, 0.015);
-  P.face("plate", tail, -1, 0.5, 0.13, 0, 0.75, 0.075);
+  P.box(0.5, 0.15, 0.03, 0, 0.75, tail(0, 0.75) - 0.08, "plate", 0, 0, 0);
   // roof air-con pod
   P.loft("body", [
     [-2.2, 3.1, 3.4, 0.85, 0.75, 0.12],
@@ -1361,12 +1452,12 @@ function deckerParts(P) {
   P.face("light", nose, 1, 1.7, 0.26, 0, 2.95, 0.015);
   for (const s of [-1, 1])
     P.face("glass", nose, 1, 1.08, 0.88, s * 0.58, 3.6, 0.015);
-  P.face("plate", nose, 1, 0.5, 0.13, 0, 0.7, 0.075);
+  P.box(0.5, 0.15, 0.03, 0, 0.7, nose(0, 0.7) + 0.08, "plate", 0, 0, Math.PI);
   P.face("chrome", nose, 1, 1.0, 0.18, 0, 0.95, 0.015);
   // rear
   P.face("glass", tail, -1, 2.0, 0.8, 0, 3.55, 0.015);
   P.face("glass", tail, -1, 1.6, 0.6, 0, 2.0, 0.015);
-  P.face("plate", tail, -1, 0.5, 0.13, 0, 0.75, 0.075);
+  P.box(0.5, 0.15, 0.03, 0, 0.75, tail(0, 0.75) - 0.08, "plate", 0, 0, 0);
 }
 
 // ---- motorbikes ----
@@ -1589,7 +1680,7 @@ function bikeParts(P) {
   for (const sd of [-1, 1]) {
     P.strut("dark", [sd * 0.085, 0.9, 0.53], [sd * 0.08, 0.88, 0.62], 0.02);
     P.cyl(0.085, 0.045, sd * 0.05, 1.07, 0.44, "dark", -0.6);
-    P.cyl(0.07, 0.008, sd * 0.05, 1.094, 0.453, "plate", -0.6);
+    P.cyl(0.07, 0.008, sd * 0.05, 1.094, 0.453, "rim", -0.6);
     P.strut("dark", [sd * 0.09, 0.86, 0.6], [sd * 0.17, 0.87, 0.6], 0.014);
     P.sphere(0.05, sd * 0.18, 0.87, 0.6, "amber", 1, 1, 1.4);
   }
@@ -1814,7 +1905,7 @@ function cruiserParts(P) {
     [0.4, 1.0, 1.04, 0.045, 0.04, 0.015],
   ]);
   P.cyl(0.11, 0.04, 0, 1.045, 0.36, "chrome", -0.25);
-  P.cyl(0.09, 0.01, 0, 1.066, 0.365, "plate", -0.25);
+  P.cyl(0.09, 0.01, 0, 1.066, 0.365, "rim", -0.25);
   // scooped seat, pillion pad
   P.loft("dark", [
     [-0.5, 0.64, 0.8, 0.12, 0.13, 0.05],
@@ -1967,7 +2058,7 @@ function dirtbikeParts(P) {
     [0.72, 0.96, 1.0, 0.1, 0.1, 0.02],
     [1.02, 0.88, 0.92, 0.06, 0.06, 0.015],
   ]);
-  P.box(0.26, 0.24, 0.02, 0, 1.1, 0.6, "plate", -0.4);
+  P.box(0.26, 0.24, 0.02, 0, 1.1, 0.6, "rim", -0.4);
   P.box(0.27, 0.03, 0.025, 0, 1.235, 0.553, "accent", -0.4);
   P.box(0.08, 0.05, 0.03, 0, 1.03, 0.635, "light", -0.4);
   P.strut("dark", [-0.4, 1.25, 0.42], [0.4, 1.25, 0.42], 0.028);
@@ -2039,6 +2130,7 @@ function dirtbikeParts(P) {
 export const RIDE = {
   bike: { hip: [0.99, -0.34], grip: [1.075, 0.38, 0.33], peg: [0.42, -0.2, 0.2], lean: 0.54 },
   superbike: { hip: [1.04, -0.36], grip: [0.92, 0.42, 0.3], peg: [0.5, -0.36, 0.19], lean: 1.0 },
+  wraith: { hip: [0.98, -0.4], grip: [0.99, 0.42, 0.33], peg: [0.46, -0.36, 0.22], lean: 0.9 },
   cruiser: { hip: [0.8, -0.27], grip: [1.19, 0.3, 0.43], peg: [0.33, 0.33, 0.27], lean: 0.1 },
   scooter: { hip: [0.92, -0.15], grip: [0.99, 0.4, 0.32], peg: [0.34, 0.14, 0.14], lean: 0.32 },
   dirtbike: { hip: [1.14, -0.2], grip: [1.25, 0.42, 0.4], peg: [0.46, -0.12, 0.17], lean: 0.45 },
@@ -2102,10 +2194,10 @@ function riderParts(g) {
 // Rider outfits: jacket, helmet, trousers, skin.
 const OUTFITS = [
   ["#1b1c1f", "#e9e9e6", "#24262c", "#c08462"],
-  ["#7a1f22", "#151618", "#2b3a55", "#e0b08c"],
-  ["#2d4a6b", "#f2c12e", "#2a2b30", "#8d5a3c"],
-  ["#4b5a2c", "#c62828", "#3a352e", "#e0b08c"],
-  ["#c9b48a", "#1e5fbf", "#23252b", "#5c3a26"],
+  ["#4a1c1e", "#151618", "#2b3a55", "#e0b08c"],
+  ["#2a3a4e", "#8f9194", "#2a2b30", "#8d5a3c"],
+  ["#3c4430", "#5a2422", "#3a352e", "#e0b08c"],
+  ["#8a7d64", "#2a3a52", "#23252b", "#5c3a26"],
 ];
 const riderTpls = {};
 let riderN = 0;
@@ -2138,7 +2230,7 @@ function riderTemplate(kind, outfit = null, idx = -1) {
 // other modules hand to spawnOnRoad, as [kind, outfit].
 export function prewarmRiders(extra = []) {
   const kinds = new Set();
-  for (const k in SPECS) if (SPECS[k].kind === "bike" && RIDE[k]) kinds.add(k);
+  for (const k in SPECS) if (SPECS[k].kind === "bike" && RIDE[k] && !SPECS[k].unique) kinds.add(k);
   for (const k of kinds) for (let i = 0; i < OUTFITS.length; i++) riderTemplate(k, null, i);
   if (POLICE.bike) riderTemplate(POLICE.bike.specKey, POLICE.bike.riderLook);
   for (const [k, o] of extra) if (RIDE[k]) riderTemplate(k, o);
@@ -2155,7 +2247,7 @@ export function prewarmWrecks() {
       seen.add(t.burnKey);
       if (!burntCache[t.burnKey]) burntCache[t.burnKey] = t.buildBurnt();
     }
-  for (const P of [POLICE.car, POLICE.bike]) if (P && !burntCache[P.burnKey]) burntCache[P.burnKey] = P.buildBurnt();
+  for (const P of [POLICE.car, POLICE.bike, POLICE.tank]) if (P && !burntCache[P.burnKey]) burntCache[P.burnKey] = P.buildBurnt();
   const any = Object.values(burntCache)[0];
   if (any) for (const m of [burntM, burntGlassM, tyreM]) if (m && m.forceCompilation) m.forceCompilation(any, undefined, { useInstances: true });
 }
@@ -2204,6 +2296,34 @@ const policeBikeParts = (P) => {
   bikeParts(P);
   BIKE_LAMPS(P, "red", "blue");
 };
+// The tank: tracks and road wheels under an armoured hull. The turret (with
+// the gun, muzzle at TANK_GUN) is a mesh of its own that police.js turns.
+export const TANK_GUN = { y: 1.92, z: 4.6, ring: -0.2 };
+const tankHull = (P) => {
+  for (const s of [-1, 1]) {
+    P.loft("tyre", [[-3.05, 0.35, 0.95, 0.27, 0.27, 0.05, s * 1.3], [-2.6, 0.04, 1.02, 0.29, 0.29, 0.05, s * 1.3], [2.5, 0.04, 1.02, 0.29, 0.29, 0.05, s * 1.3], [3.1, 0.42, 0.95, 0.27, 0.27, 0.05, s * 1.3]]);
+    for (let i = 0; i < 6; i++) P.cyl(0.72, 0.1, s * 1.6, 0.42, -2.1 + i * 0.84, "dark", 0, Math.PI / 2, 14);
+    for (let i = 0; i < 6; i++) P.cyl(0.26, 0.14, s * 1.61, 0.42, -2.1 + i * 0.84, "rim", 0, Math.PI / 2, 8);
+    P.box(0.66, 0.06, 6.1, s * 1.3, 1.07, 0, "body"); // mudguards
+    P.box(0.05, 0.4, 5.4, s * 1.63, 0.9, 0, "accent"); // side skirts
+    P.box(0.2, 0.12, 0.05, s * 1.05, 1.02, 3.05, "light");
+    P.box(0.16, 0.1, 0.05, s * 1.05, 1.02, -3.08, "tail");
+    P.cyl(0.22, 0.8, s * 0.7, 1.05, -2.95, "dark", 0, Math.PI / 2, 8); // exhausts
+  }
+  P.loft("body", [[-3.05, 0.5, 1.25, 0.95, 0.95, 0.05], [-2.4, 0.4, 1.38, 1.02, 1.35, 0.06], [1.5, 0.4, 1.38, 1.02, 1.35, 0.06], [2.95, 0.62, 0.92, 1.0, 1.05, 0.05]]);
+  P.box(1.5, 0.05, 1.1, 0, 1.4, -2.2, "dark"); // engine grille
+  P.box(0.5, 0.06, 0.42, -0.5, 1.33, 1.65, "accent"); // driver's hatch
+};
+const tankTurret = (P, dy = 0, dz = 0) => {
+  P.loft("body", [[dz - 1.45, dy + 0.1, dy + 0.62, 0.8, 0.7, 0.06], [dz - 0.9, dy, dy + 0.72, 1.1, 0.9, 0.08], [dz + 0.6, dy, dy + 0.72, 1.1, 0.85, 0.08], [dz + 1.45, dy + 0.12, dy + 0.55, 0.55, 0.45, 0.06]]);
+  P.cyl(0.36, 0.5, 0, dy + 0.38, dz + 1.55, "accent", Math.PI / 2, 0, 12); // mantlet
+  P.cyl(0.17, 3.1, 0, dy + 0.38, dz + 3.1, "body", Math.PI / 2, 0, 12); // the gun
+  P.cyl(0.25, 0.4, 0, dy + 0.38, dz + 4.6, "dark", Math.PI / 2, 0, 12);
+  P.cyl(0.62, 0.16, 0.42, dy + 0.78, dz - 0.35, "accent", 0, 0, 12); // hatch
+  P.box(0.34, 0.2, 0.26, -0.5, dy + 0.8, dz + 0.35, "glass"); // sight
+  P.box(1.5, 0.34, 0.4, 0, dy + 0.35, dz - 1.6, "dark"); // stowage
+  P.cyl(0.03, 1.5, -0.7, dy + 1.4, dz - 1.0, "dark", 0, 0, 5); // aerial
+};
 const POLICE = {};
 export const policeKit = () => POLICE;
 function initPoliceTemplates() {
@@ -2222,6 +2342,21 @@ function initPoliceTemplates() {
   POLICE.car = polModel("car", "policeCar", { body: "#eeeeea" }, policeCarParts());
   POLICE.bike = polModel("bike", "policeBike", { body: "#f0f0ec", accent: "#1b2a55" }, policeBikeParts);
   POLICE.bike.riderLook = COP_RIDER;
+  {
+    const M = mats("policeTank", { body: "#3c4636", accent: "#2f382b" });
+    // (matt paint: not a showroom shine)
+    for (const k of ["body", "accent"]) M[k] = litMat("tank_" + k, hex(k === "body" ? "#46513f" : "#353e30"), 0.08);
+    const t = build("policeTank", M, tankHull, true);
+    t.addLODLevel(LOD_NEAR, build("policeTankLo", M, tankHull, false, 1));
+    t.addLODLevel(LOD_MID, build("policeTankLo2", M, tankHull, false, 2));
+    t.specKey = "tank";
+    t.burnKey = "tank:policeTank";
+    // (burnt out: the turret knocked askew)
+    t.buildBurnt = () => build("policeTankBurnt", mats("policeTankB", {}, true), (P) => { tankHull(P); tankTurret(P, 1.42, TANK_GUN.ring); }, false);
+    POLICE.tank = t;
+    POLICE.turret = build("policeTankTurret", M, tankTurret, false);
+    POLICE.turret.addLODLevel(LOD_MID, build("policeTankTurretLo", M, tankTurret, false, 1));
+  }
   // the lit lamps (flashed by police.js)
   POLICE.red = flatMat("polRedLit", hex("#ff2a2a"), 1);
   POLICE.blue = flatMat("polBlueLit", hex("#2a5cff"), 1);
@@ -2239,8 +2374,13 @@ function initPoliceTemplates() {
 // (+1: a → b). It's a traffic entry like any other (so you can hit it, shoot
 // it, take it); police.js steers it through t.ctl.
 export function spawnPolice(kind, e, s, dir) {
-  const t = spawnOnRoad(kind === "bike" ? POLICE.bike : POLICE.car, e, s, dir);
+  const t = spawnOnRoad(kind === "bike" ? POLICE.bike : kind === "tank" ? POLICE.tank : POLICE.car, e, s, dir);
   t.police = kind;
+  if (kind === "tank") {
+    t.turret = POLICE.turret.createInstance("tankTurret");
+    t.turret.parent = t.mesh;
+    t.turret.position.set(0, 1.4, TANK_GUN.ring);
+  }
   return t;
 }
 // Any vehicle put on the road (a bike gets a rider: outfit = [jacket, helmet,
@@ -2282,21 +2422,41 @@ export function templatesOf(specKey) {
     for (const t of pool || []) if (t.specKey === specKey && !out.includes(t)) out.push(t);
   return out;
 }
+export const UNIQUE = {}; // the garage's car and bike: their templates (garage.js)
 export function initVehicleTemplates() {
   headM = flatMat("headLightM", hex("#f2efe2"), 1);
-  tailM = flatMat("tailLightM", hex("#c0261d"), 1);
+  tailM = flatMat("tailLightM", hex("#a81a14"), 1);
+  // (close up, a tail lamp is a ribbed lens that catches the light)
+  tailM.__near = litMat("tailLensM", hex("#8c0f0f"), 0.7);
+  tailM.__near.emissiveColor = hex("#3a0505");
+  gloss(tailM.__near, GLOSS.LENS);
   tyreM = litMat("tyreM", hex("#161616"), 0.08);
-  chromeM = litMat("chromeM", hex("#9aa1a8"), 0.9);
+  chromeM = litMat("chromeM", hex("#a6a9ac"), 0.9);
   chromeM.specularPower = 180;
   gloss(chromeM, GLOSS.METAL);
   rimM = litMat("rimM", hex("#c4c8cd"), 0.8);
   rimM.specularPower = 64;
   gloss(rimM, GLOSS.METAL);
   darkM = litMat("trimDarkM", hex("#1c1d20"), 0.25);
-  glassM = litMat("carGlassM", hex("#1c2630"), 0.9);
+  glassM = litMat("carGlassM", hex("#14191d"), 0.9); // (tinted: a dark grey, not blue)
   glassM.specularPower = 300;
   gloss(glassM, GLOSS.GLASS);
   plateM = litMat("plateM", hex("#e9e7dc"), 0.1);
+  plateM.diffuseTexture = canvasTex("plateT", 256, (g, w, h) => {
+    g.fillStyle = "#f4f3ee";
+    g.fillRect(0, 0, w, h);
+    g.strokeStyle = "#2a3a52";
+    g.lineWidth = 3;
+    g.strokeRect(5, 5, w - 10, h - 10);
+    g.textAlign = "center";
+    g.fillStyle = "#2f6a4a";
+    g.font = "bold 14px Arial";
+    g.fillText("SAINT-CLAIR", w / 2, 21);
+    g.fillStyle = "#1c2a40";
+    g.font = "bold 48px 'Arial Narrow', Arial";
+    g.textBaseline = "middle";
+    g.fillText("SC7 \u00b7 48M", w / 2, h * 0.61);
+  }, true, 84);
   amberM = flatMat("amberLightM", hex("#ff9a1f"), 1);
   burntM = litMat("burntM", hex("#1b1817"));
   burntGlassM = litMat("burntGlassM", hex("#0a0a0a"));
@@ -2306,26 +2466,26 @@ export function initVehicleTemplates() {
     suv = suvParts(),
     van = vanParts(),
     sup = supercarParts();
-  const taxi = model("car", "taxi", { body: "#f2c230" }, taxiParts());
-  const sedans = ["#1d1f22", "#22314a", "#d8d8d4", "#9da3a8", "#7a1f1f"].map(
+  const taxi = model("car", "taxi", { body: "#c08a1c" }, taxiParts());
+  const sedans = ["#131518", "#1b2735", "#d4d5d2", "#82878c", "#3a1518"].map(
     (c, i) => model("car", "sedan" + i, { body: c }, sedan),
   );
-  const hatches = ["#ecebe6", "#b32d2a", "#9fd1c0", "#efe3c3", "#2f5d8a"].map(
+  const hatches = ["#d9d9d5", "#3f444a", "#566a7c", "#8f8778", "#24323f"].map(
     (c, i) => model("car", "hatch" + i, { body: c }, hatch),
   );
-  const suvs = ["#18191b", "#e6e6e2", "#5b6b3a", "#6d1f24", "#2e3f55"].map(
+  const suvs = ["#121315", "#d6d7d4", "#3f443b", "#4c3f34", "#28343f"].map(
     (c, i) => model("suv", "suv" + i, { body: c }, suv),
   );
   const vans = [
-    ["#f1f1ee", "#2a6fb5"],
-    ["#a9adb2", "#1d1f22"],
-    ["#2f5d3e", "#f1f1ee"],
-    ["#f1f1ee", "#c0392b"],
+    ["#dcdcd8", "#2b4a6e"],
+    ["#8b9095", "#1d1f22"],
+    ["#26392f", "#c9c9c2"],
+    ["#dcdcd8", "#6b2824"],
   ].map(([b, a], i) => model("van", "van" + i, { body: b, accent: a }, van));
   const trucks = [
-    ["#c0392b", "#f1f1ee"],
-    ["#1f4f9a", "#e9e4d6"],
-    ["#f1f1ee", "#2f7d4a"],
+    ["#6e2420", "#d6d6d1"],
+    ["#233c5e", "#d3cfc4"],
+    ["#d9d9d5", "#33543f"],
   ].map(([b, a], i) =>
     model("truck", "truck" + i, { body: b, accent: a }, truckParts),
   );
@@ -2338,68 +2498,73 @@ export function initVehicleTemplates() {
   const parisBus = model(
     "bus",
     "busParis",
-    { body: "#2f7d55", accent: "#e9ecef" },
+    { body: "#2a5a44", accent: "#dfe2e2" },
     busParts,
   );
   const cab = model("suv", "blackCab", { body: "#141517" }, cabParts());
   const decker = model(
     "decker",
     "deckerRed",
-    { body: "#c8102e", accent: "#ece4cc" },
+    { body: "#9c1220", accent: "#d9d2bd" },
     deckerParts,
   );
   const supers = [
-    ["#e8b100", "#111"],
-    ["#d81b1b", "#fff"],
-    ["#ff6a00", "#111"],
-    ["#1565c0", "#fff"],
-    ["#7ed321", "#111"],
+    ["#33373c", "#0e0e0f"],
+    ["#520f12", "#0e0e0f"],
+    ["#5f3a26", "#0e0e0f"],
+    ["#162a42", "#0e0e0f"],
+    ["#1b3a2c", "#0e0e0f"],
   ].map(([b, a], i) =>
     model("supercar", "supercar" + i, { body: b, accent: a }, sup),
   );
   // (body, accent: the frame / stripes / rim pinstripes)
   const bikes = [
-    ["#a3262a", "#c9c9c4"],
-    ["#1f4f9a", "#d4402e"],
-    ["#222326", "#d4402e"],
-    ["#c8681a", "#1c1c1e"],
+    ["#4a1416", "#8e8f8c"],
+    ["#1a2a40", "#75787b"],
+    ["#1b1c1f", "#5a1c18"],
+    ["#4e4a42", "#1c1c1e"],
   ].map(([b, a], i) => model("bike", "bike" + i, { body: b, accent: a }, bikeParts));
   // (accent: the saddlebags' leather)
   const cruisers = [
     ["#111214", "#3a2618"],
-    ["#6d1418", "#2a1c14"],
-    ["#d8d2c4", "#5a3a22"],
-    ["#1d3b2a", "#3a2618"],
+    ["#3e1013", "#2a1c14"],
+    ["#a59f92", "#4a3220"],
+    ["#1b2a22", "#3a2618"],
   ].map(([b, a], i) => model("cruiser", "cruiser" + i, { body: b, accent: a }, cruiserParts));
   const scooters = [
-    ["#9fd1c0", "#e9e7dc"],
-    ["#e9e7dc", "#c0392b"],
-    ["#c0392b", "#e9e7dc"],
-    ["#f2c12e", "#1b1b1b"],
-    ["#2f5d8a", "#e9e7dc"],
+    ["#5f7269", "#b5b1a5"],
+    ["#b9b5aa", "#4a3a30"],
+    ["#541d1a", "#b5b1a5"],
+    ["#2a2b2d", "#1b1b1b"],
+    ["#2b3c4e", "#b5b1a5"],
   ].map(([b, a], i) => model("scooter", "scooter" + i, { body: b, accent: a }, scooterParts));
   const dirtbikes = [
-    ["#e85d0c", "#1b1b1b"],
-    ["#f2c12e", "#1e5fbf"],
-    ["#1e8a3c", "#111214"],
-    ["#e9e9e6", "#c62828"],
+    ["#7a3a18", "#1b1b1b"],
+    ["#a9a8a3", "#22344c"],
+    ["#26402e", "#111214"],
+    ["#b8b8b4", "#5a1c1a"],
   ].map(([b, a], i) => model("dirtbike", "dirtbike" + i, { body: b, accent: a }, dirtbikeParts));
   const superbikes = [
-    ["#00a86b", "#111"],
-    ["#c62828", "#fff"],
-    ["#1e88e5", "#fff"],
-    ["#f5f5f5", "#d32f2f"],
+    ["#1d3a30", "#111214"],
+    ["#401315", "#8a8c8e"],
+    ["#1b3150", "#8a8c8e"],
+    ["#b4b5b4", "#4a1a1a"],
   ].map(([b, a], i) =>
     model("superbike", "superbike" + i, { body: b, accent: a }, superbikeParts),
   );
 
+  // (kept out of the pools: nobody else drives one, and they have no wreck)
+  UNIQUE.nightjar = model("nightjar", "nightjar", { body: "#1d2024", accent: "#5c3f28" }, (P) => nightjarParts(P, LO));
+  UNIQUE.wraith = model("wraith", "wraith", { body: "#1d2024", accent: "#5c3f28" }, (P) => wraithParts(P, LO));
+
   initPoliceTemplates();
+  // (as many places as ever, all of one size: the seeded streets stay the same)
   T.cityTraffic = [
     taxi,
     taxi,
-    taxi,
-    taxi,
-    taxi,
+    sedans[1],
+    sedans[3],
+    sedans[2],
     ...sedans,
     sedans[0],
     suvs[0],
@@ -2442,7 +2607,7 @@ export function initVehicleTemplates() {
     bikes[3],
   ];
   T.cityParked = [
-    taxi,
+    hatches[1],
     ...sedans,
     ...sedans,
     suvs[0],
@@ -2504,7 +2669,7 @@ export function initVehicleTemplates() {
   T.bikes = [...bikes, ...bikes, ...superbikes, ...cruisers, ...scooters, ...dirtbikes];
   // Kathmandu: its narrow lanes are full of scooters and small bikes
   T.ktmTraffic = [
-    taxi,
+    hatches[1],
     sedans[2],
     sedans[3],
     hatches[0],
@@ -3199,13 +3364,13 @@ function placeTraffic(t) {
 // Heavy vehicles barely move; light ones get thrown around.
 export function knockTraffic(t, dx, dz, impact, pusherMass = 1) {
   const l = Math.hypot(dx, dz) || 1;
-  const mass = t.spec.hd * t.spec.hw; // ~2 car, ~7.6 bus
+  const mass = t.spec.mass || t.spec.hd * t.spec.hw; // ~2 car, ~7.6 bus
   const k = clamp((impact * 0.55 * pusherMass) / mass, 0, 18);
   t.kvx = (dx / l) * k;
   t.kvz = (dz / l) * k;
   t.spin =
     (rand() < 0.5 ? -1 : 1) * clamp((impact * 0.07) / Math.sqrt(mass), 0, 3.2);
-  t.knockT = 1.4 + impact * 0.03;
+  t.knockT = t.spec.mass ? 0.2 : 1.4 + impact * 0.03; // (a tank hardly notices)
   t.stopUntil = performance.now() + 5000 + impact * 100;
   if (t.rider) {
     // a bike goes over and throws its rider

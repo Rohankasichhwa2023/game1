@@ -159,6 +159,9 @@ const SAMPLE = {
   bus: { rec: "car", rate: 0.6, bright: 1800, vol: 0.85 },
   "double-decker": { rec: "car", rate: 0.58, bright: 1700, vol: 0.85 },
   supercar: { rec: "car", rate: 1.22, bright: 7000, vol: 0.75 },
+  // the garage's pair: a deep, hard-edged howl
+  nightjar: { rec: "car", rate: 0.94, bright: 7600, vol: 0.9 },
+  wraith: { rec: "bike", rate: 0.88, bright: 8200, vol: 0.8 },
   bike: { rec: "bike", rate: 1.0, bright: 6500, vol: 0.7 },
   superbike: { rec: "bike", rate: 1.15, bright: 9000, vol: 0.72 },
   // a cruiser's slow V-twin thump, a scooter's buzz, a dirt bike's crackle
@@ -314,6 +317,14 @@ export function gunshot(kind = "pistol", last = 0) {
     burst({ type: "bandpass", f: 2400, q: 4, peak: 0.26, attack: 0.002, decay: 0.045, at: 0.92 });
   }
 }
+// A round stopped by the Nightjar's armour: a dull knock with a ring to it.
+export function armourHit() {
+  if (!live()) return;
+  const v = 0.9 + Math.random() * 0.25;
+  burst({ type: "bandpass", f: 1900 * v, q: 2, peak: 0.5, attack: 0.001, decay: 0.03 });
+  tone({ type: "triangle", f: 620 * v, to: 540 * v, peak: 0.2, attack: 0.001, decay: 0.16 });
+  tone({ f: 170 * v, to: 90, peak: 0.3, attack: 0.001, decay: 0.08 });
+}
 // Your shot landing: a dry tick; a head, a bright "dink"; a last hit, a thump
 // under it. (kind: "hit", "head" or "kill")
 export function hitTick(kind = "hit", head = false) {
@@ -441,6 +452,23 @@ export function enemyShot(dist = 20, pan = 0) {
   const k = clamp(1 - dist / 150, 0.08, 1);
   burst({ type: "lowpass", f: 1500 + 3500 * k, peak: 0.75 * k, attack: 0.001, decay: 0.1, pan });
   burst({ type: "bandpass", f: 260, q: 1.2, peak: 0.45 * k, attack: 0.002, decay: 0.22, pan });
+}
+// A tank's gun: a crack and a long low boom. tankLock: its turret clunking to
+// a stop on you, a moment before.
+export function cannon(dist = 60, pan = 0) {
+  if (!live()) return;
+  const k = clamp(1 - dist / 420, 0.15, 1);
+  burst({ type: "lowpass", f: 900 + 3200 * k, peak: 0.9 * k, attack: 0.001, decay: 0.16, pan });
+  burst({ type: "lowpass", f: 240, q: 0.9, peak: 1.0 * k, attack: 0.004, decay: 0.85, sweepTo: 60, pan });
+  tone({ type: "sine", f: 74, to: 30, peak: 0.6 * k, attack: 0.004, decay: 0.7, pan });
+}
+export function tankLock(dist = 60, pan = 0) {
+  if (!live()) return;
+  const k = clamp(1 - dist / 170, 0.2, 1);
+  for (const at of [0, 0.13]) {
+    burst({ type: "bandpass", f: 1250, q: 5, peak: 0.6 * k, attack: 0.001, decay: 0.06, pan, at });
+    tone({ type: "square", f: 170, to: 120, peak: 0.12 * k, attack: 0.002, decay: 0.09, pan, at });
+  }
 }
 // An animal's growl (rate: lower = bigger beast) — a rough, pulsing rumble.
 export function growl(dist = 20, pan = 0, rate = 1, loud = 1) {
@@ -585,6 +613,35 @@ export function flame(dist = 0, pan = 0) {
   if (k <= 0) return;
   burst({ type: "bandpass", f: 900 + Math.random() * 300, q: 0.9, peak: 0.26 * k, attack: 0.04, decay: 0.32, sweepTo: 420, pan });
   burst({ type: "lowpass", f: 300, q: 0.7, peak: 0.34 * k, attack: 0.05, decay: 0.3, sweepTo: 140, pan });
+}
+// Things burning round you (fire.js): a low rush of air and wood cracking.
+// level 0 to 1, told every frame; made the first time anything burns.
+let blaze = null, blazeAt = -1, blazeT = 0;
+export function burning(level) {
+  if (!ctx || (!blaze && level <= 0)) return;
+  if (!blaze) {
+    const N = ctx.sampleRate * 4, b = ctx.createBuffer(1, N, ctx.sampleRate), d = b.getChannelData(0);
+    let low = 0;
+    for (let i = 0; i < N; i++) {
+      low += (Math.random() * 2 - 1 - low) * 0.035;
+      d[i] = low * 1.5;
+    }
+    for (let k = 0; k < 110; k++) {
+      const at = Math.floor(Math.random() * (N - 900)), n = 60 + Math.random() * 700, a = 0.1 + 0.6 * Math.random() ** 3;
+      for (let i = 0; i < n; i++) d[at + i] += (Math.random() * 2 - 1) * a * (1 - i / n) ** 3;
+    }
+    const s = ctx.createBufferSource(), g = gain(0);
+    s.buffer = b;
+    s.loop = true;
+    chain(s, g, master);
+    s.start();
+    blaze = g;
+  }
+  const t = ctx.currentTime;
+  if (Math.abs(level - blazeAt) < 0.01 || t < blazeT) return;
+  blazeAt = level;
+  blazeT = t + 0.1;
+  blaze.gain.setTargetAtTime(level * 0.75, t, 0.25);
 }
 // You've been hit.
 export function hurt() {
@@ -1063,6 +1120,8 @@ const ENGINES = {
   },
 };
 let eng = null;
+ENGINES.nightjar = ENGINES.supercar;
+ENGINES.wraith = ENGINES.superbike;
 function makeEngine(P) {
   const o1 = ctx.createOscillator(),
     o2 = ctx.createOscillator(),
@@ -1198,6 +1257,25 @@ function makeSiren() {
   o2.start();
   lfo.start();
   return { o1, o2, lfo, lp, g, pan };
+}
+// A helicopter: blades chopping the air (noise pulsing eleven times a second)
+// over the turbine's whine.
+function makeRotor() {
+  const s = noise(true), lp = filt("lowpass", 420, 0.9), chop = gain(0.5), lfo = ctx.createOscillator(), depth = gain(0.5);
+  const whine = ctx.createOscillator(), wg = gain(0.025), g = gain(0), pan = panner(0);
+  lfo.type = "sawtooth";
+  lfo.frequency.value = 11;
+  lfo.connect(depth);
+  depth.connect(chop.gain);
+  whine.type = "triangle";
+  whine.frequency.value = 610;
+  chain(s, lp, chop, g);
+  chain(whine, wg, g);
+  chain(g, pan, master);
+  s.start();
+  lfo.start();
+  whine.start();
+  return { lp, g, pan };
 }
 // ---- party music (nightlife.js's rooftop parties): a little house track
 // played live, 124 bpm — kick, clap, hats, a bass line and chord stabs —
@@ -1642,6 +1720,15 @@ export function update(dt, s) {
     S.lp.frequency.setTargetAtTime(1100 + k * 2600, t, 0.2);
     if (S.pan.pan) S.pan.pan.setTargetAtTime(clamp(s.siren.pan, -0.9, 0.9), t, 0.1);
   } else if (L.siren) L.siren.g.gain.setTargetAtTime(0, t, 0.3);
+
+  // ---- a police helicopter overhead
+  if (s.heli && !s.inside) {
+    if (!L.rotor) L.rotor = makeRotor();
+    const k = clamp(1 - s.heli.dist / 420, 0, 1);
+    L.rotor.g.gain.setTargetAtTime(k * k * k * 0.75, t, 0.15);
+    L.rotor.lp.frequency.setTargetAtTime(160 + k * k * 700, t, 0.2);
+    if (L.rotor.pan.pan) L.rotor.pan.pan.setTargetAtTime(clamp(s.heli.pan, -0.9, 0.9), t, 0.1);
+  } else if (L.rotor) L.rotor.g.gain.setTargetAtTime(0, t, 0.4);
 
   // ---- a rooftop party's music: louder and clearer the closer you are
   const pa = s.party && !s.inside ? s.party : null,

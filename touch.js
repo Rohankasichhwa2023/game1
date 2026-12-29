@@ -205,7 +205,7 @@ function acts(m) {
   const v = m.veh;
   // (the pedals: Brake held once you've stopped backs up; Boost is the gas, harder)
   if (v === "car" || v === "bike" || v === "boat")
-    return { fire: ["Gas", "KeyW"], alt: ["Boost", "ShiftLeft+KeyW"], jump: ["Brake", "KeyS"], tool: ["Horn", "KeyH"] };
+    return { fire: ["Gas", "KeyW"], alt: ["Boost", "ShiftLeft+KeyW"], jump: ["Brake", "KeyS"], tool: m.guns ? ["Shoot", "fire"] : ["Horn", "KeyH"] };
   if (v === "plane") return { fire: ["Thrust +", "KeyW"], alt: ["Thrust −", "KeyS"], jump: ["Brake", "Space"], tool: m.jet ? ["Boost", "ShiftLeft"] : null };
   if (v === "horse") return { fire: ["Gallop", "ShiftLeft"], alt: ["Neigh", "KeyH"], jump: ["Jump", "Space"], tool: null };
   if (v === "broom") return { fire: null, alt: ["Down", "KeyC"], jump: ["Up", "Space"], tool: null };

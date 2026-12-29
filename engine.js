@@ -10,6 +10,7 @@
 
 import { terrainH } from "./terrain.js";
 import { installSurface, isSurfacePlugin, dress, dressPlain, plainKind } from "./surface.js";
+import { installPost, canvasSmooths } from "./post.js";
 import { installShadows, isShadowPlugin, shadowCaster, shadowsPicked, setShadowStatics } from "./shadows.js";
 export { terrainH, terrainSlope, addTerrainFlat, landH, groundAt, SWAY, SWAY_ROUTES, SWAY_SEGS, swayPath } from "./terrain.js";
 export { landSdf, seaAt, deckAt, onBridge } from "./water.js";
@@ -27,7 +28,7 @@ export const LITE = /[?&]lite=0\b/.test(location.search)
 export const V3 = BABYLON.Vector3;
 export const C3 = BABYLON.Color3;
 export const canvas = document.getElementById("renderCanvas");
-export const engine = new BABYLON.Engine(canvas, true, { stencil: false });
+export const engine = new BABYLON.Engine(canvas, canvasSmooths(LITE), { stencil: false });
 // (lite: pictures loaded from files — the models' skins — are shrunk to 512 at most)
 if (LITE) engine.getCaps().maxTextureSize = Math.min(engine.getCaps().maxTextureSize, 512);
 export const scene = new BABYLON.Scene(engine);
@@ -96,6 +97,7 @@ camera.inputs.clear();
 // (now: it adds itself to every material made from here on)
 installShadows({ scene, engine, sun, hemi, camera, LITE });
 installSurface({ scene, engine, sun, hemi, LITE });
+installPost({ scene, engine, camera, LITE });
 
 // Glow only for things that should bloom (lamps, car lights, signs, tracers).
 // (a quarter-size glow buffer: bloom is blurry anyway, and at 512 it was the
@@ -236,6 +238,8 @@ export function releaseCanvas(t) {
 // JS copy of every vertex as well (for picking and re-merging, which these
 // never do). Once the world is up, lite drops those copies.
 const releasable = [];
+// every merged world mesh (fire.js: what's burnt down is taken out of them)
+export const worldMeshes = [];
 // (merged = true: only the merged city meshes, straight after they're made —
 // so their copies don't sit in memory through the rest of the load as well)
 export function releaseStaticData(merged = false) {
@@ -337,6 +341,20 @@ export function mergedTemplate(name, parts, glowIt = false) {
 }
 
 // ---------------------------------------------------------------- local frames
+// Babylon draws particles before whatever's see-through, so clouds, water and
+// windows behind a fire would cover it: these are drawn after them.
+let lastOnes = null;
+export function drawLast(ps) {
+  ps.layerMask = 0; // (by hand, here)
+  if (!lastOnes) {
+    lastOnes = [];
+    scene.onAfterRenderingGroupObservable.add((info) => {
+      if (info.renderingGroupId || info.renderingManager !== scene._renderingManager || !(info.camera.layerMask & 0x0fffffff)) return;
+      for (const p of lastOnes) if (p.particles.length) p.render();
+    });
+  }
+  lastOnes.push(ps);
+}
 export function makeXF(cx, cz, yaw) {
   return { cx, cz, yaw, c: Math.cos(yaw), s: Math.sin(yaw) };
 }
@@ -1048,6 +1066,7 @@ function flushBlock(list, G) {
   mesh.freezeWorldMatrix();
   mesh.isPickable = false;
   releasable.push(mesh);
+  worldMeshes.push(mesh);
   if (feat > 0) mesh.__size = feat;
   // (each accumulator lists the meshes its geometry went into)
   const owners = new Set();
@@ -1109,7 +1128,7 @@ export function flushAccs() {
     mesh.material = a.mat;
     mesh.freezeWorldMatrix();
     mesh.isPickable = false;
-    if (a.parent) releasable.push(mesh); // (the world's, not a house interior's)
+    if (a.parent) { releasable.push(mesh); worldMeshes.push(mesh); } // (the world's, not a house interior's)
     if (a.feat > 0) mesh.__size = a.feat;
     a.mesh = mesh;
     a.pos = a.nrm = a.uv = a.idx = null; // free the JS arrays
@@ -1140,6 +1159,7 @@ export function beginStatic() {
 export function onStaticFlush(fn) {
   staticHooks.push(fn);
 }
+export const allStaticMeshes = () => [...staticByTpl.values()].flat();
 export function staticMeshes(tpl) {
   return staticByTpl.get(tpl) || [];
 }

@@ -15,7 +15,7 @@ const mix = (a, b, t) => a + (b - a) * t;
 const round = (t) => 1 - Math.sqrt(Math.max(0, 1 - t * t)); // a quarter circle: 0 … 1
 const span = (a, b, n) => Array.from({ length: n + 1 }, (_, i) => a + ((b - a) * i) / n);
 // a smooth curve through points [x, y] (x rising), never overshooting them
-function curve(pts) {
+export function curve(pts) {
   const n = pts.length, d = [], m = [];
   for (let i = 0; i < n - 1; i++) d.push((pts[i + 1][1] - pts[i][1]) / (pts[i + 1][0] - pts[i][0]));
   for (let i = 0; i < n; i++) {
@@ -172,6 +172,17 @@ export function carBody(o, P, lo) {
   else patch("body", cabin, [...edge, ...top, ...other], between(o.rearBase, o.cargo), skinOff);
   if (o.bPillar != null && lo < 2) both("dark", [0, 0.5, 0.92], [o.bPillar - 0.045, o.bPillar + 0.045], 0.007);
 
+  // a bright strip along the foot of the side windows
+  if (!lo && !o.noChrome) {
+    const zs = between(o.cargo ?? o.rearBase + 0.12, o.wsBase - 0.1);
+    for (const s of [1, -1])
+      P.skin("chrome", zs.map((z) => {
+        const yb = beltAt(z) - 0.09, yt = glassTop(z), side = yt - Math.min(0.13, (yt - yb) * 0.45) - yb;
+        const l = [0.085, 0.107].map((h) => { const p = cabin(Math.min(1, h / side), z, 0.016); p.x *= s; return p; });
+        return s > 0 ? l : l.reverse();
+      }));
+  }
+
   // strips on the lower shell, between heights yLo and yHi (along the flanks)
   // or at x (along the bonnet); on the roof
   const uFor = (z, y) => { // (which u on the side is at height y)
@@ -247,12 +258,29 @@ export function carBody(o, P, lo) {
         const f = mix(1, inner - grow * 0.25, i / ne);
         rows.push(last.map((p) => new V3(p.x * f, p.y, d * (h2 + DOME * (1 - f * f) + off * 1.3))));
       }
+      const at = [rows[nc - 1], rows[nc + Math.min(2, ne)]].map((l) => l[nu >> 1]);
       if (d < 0) rows.reverse();
       P.skin(m, rows);
       P.skin(m, rows.map((l) => l.map((p) => new V3(-p.x, p.y, p.z)).reverse()));
+      return at; // (two spots on it: one on the corner, one on the end)
     };
-    if (!lo) shape("dark", 0.1, 0.007);
-    shape(mat, 0, lo ? 0.02 : 0.016);
+    if (lo) return shape(mat, 0, 0.02);
+    const [a, b] = us, m = (a + b) / 2;
+    if (d < 0) {
+      // a red lens in a bright surround, a clear band across it
+      shape("chrome", 0.07, 0.007);
+      shape(mat, 0, 0.016);
+      us = [m - 0.05, m + 0.17];
+      shape("chrome", -0.012, 0.021);
+      return;
+    }
+    // a dark-edged reflector with two lamps in it, and a strip of light below
+    shape("dark", 0.1, 0.007);
+    const spots = shape("chrome", 0, 0.014);
+    us = [a + 0.02, a + 0.26];
+    shape(mat, 0, 0.02);
+    for (const s of [1, -1])
+      for (const p of spots) P.sphere(0.075, s * p.x, p.y + 0.012, p.z - 0.004, mat, 1, 1, 0.45);
   };
   return { W, h2, rY, rw, gW, beltAt, flank, hood, roof, lamp };
 }

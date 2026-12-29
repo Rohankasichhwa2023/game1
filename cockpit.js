@@ -19,6 +19,7 @@ const CABS = {
   car: { eye: [-0.37, 1.12, -0.2], wheel: 0.37, tilt: 1.2, hood: 1 },
   SUV: { eye: [-0.4, 1.56, 0.05], wheel: 0.38, tilt: 1.1, hood: 1 },
   supercar: { eye: [-0.38, 0.92, -0.35], wheel: 0.33, tilt: 1.28, hood: 1, low: 1 },
+  nightjar: { eye: [-0.36, 0.93, -0.1], wheel: 0.32, tilt: 1.28, hood: 1, low: 1 },
   van: { eye: [-0.42, 1.8, 1.0], wheel: 0.4, tilt: 0.95, hood: 0.5 },
   truck: { eye: [-0.55, 2.6, 2.75], wheel: 0.46, tilt: 0.72, hood: 0 },
   bus: { eye: [-0.65, 2.25, 4.55], wheel: 0.5, tilt: 0.45, hood: 0 },

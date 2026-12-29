@@ -178,6 +178,30 @@ export function leafyTree(name, o, bark, green, green2) {
   return finish(name, g, col, way, kind);
 }
 
+// The same tree with every leaf burnt off (fire.js): its branches, black.
+export function bareTree(name, o, bark) {
+  const { segs } = growTree(o), g = { pos: [], nrm: [], idx: [] }, col = [], way = [], kind = [];
+  const B = rgb(bark);
+  for (const s of segs) {
+    addBranch(g, s, Math.max(3, (o.sides || 6) - s.level * 2));
+    for (let i = col.length; i < g.pos.length / 3; i++) { way.push(normalAt(g, i)); kind.push(0); col.push(B.map((x) => x * (1 + s.level * 0.25))); }
+  }
+  return finish(name, g, col, way, kind);
+}
+// ... and a pine: a tapering pole with the stubs of its boughs
+export function barePine(name, o, bark) {
+  let seed = o.seed || 1;
+  const R = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const g = { pos: [], nrm: [], idx: [] }, B = rgb(bark), H = o.height;
+  addBranch(g, { a: [0, 0, 0], b: [0, H * 0.94, 0], ra: o.girth / 2, rb: o.girth * 0.05 }, 5);
+  for (let i = 0; i < 17; i++) {
+    const f = i / 17, y = o.trunk + (H * 0.88 - o.trunk) * f, a = i * 2.4 + R(), l = (o.width / 2) * (1 - f * 0.85) * (0.45 + R() * 0.5);
+    addBranch(g, { a: [0, y, 0], b: [Math.cos(a) * l, y - H * 0.02 * R(), Math.sin(a) * l], ra: o.girth * 0.13 * (1 - f * 0.6), rb: o.girth * 0.03 }, 3);
+  }
+  const n = g.pos.length / 3, all = Array.from({ length: n }, (_, i) => i);
+  return finish(name, g, all.map(() => B), all.map((i) => normalAt(g, i)), all.map(() => 0));
+}
+
 // A pine: tiers of drooping boughs, each a many-pointed cone with a ragged hem,
 // closed from below. o: seed, height, width, trunk (bare part), girth, tiers,
 // sides, under (false: no undersides, for thousands seen from a distance)

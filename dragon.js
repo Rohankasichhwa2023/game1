@@ -24,9 +24,9 @@
 // parent's rest frame, applied before the bone's rest rotation. The feet
 // hang off the armature (they were Blender IK targets), so each is swung
 // round the same hip / shoulder as its leg.
-import { scene, angDiff, addSolidR, removeSolid, query, circleHit, pushOut } from "./engine.js";
+import { scene, angDiff, addSolidR, removeSolid, query, circleHit, pushOut, drawLast } from "./engine.js";
 import { pushCircle, canopyTop } from "./isleObstacles.js";
-import { ISLE } from "./realm.js";
+import { ISLE, inIsleBox, himH, HIM } from "./realm.js";
 import {
   isleGround,
   gatePast,
@@ -360,7 +360,11 @@ export async function buildDragons(parent, perch = null) {
       dragons.push(d);
     } else {
       // the tame one: standing at its perch
-      tame = d;
+        tame = d;
+      d.realm = "isle"; // (which world it's in: false the city, "him", "isle")
+      d.root = parent;
+      d.top = 0; // (standing on a roof: how high its middle is)
+      d.goal = null; // (coming down there, let go of in the air away from home)
       d.perch = { x: perch.x, z: perch.z, h: perch.h };
       d.mode = "perched"; // perched · ridden · home (flying back to its perch)
       d.x = perch.x;
@@ -410,7 +414,25 @@ function pickWay(d) {
 }
 
 // ---------------------------------------------------------------- flying (the wild ones)
-const ground = (x, z) => Math.max(0, isleGround(x - ISLE.x, z - ISLE.z));
+// How high the land (or the sea) is, in whichever world (x, z) is in, and
+// whether it's dry: the isles know their own; the city and the Himalayas are
+// asked of main.js (setDragonWorld: (x, z, realm, y) => { y, water }).
+let landAt = null;
+export function setDragonWorld(fn) { landAt = fn; }
+const _land = { y: 0, dry: true };
+function land(x, z) {
+  if (!tame || tame.realm === "isle" || !landAt || inIsleBox(x, z)) {
+    const raw = isleGround(x - ISLE.x, z - ISLE.z);
+    _land.y = Math.max(0, raw);
+    _land.dry = raw >= 0.8;
+  } else {
+    const g = landAt(x, z, tame.realm, tame.y);
+    _land.y = g.y;
+    _land.dry = !g.water;
+  }
+  return _land;
+}
+const ground = (x, z) => land(x, z).y;
 function fly(d, dt) {
   const w = d.way;
   // where to steer for: the place itself, or round it (a peak: circled for a while)
@@ -507,7 +529,8 @@ function steer(d, dt, K) {
     d.speed = 0;
     d.vy = 0;
     d.nose = 0;
-    if (K.up || K.fwd) {
+    if (K.up || K.fwd || (d.top && !roofUnder(d))) {
+      d.top = 0;
       d.onGround = false;
       d.vy = K.up ? 10 : 6;
       d.speed = K.fwd ? 12 : 0;
@@ -547,10 +570,18 @@ function steer(d, dt, K) {
     let tT = ((K.right ? 1 : 0) - (K.left ? 1 : 0)) * rate;
     // out by the mist (or past the outer islets to the south): back round
     // toward the middle of the isles, and no further out
+    // (ridden, it flies on through the mist: main.js carries you across.
+    // South of the isles there's nothing to fly to)
     const u = d.x - ISLE.x,
-      v = d.z - ISLE.z,
-      gp = gatePast(u, v);
-    const out = Math.max(gp.w, gp.e, gp.n, -(v + ISLE.ext - 1000));
+      v = d.z - ISLE.z;
+    let out = -1e9;
+    if (d.realm === "isle") {
+      out = -(v + ISLE.ext - 1000);
+      if (d.mode !== "ridden") {
+        const gp = gatePast(u, v);
+        out = Math.max(out, gp.w, gp.e, gp.n);
+      }
+    }
     if (out > -380) {
       mist = true;
       const home = Math.atan2(-u, -v);
@@ -572,7 +603,8 @@ function steer(d, dt, K) {
     d.x += Math.sin(d.h) * d.speed * ch * dt;
     d.z += Math.cos(d.h) * d.speed * ch * dt;
     d.y += d.vy * dt;
-    d.y = Math.min(d.y, R.ceiling);
+    // (over the Himalayas: high enough to clear Everest)
+    d.y = Math.min(d.y, d.realm === "him" ? Math.max(R.ceiling, himH(HIM.x + 150, HIM.z + 2350) + 400) : R.ceiling);
     // a hillside is a wall, not a ramp: it never carries the dragon up a slope
     // by itself — you take it up (Space, or the nose up)
     hillWall(d, ox, oz);
@@ -580,14 +612,16 @@ function steer(d, dt, K) {
     // settle on a roof or the treetops)
     const perch = bodyHits(d);
     // the ground (or the sea): land on it, or skim it
-    const raw = isleGround(d.x - ISLE.x, d.z - ISLE.z),
-      g = Math.max(0, raw);
-    let floor = g + STAND + (raw < 0.8 ? 1.2 : 0); // (over the water: feet just clear of it)
+    const { y: g, dry } = land(d.x, d.z);
+    let floor = g + STAND + (dry ? 0 : 1.2); // (over the water: feet just clear of it)
     const onTop = perch > floor;
     if (onTop) floor = perch;
     if (d.y <= floor) {
-      if (!onTop && raw >= 0.8 && d.speed < R.land && !K.up) {
+      // (down on the ground, or on a roof; not in the treetops)
+      const roof = onTop && onRoof && (d.mode === "ridden" || d.goal);
+      if ((roof || (!onTop && dry)) && d.speed < R.land && !K.up) {
         d.onGround = true;
+        d.top = roof ? perch + 0.6 : 0;
         d.speed = 0;
         d.turn *= 0.3;
         if (dt > 0 && d.vy < -6) sfx.bump(Math.min(10, -d.vy * 0.6), "wall");
@@ -605,8 +639,8 @@ function steer(d, dt, K) {
     const gF = ground(d.x + sx * 3.1, d.z + sz * 3.1),
       gB = ground(d.x - sx * 1.4, d.z - sz * 1.4),
       gC = ground(d.x, d.z);
-    d.y = Math.max(gC, (gF + gB) / 2) + STAND;
-    pitchT = clamp(Math.atan2(gF - gB, 4.5), -0.3, 0.3);
+    d.y = d.top || Math.max(gC, (gF + gB) / 2) + STAND;
+    pitchT = d.top ? 0 : clamp(Math.atan2(gF - gB, 4.5), -0.3, 0.3);
     bankT = 0;
   } else {
     pitchT =
@@ -651,7 +685,7 @@ function steer(d, dt, K) {
     (0.35 + 0.65 * Math.min(1, d.amp / 0.5));
   // wings fold once it's down (and open at once to take off); legs come down
   // for landing — low and slow — and go up once it's away
-  const agl = d.y - ground(d.x, d.z) - STAND;
+  const agl = d.top ? 0 : d.y - ground(d.x, d.z) - STAND;
   d.fold +=
     ((d.onGround ? 1 : 0) - d.fold) * Math.min(1, dt * (d.onGround ? 1.3 : 4));
   const legsDown = d.onGround || (agl < 14 && d.speed < 18);
@@ -731,6 +765,38 @@ function hillWall(d, ox, oz) {
 // losing speed. Coming down on top of one it settles there instead.
 // → the height its middle can rest at on a roof / the treetops (0: none)
 const _b = { x: 0, z: 0 };
+let onRoof = false; // (what bodyHits says it can rest on is a roof, not the treetops)
+// is the roof it's standing on still there?
+function roofUnder(d) {
+  for (const s of query(d.x - 2, d.x + 2, d.z - 2, d.z + 2)) if (!s.vehicle && Math.abs(s.maxY + STAND - d.top) < 1.2) return true;
+  return false;
+}
+// the highest thing built round (x, z)
+function tallest(x, z) {
+  let y = 0;
+  for (const s of query(x - 12, x + 12, z - 12, z + 12)) y = Math.max(y, s.maxY);
+  return y;
+}
+// Open, dry, level ground to come down on, as near as there is (null: none)
+function openGround(x0, z0) {
+  for (let r = 0; r <= 260; r += 13)
+    for (let k = 0, n = Math.max(1, Math.round(r / 2.5)); k < n; k++) {
+      const a = (k / n) * Math.PI * 2,
+        x = x0 + Math.cos(a) * r,
+        z = z0 + Math.sin(a) * r,
+        { y, dry } = land(x, z);
+      if (!dry) continue;
+      let ok = true;
+      for (const [ax, az] of [[6, 0], [-6, 0], [0, 6], [0, -6]]) {
+        const q = land(x + ax, z + az);
+        if (!q.dry || Math.abs(q.y - y) > 1.2) ok = false;
+      }
+      if (!ok) continue;
+      for (const s of query(x - 8, x + 8, z - 8, z + 8)) if (s.maxY > y + 0.4) { ok = false; break; }
+      if (ok) return { x, z, h: a };
+    }
+  return null;
+}
 function bodyHits(d) {
   const fx = Math.sin(d.h),
     fz = Math.cos(d.h);
@@ -740,11 +806,13 @@ function bodyHits(d) {
     yt = d.y + 2.4; // its back
   let perch = 0,
     pushed = 0;
+  onRoof = false;
   for (const s of query(bx - BODY_R - 0.1, bx + BODY_R + 0.1, bz - BODY_R - 0.1, bz + BODY_R + 0.1)) {
     if (s.walkOver || s.vehicle || s.maxY <= yb || s.minY >= yt) continue;
     if (!circleHit(s, _b.x, _b.z, BODY_R)) continue;
     if (yb > s.maxY - 1.5) {
       perch = Math.max(perch, s.maxY + STAND - 0.6);
+      onRoof = true;
       continue;
     }
     const px = _b.x,
@@ -752,7 +820,10 @@ function bodyHits(d) {
     if (pushOut(s, _b, BODY_R)) pushed += Math.hypot(_b.x - px, _b.z - pz);
   }
   const top = canopyTop(_b.x, _b.z, BODY_R);
-  if (top > 0 && yb > top - 2.5) perch = Math.max(perch, top + STAND - 0.6);
+  if (top > 0 && yb > top - 2.5) {
+    if (top + STAND - 0.6 > perch) onRoof = false;
+    perch = Math.max(perch, top + STAND - 0.6);
+  }
   else pushed += pushCircle(_b, BODY_R, yb, yt, true);
   if (pushed > 0) {
     d.x += _b.x - bx;
@@ -779,7 +850,7 @@ function setSolid(d, on) {
   if (!on) return;
   const sx = Math.sin(d.h),
     sz = Math.cos(d.h),
-    g = ground(d.x, d.z);
+    g = d.top ? d.top - STAND : ground(d.x, d.z);
   d.solid = addSolidR(
     d.x + sx * 0.9,
     d.z + sz * 0.9,
@@ -792,7 +863,7 @@ function setSolid(d, on) {
 }
 // Flying itself home: up clear of the land, across to its perch, down onto it.
 function homeKeys(d) {
-  const p = d.perch,
+  const p = d.goal || d.perch,
     dx = p.x - d.x,
     dz = p.z - d.z,
     dist = Math.hypot(dx, dz);
@@ -808,7 +879,7 @@ function homeKeys(d) {
     sz = Math.cos(d.h);
   let clear = 0;
   for (const a of [0, 60, 150, 300])
-    clear = Math.max(clear, ground(d.x + sx * a, d.z + sz * a));
+    clear = Math.max(clear, ground(d.x + sx * a, d.z + sz * a), d.goal ? tallest(d.x + sx * a, d.z + sz * a) : 0);
   const gy = ground(p.x, p.z);
   const wantY =
     dist > 260
@@ -905,9 +976,9 @@ function animate(d, t, dt) {
 }
 
 // ---------------------------------------------------------------- per frame
-let beatSide = [0, 0, 0];
-export function updateDragons(dt, cam) {
-  if (!dragons.length && !tame) return;
+// (away: you're not in the isles: only the tame one, if it's come with you)
+export function updateDragons(dt, cam, away = false) {
+  if (away ? !tame || tame.realm === "isle" : !dragons.length && !tame) return;
   t0 += dt;
   const c = cam.position;
   const fwd = cam.getDirection(B.Axis.Z),
@@ -915,20 +986,22 @@ export function updateDragons(dt, cam) {
   const pan = (x, z) => Math.sin(angDiff(Math.atan2(x - c.x, z - c.z), fh));
   let nearest = null,
     nd = 1e9;
-  const all = tame ? dragons.concat([tame]) : dragons;
-  all.forEach((d, i) => {
+  const all = away ? [tame] : tame && tame.realm === "isle" ? dragons.concat([tame]) : dragons;
+  all.forEach((d) => {
     if (d !== tame) fly(d, dt);
     else if (d.mode === "home") {
       steer(d, dt, homeKeys(d));
       if (d.onGround) {
         // down: settle facing the way it stood
         d.mode = "perched";
+        d.goal = null;
         d.idleT = 0;
         setSolid(d, true);
       }
     } else if (d.mode === "perched") {
       // (back round to face the way it stood, once it's home)
-      const atHome = Math.hypot(d.x - d.perch.x, d.z - d.perch.z) < 40;
+      // (in another world it waits for you, however long)
+      const atHome = d.realm === "isle" && Math.hypot(d.x - d.perch.x, d.z - d.perch.z) < 40;
       const off = atHome ? angDiff(d.perch.h, d.h) : 0;
       steer(
         d,
@@ -937,8 +1010,8 @@ export function updateDragons(dt, cam) {
       );
       if (Math.abs(off) > 0.1 && d.solid) setSolid(d, true);
       // left somewhere else (and you far off): it flies home
-      const away = Math.hypot(d.x - c.x, d.z - c.z) > 900;
-      d.idleT = atHome || !away ? 0 : d.idleT + dt;
+      const gone = d.realm === "isle" && Math.hypot(d.x - c.x, d.z - c.z) > 900;
+      d.idleT = atHome || !gone ? 0 : d.idleT + dt;
       if (d.idleT > DRAGON.ride.wait) {
         d.mode = "home";
         steer(d, dt, { up: true });
@@ -961,7 +1034,7 @@ export function updateDragons(dt, cam) {
     // (the one you ride: every beat, even the gentle ones, and a little louder)
     const ridden = d.mode === "ridden";
     if (
-      beatSide[i] > -0.6 &&
+      (d.beatSide || 0) > -0.6 &&
       s <= -0.6 &&
       d.amp > (ridden ? 0.15 : 0.3) &&
       dist < 160
@@ -970,9 +1043,9 @@ export function updateDragons(dt, cam) {
         ridden ? Math.max(0, dist - 20) : dist,
         ridden ? 0 : pan(d.x, d.z),
       );
-    beatSide[i] = s;
+    d.beatSide = s;
     // low over a village: everyone runs (not from the chief's own dragon)
-    if (d !== tame && d.y - ground(d.x, d.z) < 140)
+    if (d !== tame && d.y - Math.max(0, isleGround(d.x - ISLE.x, d.z - ISLE.z)) < 140)
       for (const st of SETTLEMENTS)
         if (
           Math.hypot(d.x - (ISLE.x + st.u), d.z - (ISLE.z + st.v)) <
@@ -995,9 +1068,45 @@ export const dragonSpots = () =>
   dragons.map((d) => ({ x: d.x, z: d.z, h: d.h }));
 
 // ---------------------------------------------------------------- riding the tame one
-// Standing and free to climb on: where it is (world), else null.
-export function tameDragon() {
-  if (!tame || tame.mode !== "perched" || !tame.onGround) return null;
+// The world's changed (to: false the city, "him", "isle"). Ridden, it comes
+// too; left behind out there, it finds its own way home to Ravensvik.
+export function dragonRealm(to) {
+  const d = tame;
+  if (!d || d.realm === to) return;
+  if (d.mode === "ridden") {
+    d.realm = to;
+    d.holder.parent = to === "isle" ? d.root : null; // (the isles' root is off while you're away)
+    return;
+  }
+  if (d.realm === "isle") return;
+  setSolid(d, false);
+  Object.assign(d, { realm: "isle", mode: "perched", goal: null, top: 0, onGround: true, x: d.perch.x, z: d.perch.z, h: d.perch.h, speed: 0, vy: 0, nose: 0, turn: 0, amp: 0, fold: 1, tuck: 0, idleT: 0 });
+  d.holder.parent = d.root;
+  steer(d, 0, NO_KEYS);
+  setSolid(d, true);
+}
+// Put the one you're on somewhere else in the air (through the mist, over the
+// pass): moved by (dx, dy, dz), turned to face h if given.
+export function shiftDragon(dx, dy, dz, h = null) {
+  tame.x += dx;
+  tame.y += dy;
+  tame.z += dz;
+  if (h !== null) {
+    tame.h = h;
+    tame.turn = 0;
+    tame.nose = 0;
+    tame.vy = 0;
+    tame.speed = Math.max(tame.speed, 25);
+    tame.onGround = false;
+    tame.top = 0;
+  }
+  return steer(tame, 0, NO_KEYS);
+}
+// where it is, for the map, once it's away from home (null: it isn't)
+export const dragonAway = () => (tame && tame.realm !== "isle" && tame.mode !== "ridden" ? { x: tame.x, z: tame.z } : null);
+// Standing and free to climb on, in this world: where it is, else null.
+export function tameDragon(realm) {
+  if (!tame || tame.realm !== realm || tame.mode !== "perched" || !tame.onGround) return null;
   return {
     x: tame.x,
     y: tame.y,
@@ -1036,12 +1145,17 @@ export function dismountDragon() {
     tame.mode = "perched";
     tame.idleT = 0;
     setSolid(tame, true);
-  } else tame.mode = "home";
+  } else {
+    // (in another world: down near where you left it, to wait for you)
+    tame.mode = "home";
+    tame.goal = tame.realm === "isle" ? null : openGround(tame.x, tame.z) || { x: tame.x, z: tame.z, h: tame.h };
+  }
 }
 // Left click held: the one you're on breathes fire — a jet of flame from its
 // jaws (opened wide), along the way its head points, carried on at its own
-// speed, swelling and fading out 25-40 m ahead. → where the flames reach
-// ({ x, z }) while it breathes, else null.
+// speed, swelling and fading out 35-60 m ahead. aim: the way you're looking,
+// which it turns the jet to as far as its neck goes. → while it breathes, where
+// the jet starts and its way ({ x, y, z, dx, dy, dz }: fire.js), else null.
 let fire = null,
   flameT = 0;
 const _mw = new B.Vector3(),
@@ -1084,10 +1198,12 @@ function fireSystem() {
   ps.direction1 = new B.Vector3();
   ps.direction2 = new B.Vector3();
   ps.updateSpeed = 1 / 60;
+  drawLast(ps);
   fire = { ps, on: false };
   return fire;
 }
-export function breatheFire(dt, on) {
+const NECK = 0.55; // rad
+export function breatheFire(dt, on, aim = null) {
   if (!tame) return null;
   const d = tame;
   if (!on) {
@@ -1111,13 +1227,19 @@ export function breatheFire(dt, on) {
   // (aimed a little down: at the ground ahead, when it's low)
   dir.y -= 0.12;
   dir.normalize();
+  if (aim) {
+    const off = Math.acos(clamp(B.Vector3.Dot(dir, aim), -1, 1));
+    if (off > 1e-3) B.Vector3.SlerpToRef ? B.Vector3.SlerpToRef(dir, aim, Math.min(1, NECK / off), dir) : B.Vector3.LerpToRef(dir, aim, Math.min(1, NECK / off), dir);
+    dir.y -= 0.08;
+    dir.normalize();
+  }
   f.ps.emitter.copyFrom(_mw).addInPlace(dir.scale(0.8));
-  // the jet: ~45 m/s out of its jaws, plus its own speed (so it isn't left behind)
+  // the jet: ~62 m/s out of its jaws, plus its own speed (so it isn't left behind)
   const ch = Math.cos(d.pitch),
     vx = Math.sin(d.h) * d.speed * ch,
     vz = Math.cos(d.h) * d.speed * ch,
     vy = d.vy;
-  const sp = 45,
+  const sp = 62,
     spread = 5.5;
   f.ps.direction1.set(
     dir.x * sp + vx - spread,
@@ -1141,7 +1263,7 @@ export function breatheFire(dt, on) {
     flameT = 0.2;
     sfx.flame(0, 0);
   }
-  return { x: _mw.x + dir.x * 25, z: _mw.z + dir.z * 25 };
+  return { x: _mw.x, y: _mw.y, z: _mw.z, dx: dir.x, dy: dir.y, dz: dir.z };
 }
 // R: the one you're on roars
 export function dragonRoar() {

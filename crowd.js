@@ -493,7 +493,10 @@ function choose(pos, camera) {
   people.forEach((p, i) => {
     // (not story characters or enemies: they have looks of their own; and only
     // someone rigged — people.js rigs those near the player)
-    if (!p.far || p.char || p.goon) return;
+    if (!p.far || p.char || p.goon || p.charred) {
+      if (p.charred && p.model) undress(p);
+      return;
+    }
     let d = Infinity;
     if (max && p.body && !p.dormant && p.state !== "away" && p.root.isEnabled()) {
       const at = p.root.position;

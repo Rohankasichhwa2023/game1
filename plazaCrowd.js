@@ -52,7 +52,7 @@ let NG = 0, head = null, next = null;
 // were last given
 let LOOK, SW, BOB;
 
-const WALK = 0, STAND = 1, PHOTO = 2, FLEE = 3;
+const WALK = 0, STAND = 1, PHOTO = 2, FLEE = 3, FIRE = 4, DOWN = 5; // (alight, and burnt: plazaBurn)
 
 const walkable = (x, z) => {
   const i = Math.floor(x - gx0), j = Math.floor(z - gz0);
@@ -157,10 +157,44 @@ export function plazaScare(x, z, r) {
   threatX = x; threatZ = z;
   for (let i = 0; i < N; i++) {
     const d = Math.hypot(X[i] - x, Z[i] - z);
-    if (d > r * 1.4) continue;
+    if (d > r * 1.4 || ST[i] >= FIRE) continue;
     ST[i] = FLEE;
     TIM[i] = Rr(4, 8);
     H[i] = Math.atan2(X[i] - x, Z[i] - z) + Rr(-0.4, 0.4);
+  }
+}
+
+// dragon fire at (x, z): those within r catch light, run, and fall burnt; later
+// someone else comes along. -> things to hang flames on ({ x, y, z, down })
+const wore = new Map();
+export function plazaBurn(x, z, r) {
+  const out = [];
+  if (!built || !on || Math.hypot(x - T.x, z - T.z) > RAD + r) return out;
+  for (let i = 0; i < nActive && out.length < 5; i++) {
+    if (ST[i] >= FIRE || Math.hypot(X[i] - x, Z[i] - z) > r) continue;
+    ST[i] = FIRE;
+    TIM[i] = Rr(2.2, 3.8);
+    H[i] = Math.atan2(X[i] - x, Z[i] - z) + Rr(-0.6, 0.6);
+    out.push({ get x() { return X[i]; }, get y() { return Y[i]; }, get z() { return Z[i]; }, get down() { return ST[i] === DOWN; } });
+  }
+  return out;
+}
+const CHAR = packLook(new Array(12).fill(0.05));
+function burnt(i) {
+  if (ST[i] === FIRE) {
+    ST[i] = DOWN;
+    TIM[i] = 45;
+    SPD[i] = 0;
+    wore.set(i, LOOK.slice(i * 4, i * 4 + 4));
+    LOOK.set(CHAR, i * 4);
+    return;
+  }
+  LOOK.set(wore.get(i), i * 4);
+  wore.delete(i);
+  ST[i] = WALK;
+  for (let k = 0; k < 200; k++) {
+    const x = gx0 + R() * GW, z = gz0 + R() * GW;
+    if (walkable(x, z)) { X[i] = x; Z[i] = z; Y[i] = terrainH(x, z); break; }
   }
 }
 
@@ -169,7 +203,11 @@ const TRY = [0, 0.45, -0.45, 0.9, -0.9, 1.5, -1.5, 2.2, -2.2, Math.PI];
 function step(i, dt, ctx) {
   let st = ST[i];
   TIM[i] -= dt;
-  if (TIM[i] <= 0) {
+  if (st >= FIRE) {
+    if (TIM[i] <= 0) burnt(i);
+    st = ST[i];
+    if (st === DOWN) return;
+  } else if (TIM[i] <= 0) {
     const r = R();
     if (st !== WALK) { st = WALK; TIM[i] = Rr(5, 18); }
     else if (r < 0.6) { st = STAND; TIM[i] = Rr(3, 12); H[i] = faceScreens(X[i], Z[i]); }
@@ -177,7 +215,7 @@ function step(i, dt, ctx) {
     else { TIM[i] = Rr(5, 15); H[i] += Rr(-1, 1); }
     ST[i] = st;
   }
-  const target = st === WALK ? WANT[i] : st === FLEE ? 4.2 : 0;
+  const target = st === WALK ? WANT[i] : st === FLEE || st === FIRE ? 4.2 : 0;
   SPD[i] += (target - SPD[i]) * Math.min(1, dt * 4);
   let x = X[i], z = Z[i];
   if (SPD[i] > 0.05) {
@@ -209,7 +247,9 @@ function step(i, dt, ctx) {
   // and out of your way (well out of the way of your car)
   const px = ctx.pos.x, pz = ctx.pos.z, rr = ctx.vehicle ? 3.2 : 0.75;
   const dx = x - px, dz = z - pz, d = Math.hypot(dx, dz);
-  if (d < rr && d > 1e-4) {
+  if (st === FIRE) {
+    /* nobody's way matters now */
+  } else if (d < rr && d > 1e-4) {
     x = px + (dx / d) * rr; z = pz + (dz / d) * rr;
     if (ctx.vehicle && Math.abs(ctx.vehicle.speed || 0) > 3) { ST[i] = FLEE; TIM[i] = Rr(1.5, 3); H[i] = Math.atan2(dx, dz); }
   } else if (ctx.vehicle && d < 7 && Math.abs(ctx.vehicle.speed || 0) > 6 && ST[i] !== FLEE) {
@@ -240,7 +280,11 @@ function draw(camera) {
     m[o] = c; m[o + 1] = 0; m[o + 2] = -sn; m[o + 3] = 0;
     m[o + 4] = 0; m[o + 5] = s; m[o + 6] = 0; m[o + 7] = 0;
     m[o + 8] = sn; m[o + 9] = 0; m[o + 10] = c; m[o + 11] = 0;
-    m[o + 12] = x; m[o + 13] = y; m[o + 14] = z; m[o + 15] = 1;
+    if (ST[i] === DOWN) { // (on their back)
+      m[o + 4] = -sn; m[o + 5] = 0; m[o + 6] = -c;
+      m[o + 8] = 0; m[o + 9] = s; m[o + 10] = 0;
+    }
+    m[o + 12] = x; m[o + 13] = ST[i] === DOWN ? y + 0.12 : y; m[o + 14] = z; m[o + 15] = 1;
   }
 }
 

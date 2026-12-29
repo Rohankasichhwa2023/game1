@@ -339,6 +339,7 @@ function gather() {
 export function shadowCaster(m) { if (strength > 0.004) casters.push(m); }
 export function shadowsPicked() { picked = true; } // (engine.js: this frame's meshes are chosen)
 export function setShadowStatics(list) { statics = list; stale = true; }
+export function shadowsStale() { stale = true; } // (something that never moves has: fire.js)
 export function cycleShadows() {
   if (!on) return "NO SHADOWS HERE<small>Not on this device, or switched off in the address</small>";
   quality = (quality + 2) % 3; // high → low → off

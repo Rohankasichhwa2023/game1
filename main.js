@@ -33,6 +33,7 @@ import {
   pointIn,
   rayBox,
   xfp,
+  makeXF,
   xfl,
   removeSolid,
   terrainH,
@@ -160,6 +161,10 @@ import {
   isleLight,
 } from "./isles.js";
 import { installGrass } from "./grass.js";
+import { installFire, breathOn, updateFire, fireState } from "./fire.js";
+import { isleHouses, chimneysOut } from "./isles.js";
+import { folkBurn } from "./isleFolk.js";
+import { packLook } from "./folk.js";
 // gunfire and explosions frighten people: the town's, and out in the isles the villagers
 function scare(x, z, r) {
   pedScare(x, z, r);
@@ -206,6 +211,7 @@ import {
   prewarmRiders,
   prewarmWrecks,
 } from "./vehicles.js";
+import { buildGarage, updateGarage, GARAGE } from "./garage.js";
 import {
   spawnPeds,
   spawnDistrictPeds,
@@ -214,12 +220,13 @@ import {
   awakePeds,
   knockDown,
   scare as pedScare,
+  fleePed,
   pedHooks,
   showParts,
   spawnFallenRider,
 } from "./people.js";
 import { loadCrowd, updateCrowd, cycleCrowd, crowdStatus } from "./crowd.js";
-import { spawnPlazaCrowd, updatePlazaCrowd, plazaScare, plazaCrowdStatus } from "./plazaCrowd.js";
+import { spawnPlazaCrowd, updatePlazaCrowd, plazaScare, plazaBurn, plazaCrowdStatus } from "./plazaCrowd.js";
 import { updateTimesSquare } from "./timesSquare.js";
 import { pushCircle as pushOffTrees } from "./isleObstacles.js";
 import * as sfx from "./sound.js";
@@ -254,6 +261,7 @@ import {
   AIRPORT_RESPAWN,
 } from "./planes.js";
 import { cycleShadows, shadowState } from "./shadows.js";
+import { cyclePost, postOn, postState } from "./post.js";
 import { perfBegin, perfEnd, togglePerfOverlay, setPerfNote } from "./perf.js";
 import { TOUCH, initTouch } from "./touch.js";
 import {
@@ -317,6 +325,9 @@ import {
   policeMarkers,
   policeBlink,
   sirenSource,
+  heliSource,
+  heliTargets,
+  policeTest,
   wanted,
 } from "./police.js";
 import {
@@ -387,7 +398,7 @@ import {
   clubAudio,
   inClub,
 } from "./clubs.js";
-import { tameDragon, mountDragon, rideDragon, dismountDragon, dragonRoar, breatheFire, DRAGON_SEAT } from "./dragon.js";
+import { tameDragon, mountDragon, rideDragon, dismountDragon, dragonRoar, breatheFire, DRAGON_SEAT, setDragonWorld, dragonRealm, shiftDragon, dragonAway, updateDragons } from "./dragon.js";
 import { horseNear, mountHorse, rideHorse, dismountHorse, horseNeigh, HORSE_SEAT } from "./horse.js";
 import { broomNear, mountBroom, rideBroom, dismountBroom, setBroomGround, BROOM, BROOM_SEAT } from "./broom.js";
 import { TRAIN, buildCityLine, stationNear, beginRide, rideStep, rideJumped, rideCamera, endRide, updateTrains, trainMapData, onSeaLinePier, seaLinePier } from "./train.js";
@@ -630,6 +641,7 @@ await loadStep(58, "Kathmandu");
   mapBuildings.push(...k.map);
   roofs.push(...k.roofs);
 }
+const BURNABLE = mapBuildings.filter((b) => b.pts).map((b) => ({ pts: b.pts, homeDoor: b.homeDoor, y0: Math.min(...b.pts.map(([x, z]) => terrainH(x, z))) })); // (what dragon fire can bring down: not the stupa, the airport or the garage)
 // Swayambhu: the forested hill north of the town, its stairway and the great stupa
 await loadStep(65, "Swayambhu hill and the great stupa");
 mapBuildings.push(...buildSwayambhu().map);
@@ -674,6 +686,14 @@ await loadStep(91, "People");
 spawnPeds(3000);
 spawnPlazaCrowd(landmarks.times); // Broadway plaza's crowd (its own cheap, instanced system)
 spawnDistrictPeds("kathmandu", 300); // Kathmandu's busy lanes, and the town round Swayambhu (dormant while you're elsewhere)
+// the garage on the shore, 60 m along from the start, with the Nightjar and the
+// Wraith in it (after everything seeded: it moves nothing). It stands between
+// two of the shore road's trees.
+{
+  const a = 13.85 * Math.PI / 180, r = 354.7;
+  buildGarage(PARIS.x + Math.sin(a) * r, PARIS.z + Math.cos(a) * r, a + Math.PI);
+  mapBuildings.push(...GARAGE.map);
+}
 await loadStep(95, "The story");
 spawnCharacters();
 buildHimalayaGateway(); // the pass north of Swayambhu (the range itself is only built when you first walk up it)
@@ -726,6 +746,10 @@ initPolice({
     sfx.enemyShot(Math.hypot(x - pos.x, z - pos.z), panOf(x, z)),
   playerDead: () => playerDead,
   bust: () => die("BUSTED"),
+  water: (x, z) => inWater(x, z, terrainH(x, z)),
+  blast: (at, k) => blast(at, k),
+  tankAims: (x, z) => sfx.tankLock(Math.hypot(x - pos.x, z - pos.z), panOf(x, z)),
+  tankFires: (x, z) => sfx.cannon(Math.hypot(x - pos.x, z - pos.z), panOf(x, z)),
   ram: (t, impact, nx, nz) => {
     if (!vehicle || !vehicle.mesh) return;
     const q = vehicle.mesh.position;
@@ -1443,7 +1467,9 @@ function applyTimeOfDay() {
   setUnderSky(sky); // (what shows through the surface from under the water)
   // (state.viewK < 1: perf.js has pulled the view in to hold the frame rate)
   const vk = state.viewK ?? 1;
-  scene.fogStart = (90 + 230 * f) * vk;
+  // (a little haze by day with the picture effects on: the air begins to show
+  // nearer to you. Nights stay clear.)
+  scene.fogStart = (90 + (postOn() ? 50 : 230) * f) * vk;
   scene.fogEnd = (700 + 700 * f) * vk;
 
   hemi.intensity = 0.3 + 0.48 * f;
@@ -1586,6 +1612,12 @@ window.addEventListener("keydown", (e) => {
   if (e.code === "F2") {
     e.preventDefault();
     if (!e.repeat) toast(cycleShadows(), 2000);
+    return;
+  }
+  // F6: picture effects: occlusion, bloom, tone mapping (high / low / off)
+  if (e.code === "F6") {
+    e.preventDefault();
+    if (!e.repeat) toast(cyclePost(), 2000);
     return;
   }
   // F4: how many people get Mixamo models (off / 10 / 20 / 30), to compare with F3
@@ -1778,6 +1810,11 @@ const syncButtons = (e) => {
   }
   const left = (e.buttons & 1) !== 0;
   mouseLeft = left;
+  if (mounted()) {
+    // (the vehicle's own guns: updateMounted)
+    firing = aiming = webHeld = zipHeld = fistLeft = fistRight = false;
+    return;
+  }
   if (handToHand()) {
     // left: strike · right: counter (press) / block (hold)
     if (left && !fistLeft) meleeQueued = true;
@@ -1964,6 +2001,7 @@ initTouch({
   mode: () => ({
     playing: !document.getElementById("loading") && !bigMapOpen && !playerDead,
     veh: vehicle ? vehicle.kind : null,
+    guns: !!mounted(),
     weapon,
     aiming,
     swim: vehicle ? null : diving ? "dive" : swimming ? (diveSpot() ? "deep" : "swim") : null,
@@ -5024,6 +5062,13 @@ function enterVehicle(v) {
       7000,
     );
   }
+  if (specOf(v).guns)
+    toast(
+      specOf(v).armoured
+        ? `NIGHTJAR<small>${TOUCH ? "Shoot" : "Left click"} fires the guns · nothing gets through its armour</small>`
+        : `WRAITH<small>${TOUCH ? "Shoot" : "Left click"} fires the guns · it can't be wrecked, but you can be hit</small>`,
+      4500,
+    );
   firing = false;
   aiming = false;
   aimTimer = 0;
@@ -5241,7 +5286,7 @@ function updateLoose(dt) {
         t.hits += I / 7;
       }
       if (v.health === undefined) v.health = fullHealth(c);
-      v.health -= crashDamage(c, I, 1.1);
+      if (!c.unique) v.health -= crashDamage(c, I, 1.1);
       if (v.health <= 0) {
         loose.splice(i, 1);
         removeSolid(v.solid);
@@ -5367,6 +5412,7 @@ function nearestUsable() {
     }
   }
   for (const t of traffic) {
+    if (t.police === "tank") continue; // (buttoned up)
     const d = Math.hypot(t.vx - pos.x, t.vz - pos.z);
     if (d < t.spec.hd + 1.6 && d < bestD && aboveGround() < 2 && Math.abs(t.box.minY - pos.y) < 2.5) {
       best = t;
@@ -5375,8 +5421,8 @@ function nearestUsable() {
   }
   // Ravensvik's dragon, standing: walk up beside it (anywhere from its
   // shoulders to its hips)
-  if (realm === "isle" && !best) {
-    const t = tameDragon();
+  if (!best && !home) {
+    const t = tameDragon(realm);
     if (t) {
       const fx = Math.sin(t.h),
         fz = Math.cos(t.h),
@@ -5532,7 +5578,7 @@ function offDragon(how) {
   if (how === "chute") {
     chute = { t: 0, open: false };
     toast(
-      "OFF THE DRAGON<small>The parachute opens in a moment — <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> to steer it down. The dragon flies itself home to Ravensvik.</small>",
+      `OFF THE DRAGON<small>The parachute opens in a moment — <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> to steer it down. ${realm === "isle" ? "The dragon flies itself home to Ravensvik." : "The dragon comes down near here and waits for you (the orange dot on the map)."}</small>`,
       3600,
     );
   }
@@ -5549,8 +5595,13 @@ function updateDragonRide(dt) {
   if (keys.KeyR && !roarHeld) dragonRoar();
   roarHeld = !!keys.KeyR;
   const r = rideDragon(dt, keys);
-  const burning = breatheFire(dt, mouseLeft);
-  if (burning) scare(burning.x, burning.z, 45); // (where the flames reach: everyone runs)
+  // the jet goes where you're looking, as far as its neck turns; what it
+  // washes over catches light (fire.js), and everyone near runs
+  const jet = breatheFire(dt, mouseLeft, camera.getDirection(BABYLON.Axis.Z));
+  if (jet) {
+    const end = breathOn(jet, dt);
+    scare(end.x, end.z, 45);
+  }
   v.info = r;
   v.speed = r.speed;
   v.heading = r.h;
@@ -5558,10 +5609,35 @@ function updateDragonRide(dt) {
   if (r.mist && performance.now() > dragonMistAt) {
     dragonMistAt = performance.now() + 9000;
     toast(
-      "THE DRAGON TURNS BACK<small>It won't fly into the sea mist (or out past the last islets) — sail a boat home instead</small>",
+      "THE DRAGON TURNS BACK<small>Nothing but ocean south of the isles — the city is out through the mist, west, east or north</small>",
       3400,
     );
   }
+  // north over the pass at the top of the city's map: the Himalayas. Out of
+  // the range again, any way: back over the pass
+  if (!planeRealmBusy && !homeBusy) {
+    if (!realm && pos.z > WORLD.z1 - 20 && pos.x < MIST.e) planeWarp(true);
+    else if (realm === "him" && Math.max(Math.abs(pos.x - HIM.x), Math.abs(pos.z - HIM.z)) > 5200) planeWarp(false);
+  }
+}
+// How much of the way from (x, y, z) out along `off` is clear of buildings, 0.25 to 1
+let dragonCamK = 1;
+function clearView(x, y, z, off) {
+  const l = off.length();
+  if (l < 1) return 1;
+  _ro.set(x, y, z);
+  _rd.set(off.x / l, off.y / l, off.z / l);
+  let best = l + 1;
+  for (let t = 0; t < best; t += 8) {
+    const u = Math.min(t + 8, l + 1);
+    for (const s of query(Math.min(x + _rd.x * t, x + _rd.x * u) - 0.5, Math.max(x + _rd.x * t, x + _rd.x * u) + 0.5, Math.min(z + _rd.z * t, z + _rd.z * u) - 0.5, Math.max(z + _rd.z * t, z + _rd.z * u) + 0.5)) {
+      if (s.vehicle || s.maxY - s.minY < 0.6) continue;
+      const th = rayBox(_ro, _rd, s, 0.5, best);
+      if (th !== null && th < best) best = th;
+    }
+    if (u >= l) break;
+  }
+  return clamp((best - 1) / l, 0.25, 1);
 }
 // The chase camera on the dragon: behind and above it, looking past its head;
 // the mouse swings the view round, and left alone it settles back.
@@ -5589,10 +5665,15 @@ function dragonCamera(dt) {
   const tx = r.x,
     ty = r.y + 2.4,
     tz = r.z;
-  let cy = ty + pcOff.y;
-  const gy = planeGround(tx + pcOff.x, tz + pcOff.z, realm).y + 1.5;
+  // (a building in between: in front of it, at once; back out again slowly)
+  const free = clearView(tx, ty, tz, pcOff);
+  dragonCamK = free < dragonCamK ? free : dragonCamK + (free - dragonCamK) * Math.min(1, dt * 2);
+  let cy = ty + pcOff.y * dragonCamK;
+  const cx = tx + pcOff.x * dragonCamK,
+    cz = tz + pcOff.z * dragonCamK;
+  const gy = planeGround(cx, cz, realm).y + 1.5;
   if (cy < gy) cy = gy;
-  camera.position.set(tx + pcOff.x, cy, tz + pcOff.z);
+  camera.position.set(cx, cy, cz);
   camBase.copyFrom(camera.position);
   if (shake > 0.001) {
     const s2 = shake * shake * 0.8;
@@ -5603,6 +5684,172 @@ function dragonCamera(dt) {
   camera.setTarget(camTarget);
   keepCameraLevel();
   camera.fov += (1.0 + 0.15 * clamp((r.speed - 20) / 40, 0, 1) - camera.fov) * Math.min(1, dt * 2);
+}
+
+// ---------------------------------------------------------------- what burns (fire.js)
+setDragonWorld((x, z, realm2, y) => {
+  const g = planeGround(x, z, realm2);
+  // (under a bridge, the sea is what's below it)
+  return !realm2 && !g.water && y < g.y - 1 && seaAt(x, z) ? { y: 0, water: true } : g;
+});
+// People alight: they run a few seconds, then go down for good, burnt; a while
+// later (and not where you'd see it) someone else is about in their place.
+const burning = []; // { p, t, run, fell }
+const COAL_LOOK = packLook(new Array(12).fill(0.05));
+function burnPeople(x, y, z, r) {
+  const level = (gx, gz) => Math.abs(planeGround(gx, gz, realm).y + 1 - y) < r + 1.5;
+  if (realm === "isle") return level(x, z) ? folkBurn(x, z, r) : [];
+  if (realm) return [];
+  const out = level(x, z) ? plazaBurn(x, z, r) : [];
+  for (const p of awakePeds) {
+    if (Math.abs(p.x - x) > r || Math.abs(p.z - z) > r || p.burning || p.dead || p.dormant || p.eventPed || p.state === "away") continue;
+    if (Math.hypot(p.x - x, p.z - z) > r || !level(p.x, p.z)) continue;
+    p.burning = true;
+    burning.push({ p, t: 0, run: 1.8 + Math.random() * 2, fell: false });
+    if (!p.goon && !p.cop && !p.alley && !p.brawl && p.state !== "down") fleePed(p, x, z);
+    out.push({
+      get x() { return p.x; },
+      get y() { return terrainH(p.x, p.z); },
+      get z() { return p.z; },
+      get down() { return p.state === "down"; },
+    });
+  }
+  return out;
+}
+function updateBurning(dt) {
+  for (let i = burning.length - 1; i >= 0; i--) {
+    const b = burning[i],
+      p = b.p;
+    b.t += dt;
+    if (!b.fell) {
+      if (b.t < b.run) continue;
+      b.fell = true;
+      if (p.cop) policeHit(p, 60, 0, 0, "fire");
+      else if (p.alley) alleyHit(p, 60, 0, 0, "fire");
+      else if (p.goon) missionHitGoon(p, 60, 0, 0, "fire");
+      else {
+        knockDown(p, 0, 0);
+        // (the story's people get up again)
+        if (!p.char && !p.scripted) b.dead = p.dead = true;
+        crime("down");
+      }
+      if (p.folk && p.dead) {
+        b.col = p.col;
+        p.col = COAL_LOOK;
+        p.charred = true;
+      }
+      continue;
+    }
+    if (!b.dead) {
+      if (b.t > 14 || !peds.includes(p)) {
+        p.burning = false;
+        burning.splice(i, 1);
+      }
+      continue;
+    }
+    if (b.t < 40 || (b.t < 180 && Math.hypot(p.x - pos.x, p.z - pos.z) < 60)) continue;
+    p.col = b.col ?? p.col;
+    p.charred = p.dead = p.burning = false;
+    p.root.rotation.x = 0;
+    p.state = "away";
+    p.root.setEnabled(false);
+    p.x = p.z = 1e6;
+    burning.splice(i, 1);
+  }
+}
+let isleBurnable = null;
+const nearVehicles = [];
+installFire({
+  realm: () => realm,
+  ground: (x, z) => planeGround(x, z, realm),
+  buildings: () => {
+    if (!realm) return BURNABLE;
+    if (realm !== "isle") return [];
+    return (isleBurnable ??= isleHouses().map((h) => {
+      const xf = makeXF(h.x, h.z, h.yaw);
+      return { pts: [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => xfp(xf, a * (h.hw + 0.3), b * (h.hd + 0.3))), y0: h.y0 };
+    }));
+  },
+  people: burnPeople,
+  // cars, bikes, boats, planes with (x, z) within r of them (at about y, if given)
+  vehicles: (x, z, r, y) => {
+    nearVehicles.length = 0;
+    for (const v of vehicles) {
+      if (v === vehicle || v.wrecked || v.mesh.isDisposed()) continue;
+      const q = v.mesh.position,
+        sp = specOf(v);
+      if (Math.abs(q.x - x) < 30 && Math.abs(q.z - z) < 30 && Math.hypot(q.x - x, q.z - z) < r + (sp.hd || 2) * 0.7 && (y === undefined || Math.abs(q.y + 1 - y) < r + 1.5)) nearVehicles.push(v);
+    }
+    if (!realm)
+      for (const t of traffic)
+        if (Math.hypot(t.vx - x, t.vz - z) < r + t.spec.hd * 0.7 && (y === undefined || Math.abs(t.box.minY + 1 - y) < r + 1.5)) nearVehicles.push(t);
+    return nearVehicles.slice();
+  },
+  vehicle: (v0) => {
+    let v = v0;
+    const sp = v0.spec || specOf(v0);
+    if (traffic.includes(v0)) v0.stopUntil = performance.now() + 60000; // (whoever's driving pulls up)
+    return {
+      hd: sp.hd || 2,
+      hw: sp.hw || 0.9,
+      ht: sp.ht || 1.4,
+      immune: !!sp.unique,
+      fuse: v0.police === "tank" ? 9 : (v0.kind || sp.kind) === "bike" ? 3.5 : 5 + Math.random() * 2,
+      heading: () => v.heading || 0,
+      at: () => {
+        if (traffic.includes(v)) return { x: v.vx, y: v.box.minY, z: v.vz };
+        if (v.gone || !v.mesh || v.mesh.isDisposed()) return null;
+        const q = v.mesh.position;
+        return { x: q.x, y: q.y, z: q.z };
+      },
+      boom: () => {
+        if (traffic.includes(v)) {
+          v = stealTraffic(v);
+          crime("wreck");
+        }
+        if (v.wrecked) return;
+        if (v === vehicle) throwPlayer(v, 10, 1);
+        const ground = v.kind === "car" || v.kind === "bike";
+        if (ground && v.solid) v.solid.off = true;
+        wreck(v);
+        if (ground) v.solid = vehicleSolid(v);
+      },
+    };
+  },
+  targets: () => (home ? [] : [...wildlifeShootables(), ...(realm ? [] : heliTargets())]),
+  // a building b, h m tall, comes down
+  collapse: (b, h) => {
+    const d = Math.hypot(b.cx - pos.x, b.cz - pos.z);
+    sfx.explosion(d, clamp(h / 40, 0.45, 1.1), panOf(b.cx, b.cz));
+    shake = Math.max(shake, clamp((0.35 + h / 90) * (1 - d / 220), 0, 0.8));
+    scare(b.cx, b.cz, 60);
+    crime("wreck");
+    const inside = (x, z, m) => x > b.box[0] - m && x < b.box[2] + m && z > b.box[1] - m && z < b.box[3] + m && inPoly(b.pts, x, z, m);
+    if (realm === "isle") return chimneysOut((x, z) => inside(x, z, 1));
+    const drop = (list, x, z, m) => {
+      for (let i = list.length - 1; i >= 0; i--) if (inside(x(list[i]), z(list[i]), m)) list.splice(i, 1);
+    };
+    // (no home, no floors to stand on, no roof to swing from)
+    if (b.homeDoor) drop(homes, (q) => q.tx, (q) => q.tz, 2.5);
+    drop(enterables, (q) => q.xf.cx, (q) => q.xf.cz, 0);
+    drop(roofs, (q) => q.xf.cx, (q) => q.xf.cz, 0);
+  },
+  crime: () => crime("arson"),
+  you: () => (vehicle || home || homeBusy || playerDead ? null : pos),
+  hurt: (n) => hurtPlayer(n),
+});
+// is (x, z) in this outline, or within m of it?
+function inPoly(pts, x, z, m) {
+  let area = 0,
+    out = -1e9;
+  pts.forEach((a, i) => { const c = pts[(i + 1) % pts.length]; area += a[0] * c[1] - c[0] * a[1]; });
+  pts.forEach((a, i) => {
+    const c = pts[(i + 1) % pts.length],
+      ex = c[0] - a[0],
+      ez = c[1] - a[1];
+    out = Math.max(out, (((x - a[0]) * ez - (z - a[1]) * ex) / (Math.hypot(ex, ez) || 1)) * Math.sign(area));
+  });
+  return out < m;
 }
 
 // ---------------------------------------------------------------- riding a horse (horse.js)
@@ -6098,6 +6345,7 @@ function updateVehicle(dt) {
       2200,
     );
   }
+  if (mounted()) updateMounted(dt);
   if (res.impact > 5) {
     onCrash(v, res);
     if (vehicle !== v) return;
@@ -6359,6 +6607,19 @@ async function planeWarp(entering) {
 // next few kilometres ahead, flying at a safe speed.
 function warpPlane(v, x, z, h) {
   const S = v.spec;
+  if (v.kind === "dragon") {
+    // (lower and slower: just clear of what's round it)
+    let top = -1e9;
+    for (let d = -60; d <= 700; d += 40)
+      for (const side of [-60, 0, 60]) top = Math.max(top, planeGround(x + Math.sin(h) * d + Math.cos(h) * side, z + Math.cos(h) * d - Math.sin(h) * side, realm).y);
+    v.info = shiftDragon(x - v.info.x, top + 90 - v.info.y, z - v.info.z, h);
+    v.heading = h;
+    pos.set(v.info.x, v.info.y, v.info.z);
+    yaw = h;
+    pitch = 0.26;
+    pcInit = false;
+    return;
+  }
   let top = -1e9;
   for (let d = -200; d <= 3000; d += 100)
     for (const side of [-300, 0, 300]) {
@@ -6688,6 +6949,14 @@ function raycast(o, d, tmin, tmax) {
       hit = { mission: m };
     }
   }
+  // (the police helicopters)
+  for (const m of heliTargets()) {
+    const th = rayBox(o, d, m.box, tmin, best);
+    if (th !== null && th < best) {
+      best = th;
+      hit = { mission: m };
+    }
+  }
   for (const p of peds) {
     if (Math.abs(p.x - o.x) > 120 || Math.abs(p.z - o.z) > 120) continue;
     const down = p.state === "down";
@@ -6755,7 +7024,8 @@ function groundHit(o, d, tmin, tmax) {
     fa = fb;
   }
 }
-function explode(at, scale = 1) {
+// (spare: leaves the police standing — it was their own shell)
+function explode(at, scale = 1, spare = false) {
   sfx.explosion(
     Math.hypot(at.x - pos.x, at.z - pos.z),
     scale,
@@ -6772,7 +7042,7 @@ function explode(at, scale = 1) {
     const dx = p.x - at.x,
       dz = p.z - at.z,
       d = Math.hypot(dx, dz);
-    if (d < 7) knockDown(p, (dx / (d || 1)) * 9, (dz / (d || 1)) * 9);
+    if (d < 7 && !(spare && p.cop)) knockDown(p, (dx / (d || 1)) * 9, (dz / (d || 1)) * 9);
   }
   if (!vehicle) {
     const dx = pos.x - at.x,
@@ -6787,6 +7057,29 @@ function explode(at, scale = 1) {
     }
   }
 }
+// A tank's shell bursting (or a helicopter coming down) at `at`: hurts you by
+// how close it was, unless there's a wall between.
+function blast(at, k = 1) {
+  explode(new V3(at.x, at.y, at.z), 0.75 * k, true);
+  const dx = pos.x - at.x, dy = pos.y + 0.9 - at.y, dz = pos.z - at.z,
+    d = Math.hypot(dx, dy, dz), R = 7.5 * k;
+  shake = Math.max(shake, clamp(1.1 - d / 45, 0, 0.8));
+  if (d > R || playerDead || home) return;
+  if (d > 2 && !shotClear({ x: at.x, y: at.y + 0.6, z: at.z }, { x: pos.x, y: pos.y + 1.1, z: pos.z })) return;
+  const f = 1 - d / R, v = vehicle;
+  hurtPlayer(8 + 42 * f, dx / (d || 1), dz / (d || 1));
+  if (playerDead || !v || v !== vehicle || (v.kind !== "car" && v.kind !== "bike")) return;
+  const sp = specOf(v);
+  if (sp.unique) return; // (the garage's pair: nothing wrecks them)
+  if (v.health === undefined) v.health = fullHealth(sp);
+  v.health -= fullHealth(sp) * (0.12 + 0.3 * f);
+  if (v.health <= 0) {
+    throwPlayer(v, 14, 1);
+    v.solid.off = true;
+    wreck(v);
+    v.solid = vehicleSolid(v);
+  } else updateDamageSmoke(v);
+}
 // How much a vehicle takes before it blows up: its spec's hits, this many times
 // over in crashes (and ten points of health each), and SHOT_LIFE times in shots.
 // One crash, however fast, never takes more than ONE_CRASH of a full life.
@@ -6795,6 +7088,7 @@ const lifeOf = (sp) => LIFE[sp.kind] ?? 2;
 const fullHealth = (sp) => sp.hits * 10 * lifeOf(sp);
 const crashDamage = (sp, impact, k) => Math.min(Math.max(0, impact - 4) * k, fullHealth(sp) * ONE_CRASH);
 function wreck(v) {
+  if (specOf(v).unique) return;
   if (v.kind === "plane") {
     if (v.wrecked) return;
     const p = v.mesh.position;
@@ -7118,11 +7412,11 @@ function onCrash(v, res) {
   crashFX(at, I, res.traffic || res.vehicle ? "vehicle" : "wall");
   scare(at.x, at.z, 35);
   v.wobble = Math.min(0.14, I * 0.006);
-  v.health -= crashDamage(sp, I, res.traffic ? 0.9 : 1.1);
+  if (!sp.unique) v.health -= crashDamage(sp, I, res.traffic ? 0.9 : 1.1);
   if (res.traffic) {
     const t = res.traffic;
     crime(t.police ? "ramCop" : "ram", t.police ? undefined : 4 + I * 0.3);
-    const myMass = sp.hd * sp.hw;
+    const myMass = sp.hd * sp.hw * (sp.armoured ? 2 : 1);
     knockTraffic(
       t,
       t.vx - v.mesh.position.x,
@@ -7130,7 +7424,7 @@ function onCrash(v, res) {
       I,
       myMass / 2.1,
     );
-    t.hits += I / 7;
+    t.hits += (I / 7) * (sp.armoured ? 2 : 1);
     if (t.hits >= t.spec.hits * lifeOf(t.spec)) {
       crime("wreck");
       const w = stealTraffic(t);
@@ -7147,14 +7441,14 @@ function onCrash(v, res) {
     v.solid = vehicleSolid(v);
     return;
   }
-  if (v.kind === "bike" && I > 9) {
+  if (v.kind === "bike" && I > (sp.unique ? 15 : 9)) {
     throwPlayer(v, I, res.dir);
     return;
   }
   updateDamageSmoke(v);
 }
 function damageVehicle(v) {
-  if (v.wrecked || v === vehicle) return;
+  if (v.wrecked || v === vehicle || specOf(v).unique) return;
   if (++v.hits >= specOf(v).hits * SHOT_LIFE) wreck(v);
 }
 function damageTraffic(t) {
@@ -7373,6 +7667,79 @@ function fire() {
     }
     if (hit) shotHit(hit, dir, g);
   }
+  showVolley();
+}
+// ---- guns on a vehicle (the garage's pair: `guns` in their specs, the right
+// hand muzzle [x, y, z]; the other's its mirror). Held down, they fire by turns
+// at what's under the crosshair, as far round as they can turn; near enough to
+// an enemy (or a police car, a helicopter), they lay themselves on it.
+const mounted = () => (vehicle && vehicle.spec && vehicle.spec.guns) || null;
+const MOUNTED = { rate: 0.07, dmg: 3, range: 320, spread: 0.004, knock: 1.6, loud: 60 },
+  GUN_ARC = 1.05, GUN_HELP = 0.075; // (radians: how far off the nose they turn; how near they help)
+let mountT = 0, mountSide = 1, mountScare = 0;
+const _mtP = new V3();
+const offNose = (d) => angDiff(Math.atan2(d.x, d.z), vehicle.heading);
+// The enemy nearest the line of aim: a unit vector to it, or null
+function mountedHelp(o, d) {
+  let best = GUN_HELP, to = null;
+  const look = (x, y, z) => {
+    const ax = x - o.x, ay = y - o.y, az = z - o.z, l = Math.hypot(ax, ay, az);
+    if (l < 4 || l > 160) return;
+    const off = Math.acos(clamp((ax * d.x + ay * d.y + az * d.z) / l, -1, 1));
+    if (off < best) {
+      best = off;
+      to = new V3(ax / l, ay / l, az / l);
+    }
+  };
+  for (const p of peds) if ((p.cop || p.goon || p.alley) && !isDown(p) && !p.eventPed) look(p.x, terrainH(p.x, p.z) + 1.1, p.z);
+  for (const t of traffic) if (t.police && t.hits > 0) look(t.vx, (t.box.minY + t.box.maxY) / 2, t.vz);
+  for (const h of heliTargets()) look(h.x, h.y, h.z);
+  return to;
+}
+function updateMounted(dt) {
+  mountT = Math.max(mountT - dt, -0.1);
+  mountScare -= dt;
+  if (!mouseLeft || !locked() || playerDead || homeBusy) return;
+  for (let n = 0; n < 2 && mountT <= 0; n++) fireMounted();
+}
+function fireMounted() {
+  const v = vehicle, g = MOUNTED, at = v.spec.guns;
+  mountT += g.rate;
+  mountSide = -mountSide;
+  sfx.gunshot("rifle");
+  crime("shot");
+  if (mountScare <= 0) {
+    mountScare = 0.4;
+    scare(pos.x, pos.z, g.loud);
+  }
+  v.mesh.computeWorldMatrix(true);
+  V3.TransformCoordinatesFromFloatsToRef(at[0] * mountSide, at[1], at[2], v.mesh.getWorldMatrix(), _mtP);
+  const m = _mtP.clone();
+  const { o, d, tmin } = aimRay();
+  const near = tmin + (rideFp ? 1 : specOf(v).hd);
+  // (past where they can turn to: straight out along the edge of it)
+  const off = offNose(d);
+  let dir, hit;
+  if (Math.abs(off) > GUN_ARC) {
+    const h = v.heading + Math.sign(off) * GUN_ARC, l = Math.hypot(d.x, d.z);
+    dir = spreadDir(new V3(Math.sin(h) * l, d.y, Math.cos(h) * l), g.spread);
+    hit = raycast(m, dir, 0.02, g.range).hit;
+  } else {
+    const pd = spreadDir(mountedHelp(o, d) || d, g.spread);
+    const aim = raycast(o, pd, near, g.range);
+    dir = o.add(pd.scale(aim.t)).subtractInPlace(m);
+    const dist = dir.length();
+    if (dist < 0.5) return;
+    dir.scaleInPlace(1 / dist);
+    // (aimed at something nearer than the muzzles: it goes straight ahead)
+    if (offNose(dir) > 1.4 || offNose(dir) < -1.4) return;
+    hit = aim.hit;
+    const block = raycast(m, dir, 0.02, dist - 0.25);
+    if (block.hit) hit = block.hit;
+  }
+  volley.kind = null;
+  shake = Math.max(shake, 0.07);
+  if (hit) shotHit(hit, dir, g);
   showVolley();
 }
 // How wide a shot can go just now (radians): the sights, your feet, the spray.
@@ -9006,6 +9373,10 @@ function updateSound(dt) {
     party: home || realm ? null : partyAudio(),
     club: home && home.club ? clubAudio() : home || realm ? null : scarletAudio(),
     busk: home || realm ? null : scarletBusk(),
+    heli: (() => {
+      const h = !home && !realm && heliSource();
+      return h ? { dist: h.dist, pan: panOf(h.x, h.z) } : null;
+    })(),
     siren: (() => {
       const sr = !home && !realm && sirenSource();
       return sr
@@ -9093,7 +9464,10 @@ function updateHud(dt) {
   const play = locked() && !vehicle && !playerDead,
     armed = play && weapon === "gun",
     sc = armed && scoped() && ads > 0.85;
-  crossEl.style.display = play && weapon !== "gun" ? "block" : "none";
+  const onGuns = !!mounted() && locked() && !playerDead;
+  crossEl.style.display = onGuns || (play && weapon !== "gun") ? "block" : "none";
+  // (faint: further round than the guns can turn)
+  crossEl.style.opacity = onGuns && Math.abs(angDiff(yaw, vehicle.heading)) > GUN_ARC ? "0.3" : "1";
   if (scopeEl.classList.contains("on") !== sc) scopeEl.classList.toggle("on", sc);
   // the gun's own: opened out to where its shots can go; down the sights, the
   // sights are what you aim with
@@ -9392,6 +9766,14 @@ function drawMinimap() {
     mctx.arc(dx, dz, r, 0, Math.PI * 2);
     mctx.fill();
   };
+  // the dragon, waiting for you
+  {
+    const d = dragonAway();
+    if (d) {
+      dot(d.x, d.z, 6, "#1a0f08");
+      dot(d.x, d.z, 4.6, "#ff8a2a");
+    }
+  }
   // the police: red / blue, flashing
   if (!realm && wanted.stars) {
     const b = policeBlink();
@@ -9734,6 +10116,15 @@ const MAP_PLACES = [
     desc,
   }));
 MAP_PLACES.push({
+  key: "garage",
+  cat: "place",
+  icon: "car",
+  x: GARAGE.door.x,
+  z: GARAGE.door.z,
+  name: "The garage",
+  desc: "The Nightjar and the Wraith: armed, and always here",
+});
+MAP_PLACES.push({
   key: "airport",
   cat: "travel",
   icon: "plane",
@@ -9847,16 +10238,24 @@ window.__city = {
   edges,
   shadowState,
   cycleShadows,
+  cyclePost,
+  postState,
   // (for tests: the guns)
   pickGun,
   trigger: (fire, aim) => ((firing = fire), (aiming = aim)),
   hurt: hurtPlayer,
+  police: policeTest,
+  wanted,
+  crime,
   get gunState() {
     return { gunId, ammo: ammo[gunId], reloadT, ads, yaw, pitch, spread: aimSpread(), fp: fpWas, fov: camera.fov, marked: volley.kind };
   },
   get vehicle() {
     return vehicle; // (what you're riding: for tests)
   },
+  fireState, // (for tests: what's burning)
+  breathOn,
+  dragonJump: (to) => setRealm(to),
   // (for tests: wall climbing)
   keys,
   setWeapon,
@@ -10256,6 +10655,7 @@ function setRealm(to) {
   sleepCity(false);
   if (to) sleepCity(true, to === "isle" ? ISLE : HIM);
   realm = to;
+  dragonRealm(to); // (it comes along if you're on it)
   REALM.on = !!to;
   REALM.w = to;
   himMap = to === "him" ? himMapData() : to === "isle" ? isleMapData() : null;
@@ -10421,7 +10821,7 @@ function throughMist(entering, side, s) {
   }
   // a plane comes out high enough to clear whatever's ahead
   let dy = 0;
-  if (v.kind === "plane" && !v.onGround) {
+  if ((v.kind === "plane" && !v.onGround) || v.kind === "dragon") {
     const h = v.heading,
       r = entering ? "isle" : false;
     let top = -1e9;
@@ -10437,15 +10837,16 @@ function throughMist(entering, side, s) {
     q.y += dy;
     q.z += dz;
   }
+  if (v.kind === "dragon") v.info = shiftDragon(dx, dy, dz);
 }
 function updateIsleCrossing(cloudK) {
   // the mist: how deep in it you are (and inside a cloud bank, out in the isles)
   // — and the cloud on the pass to the Himalayas, whichever end of it you're at
   const passMist =
-    home || realm === "isle" || (vehicle && vehicle.kind === "plane")
+    home || realm === "isle" || (vehicle && (vehicle.kind === "plane" || vehicle.kind === "dragon"))
       ? 0
       : himPassMist(pos.x, pos.z, realm === "him");
-  const crossing = !!vehicle && (vehicle.kind === "boat" || vehicle.kind === "plane");
+  const crossing = !!vehicle && (vehicle.kind === "boat" || vehicle.kind === "plane" || vehicle.kind === "dragon");
   const onTrainNow = !!vehicle && vehicle.kind === "train";
   const past = (crossing || onTrainNow) && !home && realm !== "him" ? mistPast(pos.x, pos.z) : null;
   let side = null,
@@ -10479,7 +10880,7 @@ async function isleSwitch(entering, side) {
   const deep = mistPast(pos.x, pos.z)[side];
   const ok = await realmJump(entering ? "isle" : false, entering ? "through the sea mist" : "out of the mist, homeward", () => {
     // (still in the boat or plane, and still in the mist: through it)
-    if (vehicle && (vehicle.kind === "boat" || vehicle.kind === "plane"))
+    if (vehicle && (vehicle.kind === "boat" || vehicle.kind === "plane" || vehicle.kind === "dragon"))
       throughMist(entering, side, clamp(deep, MIST_CROSS, 250)); // (capped: a long frame mustn't throw you far out of it)
   });
   if (!ok) {
@@ -10521,10 +10922,19 @@ const hurtEl = document.createElement("div");
 hurtEl.style.cssText =
   "position:fixed;inset:0;pointer-events:none;z-index:14;opacity:0;background:radial-gradient(ellipse at center,rgba(150,0,0,0) 45%,rgba(170,0,0,.85) 100%)";
 document.body.appendChild(hurtEl);
+let armourRing = 0;
 let hpShown = -1,
   hurtShown = -1;
 function hurtPlayer(n, fx = 0, fz = 0) {
   if (playerDead || home || homeBusy || (vehicle && vehicle.kind === "train")) return;
+  if (vehicle && specOf(vehicle)?.armoured) {
+    // (behind the Nightjar's armour: it only rings)
+    if (performance.now() > armourRing) {
+      armourRing = performance.now() + 140;
+      sfx.armourHit();
+    }
+    return;
+  }
   if (vehicle) n *= 0.5;
   playerHP -= n;
   hurtAt = performance.now();
@@ -10912,7 +11322,7 @@ engine.runRenderLoop(() => {
     !homeBusy &&
     !playerDead &&
     realm !== "isle" &&
-    !(vehicle && (vehicleIsBoat() || vehicle.kind === "plane"))
+    !(vehicle && (vehicleIsBoat() || vehicle.kind === "plane" || vehicle.kind === "dragon"))
   ) {
     const t = himTrigger(pos.x, pos.z, realm);
     if (t) himalayaTransition(t === "enter");
@@ -10971,6 +11381,7 @@ engine.runRenderLoop(() => {
     gripBars(!!rideFp); // (seen from the seat: the rig's own arms are what show)
     syncHero(dt); // (riding a bike / boat)
   }
+  updateGarage(dt, pos, vehicle, loose); // (the Nightjar and the Wraith back in their bays, once left)
   if (home && home.academy) academy.update(dt); // (its flames, people, puzzles)
   if (home && home.sewer) updateSewers(dt, pos, panOf); // (the water flowing, the dust in the light, the rats)
   if (home && home.club) {
@@ -11051,6 +11462,11 @@ engine.runRenderLoop(() => {
       b.textContent = said.name.toUpperCase();
       toast(b.outerHTML + small.outerHTML, 3600);
     }
+  }
+  if (realm !== "isle") updateDragons(dt, camera, true); // (the one that came with you)
+  if (!home) {
+    updateBurning(dt);
+    updateFire(dt, camera.position, state.night ? 0.35 : 1);
   }
   updateEffects(dt);
   updateHud(dt);

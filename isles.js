@@ -1152,6 +1152,7 @@ function groundBox(u, v, yaw, hw, hd) {
   }
   return { lo, hi };
 }
+const burnHouses = [];
 function longhouse(B, h, big = false) {
   const { u, v, yaw, len, wid } = h;
   const [x, z] = toW(u, v);
@@ -1159,6 +1160,7 @@ function longhouse(B, h, big = false) {
   const y = g.hi + 0.25;
   const wallH = big ? 4.2 : 3.0,
     rise = wid * (big ? 0.62 : 0.68);
+  burnHouses.push({ x, z, yaw, hw: wid / 2, hd: len / 2, y0: y - 0.1 });
   // a stone footing down into the slope
   box(B.stone, wid + 0.6, y - g.lo + 1.2, len + 0.6, x, g.lo - 1.0, z, yaw, 2);
   // walls: upright planks
@@ -2025,6 +2027,38 @@ function vegSet(c, lvl) {
   for (const [kind, buf] of [["pine", t.pines[lvl]], ["birch", t.birches[lvl]]])
     if (buf.length) out.push(vegMesh(layer[kind + VEG_SHAPE[lvl]], buf, `isle${kind}${lvl}_${c.ci}_${c.cj}`, t.box));
   return out;
+}
+// For fire.js: take the tree at world (x, z) out of the forest, at every level
+// of detail. -> { kind, m: its matrix } or null
+export function takeTree(x, z) {
+  const c = chunks.find((q) => q.trees && x >= ISLE.x + q.u0 - 1 && x <= ISLE.x + q.u0 + CH + 1 && z >= ISLE.z + q.v0 - 1 && z <= ISLE.z + q.v0 + CH + 1 && treeIn(q.trees, x, z));
+  if (!c) return null;
+  const t = c.trees, got = treeIn(t, x, z);
+  const cut = (buf, mesh) => {
+    for (let i = 0; i < buf.length; i += 16)
+      if (Math.abs(buf[i + 12] - x) < 0.02 && Math.abs(buf[i + 14] - z) < 0.02) {
+        buf.fill(0, i, i + 15);
+        if (mesh) scene.getEngine().updateDynamicVertexBuffer(mesh._thinInstanceDataStorage.matrixBuffer.getBuffer(), new Float32Array(16), i * 4, 64);
+      }
+  };
+  for (const set of t.lod) if (set) for (const m of set) cut(m._thinInstanceDataStorage.matrixData, m);
+  cut(t.pines[0], null); // (the near set, if it isn't made yet)
+  cut(t.birches[0], null);
+  return got;
+}
+function treeIn(t, x, z) {
+  for (const [kind, buf] of [["pine", t.pines[0]], ["birch", t.birches[0]]])
+    for (let i = 0; i < buf.length; i += 16)
+      if (Math.abs(buf[i + 12] - x) < 0.02 && Math.abs(buf[i + 14] - z) < 0.02) return { kind, m: buf.slice(i, i + 16) };
+  return null;
+}
+// ... every longhouse: { x, z, yaw, hw, hd, y0 }
+export function isleHouses() {
+  return burnHouses.map((h) => ({ ...h }));
+}
+export const villageMeshes = () => (root ? root.getChildMeshes(true).filter((m) => m.name.startsWith("isleVil_")) : []);
+export function chimneysOut(inside) {
+  for (let i = chimneys.length - 1; i >= 0; i--) if (inside(chimneys[i].x, chimneys[i].z)) chimneys.splice(i, 1);
 }
 const VEG_FAR = 5000; // (no trees past here: the haze has them by then)
 // (from updateChunks, once the chunk's terrain level is picked: d = the

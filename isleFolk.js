@@ -308,12 +308,60 @@ let scareAt = null;
 export function folkScare(x, z, r) {
   scareAt = { x, z, r };
 }
+// dragon fire at world (x, z): the villagers within r catch light. They run,
+// then fall, burnt; a good while later someone takes their place. -> those
+// who've just caught, as things to hang flames on ({ x, y, z, down })
+export function folkBurn(x, z, r) {
+  const out = [];
+  for (const town of towns)
+    if (town.on)
+      for (const p of town.folk) {
+        if (p.burnT > 0 || p.deadT > 0 || Math.hypot(ISLE.x + p.u - x, ISLE.z + p.v - z) > r) continue;
+        p.burnT = 2.4 + Math.random() * 1.6;
+        p.state = "flee";
+        p.timer = 99;
+        p.from = { x, z };
+        out.push({ get x() { return ISLE.x + p.u; }, get y() { return yAt(p.u, p.v); }, get z() { return ISLE.z + p.v; }, get down() { return p.deadT > 0; } });
+      }
+  return out;
+}
+const CHAR = new BABYLON.Color4(0.055, 0.048, 0.044, 1);
+function burnt(p, dt) {
+  const r = p.root;
+  if (p.burnT > 0) {
+    if ((p.burnT -= dt) > 0) {
+      p.head += Math.sin(p.burnT * 9) * dt * 3; // (this way and that)
+      return false;
+    }
+    p.deadT = 45;
+    if (p.model) undress(p);
+    p.cols = p.parts.map((m) => m.instancedBuffers.color);
+    for (const m of p.parts) m.instancedBuffers.color = CHAR;
+  }
+  if ((p.deadT -= dt) > 0) {
+    r.rotation.x += (-Math.PI / 2 - r.rotation.x) * Math.min(1, dt * 7);
+    r.position.set(ISLE.x + p.u, yAt(p.u, p.v) + 0.14, ISLE.z + p.v);
+    for (const q of p.arms) q.rotation.x += (-0.5 - q.rotation.x) * Math.min(1, dt * 6);
+    for (const q of p.hips) q.rotation.x += (0.15 - q.rotation.x) * Math.min(1, dt * 6);
+    return true;
+  }
+  r.rotation.x = 0;
+  p.parts.forEach((m, i) => (m.instancedBuffers.color = p.cols[i]));
+  const at = p.post || p.town.t.plaza;
+  p.u = at.u;
+  p.v = at.v;
+  p.state = "idle";
+  p.timer = 2;
+  p.route.length = 0;
+  return false;
+}
 function step(p, dt, pl, t0) {
+  if ((p.burnT > 0 || p.deadT > 0) && burnt(p, dt)) return;
   const t = p.town.t;
   const wx = ISLE.x + p.u,
     wz = ISLE.z + p.v;
   const dpl = pl ? Math.hypot(pl.x - wx, pl.z - wz) : 1e9;
-  if (scareAt && Math.hypot(scareAt.x - wx, scareAt.z - wz) < scareAt.r) {
+  if (scareAt && Math.hypot(scareAt.x - wx, scareAt.z - wz) < scareAt.r && !(p.burnT > 0)) {
     p.state = "flee";
     p.timer = rr(4, 7);
     p.from = { x: scareAt.x, z: scareAt.z };
@@ -571,7 +619,7 @@ function chooseModels(cam, fwd) {
   for (const town of towns)
     for (const p of town.folk) {
       let d = Infinity;
-      if (town.on) {
+      if (town.on && !(p.deadT > 0)) {
         const at = p.root.position;
         d = Math.hypot(at.x - cam.x, at.y - cam.y, at.z - cam.z);
         if (d > (p.model ? DRESS.near + 4 : DRESS.near)) d = Infinity;

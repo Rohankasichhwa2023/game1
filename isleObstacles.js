@@ -45,6 +45,24 @@ export function setObstacles(rows, box) {
   return n;
 }
 export const obstacleCount = () => n;
+// The trees (not the boulders, as wide at the crown as at the foot) with their
+// trunk within r of (x, z): their numbers. For fire.js.
+export function treesNear(x, z, r) {
+  const out = [];
+  if (!n) return out;
+  const a0 = Math.max(0, Math.floor((x - r - gx0) / CS)), a1 = Math.min(GW - 1, Math.floor((x + r - gx0) / CS));
+  const b0 = Math.max(0, Math.floor((z - r - gz0) / CS)), b1 = Math.min(GW - 1, Math.floor((z + r - gz0) / CS));
+  for (let b = b0; b <= b1; b++)
+    for (let a = a0; a <= a1; a++)
+      for (let k = start[b * GW + a], e = start[b * GW + a + 1]; k < e; k++) {
+        const i = items[k];
+        if (RC[i] > RT[i] && Math.hypot(X[i] - x, Z[i] - z) < r && !out.includes(i)) out.push(i);
+      }
+  return out;
+}
+export const treeAt = (i) => ({ x: X[i], z: Z[i], y0: Y0[i], y1: Y1[i], r: RC[i] });
+// its leaves are gone: only the trunk is in the way now
+export function bareObstacle(i) { RC[i] = RT[i]; }
 
 // Push circle c ({x, z}, radius r) out of every obstacle it overlaps whose
 // height span meets [yLo, yHi]. crown: use the crowns (the dragon), else the

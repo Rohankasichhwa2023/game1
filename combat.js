@@ -9,7 +9,7 @@
 //
 // A VIP (someone you're protecting) can be set: gunmen then sometimes aim at
 // them instead of you.
-import { terrainH, seaAt, query, pointIn } from "./engine.js";
+import { terrainH, seaAt, onBridge, query, pointIn } from "./engine.js";
 import { specOf } from "./vehicles.js";
 import { spawnGoon, removeGoon, knockDown } from "./people.js";
 
@@ -45,7 +45,7 @@ let vip = null;              // { p, hp, max }
 // ---------------------------------------------------------------- spawning
 // nearest free spot to (x, z) (not inside a house / crate, not in the sea)
 export function blocked(x, z, y) {
-  if (seaAt(x, z)) return true;
+  if (seaAt(x, z) && !onBridge(x, z)) return true;
   for (const s of query(x - 0.4, x + 0.4, z - 0.4, z + 0.4)) {
     if (s.vehicle || s.off || s.maxY <= y + 0.45 || s.minY >= y + 1.7) continue;
     if (pointIn(s, x, y + 0.9, z, 0.35)) return true;

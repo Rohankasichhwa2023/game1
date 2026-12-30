@@ -30,6 +30,14 @@ const RR = (a, b) => a + (b - a) * R();
 // A flat bit of building front, on a road near the plaza, with nothing standing
 // before it. busy(x, z): something else is already there.
 export function placeClub(busy) {
+  const at = findFront(busy);
+  if (!at) return false;
+  Object.assign(CLUB, at);
+  buildFront();
+  return true;
+}
+// { fx, fz, y, ry, door, out }, or null
+export function findFront(busy) {
   const T = landmarks.times || { x: 0, z: 0 }, cands = [];
   for (const e of edges) {
     if (e.len < 40) continue;
@@ -63,15 +71,13 @@ export function placeClub(busy) {
           }
         if (!clear) continue;
         const ry = Math.atan2(ox, oz);
-        Object.assign(CLUB, {
+        return {
           fx: f.x, fz: f.z, y, ry,
           door: { x: f.x + ox * 0.9, z: f.z + oz * 0.9 },
           out: { x: f.x + ox * 2, y, z: f.z + oz * 2, yaw: ry },
-        });
-        buildFront();
-        return true;
+        };
       }
-  return false;
+  return null;
 }
 let front = null;
 const frontMats = [];
@@ -501,6 +507,11 @@ const TROU = ["#17181c", "#20283a", "#2a2622", "#101014"], SKINS = ["#e0b08c", "
 const f3 = (h, k = 1) => { const c = hex(h); return [c.r * k, c.g * k, c.b * k]; };
 // (the nearer the ring, the more of its light they catch)
 export function folkLook4(sh, tr, sk, ha, k = 1) { return packLook([...f3(sh, k), ...f3(tr, k), ...f3(sk, k), ...f3(ha, k)]); }
+// somebody to stand there, dressed at random (R: random numbers)
+export function anyone(R, x, y, z, k) {
+  const pk = (a) => a[Math.floor(R() * a.length)];
+  return { x, y, z, ry: Math.atan2(-x, -z) + (R() - 0.5) * 0.24, kind: Math.floor(R() * FOLK_KINDS), look: folkLook4(pk(CLOTHES), pk(TROU), pk(SKINS), pk(HAIRS), k), ph: R() * 6.28, sp: 0.8 + 0.45 * R(), way: R(), s: 0.94 + 0.11 * R(), up: 0 };
+}
 function makeCrowd() {
   const list = [], put = (x, y, z, k) => {
     if (LITE && R() < 0.55) return;
@@ -528,15 +539,12 @@ export function drawFolk(kind, look, x, y, z, ry, o, s = 1, near = true, rx = 0,
   M.copyToArray(folkAt.m, at);
 }
 const po = {};
-export const cheer = (k) => { if (hall) hall.hype = Math.min(1, Math.max(hall.hype, k)); };
-// focus: where they're looking (the fight), local; cx, cz: the camera, local
-export function updateHall(dt, focus, cx, cz) {
-  if (!hall) return;
-  const h = hall, t = (h.t += dt);
-  h.hype = Math.max(0, h.hype - dt * 0.32);
-  for (const p of h.crowd) {
+// The people watching, each frame. skip(p): not drawn (in the camera's way).
+export function poseCrowd(dt, list, hype, t, focus, cx, cz, skip) {
+  for (const p of list) {
+    if (skip && skip(p)) continue;
     // how wild this one is just now: some always are, all of them after a big one
-    const want = clamp((h.hype * 1.5 - p.way * 0.8) * 1.4, 0, 1);
+    const want = clamp((hype * 1.5 - p.way * 0.8) * 1.4, 0, 1);
     p.up += (want - p.up) * Math.min(1, dt * (want > p.up ? 7 : 2.2));
     const b = Math.sin(t * 2.1 * p.sp + p.ph), j = Math.abs(Math.sin(t * 6.4 * p.sp + p.ph)), u = p.up, w = p.way;
     po.legL = 0.05 * b; po.legR = -0.05 * b;
@@ -551,6 +559,14 @@ export function updateHall(dt, focus, cx, cz) {
     const near = (p.x - cx) ** 2 + (p.z - cz) ** 2 < (LITE ? 16 : 42);
     drawFolk(p.kind, p.look, p.x, p.y + 0.13 * j * u, p.z, p.ry + 0.05 * b, po, p.s, near);
   }
+}
+export const cheer = (k) => { if (hall) hall.hype = Math.min(1, Math.max(hall.hype, k)); };
+// focus: where they're looking (the fight), local; cx, cz: the camera, local
+export function updateHall(dt, focus, cx, cz) {
+  if (!hall) return;
+  const h = hall, t = (h.t += dt);
+  h.hype = Math.max(0, h.hype - dt * 0.32);
+  poseCrowd(dt, h.crowd, h.hype, t, focus, cx, cz);
   for (const f of h.flashes) {
     f.t -= dt;
     if (f.t > 0) f.p.visibility = f.t / 0.12;

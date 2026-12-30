@@ -176,9 +176,9 @@ import { buildBridges, seaAt, deckAt, landSdf, onBridge } from "./water.js";
 import { buildUnderwater, updateUnderwater, underwaterNow, seabedH, waterDepth, wetAt, breathe, SURF_Y } from "./underwater.js";
 import { setUnderSky } from "./waterMat.js";
 import {
-  initBoxing, boxingClub, boxingFrame, boxingDoorPrompt, boxingDoor, enterBoxing, leaveBoxing, boxingPrompt, boxingInteract,
-  boxLive, boxKey, boxButtons, stepBoxing, updateBoxing, boxingAudio, boxingCrowd, boxTimeScale, boxPlayer, boxFist, boxCamera, boxMode, boxTest,
-} from "./boxing.js";
+  initRings, rings, ringAt, boxingFrame, boxingDoorPrompt, boxingDoor, enterRing, leaveRing, boxingPrompt, boxingInteract,
+  boxLive, boxKey, boxButtons, stepBoxing, updateBoxing, boxingAudio, boxingCrowd, boxTimeScale, boxPlayer, boxFist, boxCamera, boxMode, boxTest, pitTest,
+} from "./rings.js";
 import { planSewers, buildSewers, setSewerShown, setSewerSky, updateSewers, sewerFloor, sewerHere, manholeNear, ladderNear, sewerDebug, sewerPoint, sewerChamber, sewerSound, shafts as sewerShafts } from "./sewers.js";
 import { buildSeaLife, updateSeaLife } from "./sealife.js";
 import {
@@ -849,9 +849,9 @@ initScarlet({
   camDir: () => ({ x: Math.sin(yaw), z: Math.cos(yaw) }),
   toast: (html, ms) => toast(html, ms),
 });
-// Midtown's boxing club (boxing.js)
+// Midtown's boxing club (boxing.js) and the illegal fights (pit.js), by way of rings.js
 let bagHit = { id: null, u: 0, n: 0, h: 0, heavy: false };
-initBoxing(
+initRings(
   {
     get pos() {
       return pos;
@@ -865,6 +865,7 @@ initBoxing(
     night: () => !!state.night,
     toast: (html, ms) => toast(html, ms),
     addCash: (n) => addCash(n),
+    cash: () => getCash(),
     sfx,
     shake: (k) => (shake = Math.max(shake, k)),
     palms: () => (hero ? [hero.palmL, hero.palmR] : null),
@@ -9574,7 +9575,7 @@ function updateHud(dt) {
         : home.club
         ? `${home.label} · Scarlet Row`
         : home.boxing
-        ? "Iron Corner · Midtown"
+        ? ringAt().loc
         : `${home.typeLabel || home.label} · No. ${home.no}`
     : "";
   for (const e of enterables) {
@@ -9973,10 +9974,10 @@ function drawMinimap() {
     }
   // Scarlet Row's open doors (at night), and Roxy when she has work
   if (!realm) {
-    const bx = boxingClub().door;
-    if (bx) {
+    for (const { door: bx, dark } of rings) {
+      if (!bx) continue;
       dot(bx.x, bx.z, 4.6, "#140a0a");
-      dot(bx.x, bx.z, 3.4, "#ff3b2f");
+      dot(bx.x, bx.z, 3.4, dark ? "#ff8b2a" : "#ff3b2f");
     }
     for (const m of scarletMarkers()) {
       dot(m.x, m.z, 4.2, "#140a1e");
@@ -10342,8 +10343,10 @@ for (let i = 0; i + 1 < MOORINGS.length; i += 2) {
     desc: "Motorboats",
   });
 }
-if (boxingClub().door)
-  MAP_PLACES.push({ key: "boxing", cat: "building", icon: "glove", x: boxingClub().door.x, z: boxingClub().door.z, name: "Iron Corner Boxing Club", desc: "Fight your way up the ladder · cash purses · always open" });
+if (rings[1].door)
+  MAP_PLACES.push({ key: "pit", cat: "building", icon: "glove", x: rings[1].door.x, z: rings[1].door.z, name: "Cellar Nine", desc: "Illegal fights · no rules · bet on yourself" });
+if (rings[0].door)
+  MAP_PLACES.push({ key: "boxing", cat: "building", icon: "glove", x: rings[0].door.x, z: rings[0].door.z, name: "Iron Corner Boxing Club", desc: "Fight your way up the ladder · cash purses · always open" });
 // Scarlet Row: the street, and each of its doors (they open at night)
 {
   const vs = scarletVenues();
@@ -10413,6 +10416,7 @@ function toggleBigMap(force) {
 // ?night=1  ?time=<hours>  ?ride=car|bike  ?b=<enterable>&f=<floor>  ?jump=1  ?at=x,z,yaw  ?pitch= ?dist=
 window.__city = {
   boxing: boxTest,
+  pit: pitTest,
   plaza: landmarks.times,
   pos,
   enterables,
@@ -10621,7 +10625,7 @@ function clubTransition(entering, v) {
 
 // The Iron Corner (boxing.js): the same again, open all hours. Fists only.
 let boxWeapon = null;
-function boxingTransition(entering) {
+function boxingTransition(entering, ring) {
   if (homeBusy) return;
   homeBusy = true;
   sfx.door();
@@ -10630,8 +10634,8 @@ function boxingTransition(entering) {
   aiming = false;
   fadeEl.classList.add("on");
   setTimeout(() => {
-    const at = entering ? enterBoxing() : leaveBoxing(), d = boxingClub().door;
-    home = entering ? { boxing: true, label: "Iron Corner", tx: d.x, tz: d.z } : null;
+    const at = entering ? enterRing(ring) : leaveRing(), d = entering && ring.door;
+    home = entering ? { boxing: true, label: ring.name, tx: d.x, tz: d.z } : null;
     if (entering) {
       boxWeapon = weapon;
       setWeapon("fists");
@@ -10642,7 +10646,7 @@ function boxingTransition(entering) {
     yaw = facing = at.yaw;
     camera.position.set(pos.x, pos.y + 1.8, pos.z);
     updateCamera(1);
-    if (entering) toast("IRON CORNER<small>The ring is straight ahead: up the steps to fight whoever's next</small>", 3400);
+    if (entering) toast(ring.hello, 3400);
     requestAnimationFrame(() =>
       requestAnimationFrame(() => {
         fadeEl.classList.remove("on");
@@ -10664,6 +10668,12 @@ function boxingLight() {
   hemi.intensity = 1.02;
   hemi.diffuse = new C3(1, 0.96, 0.88);
   hemi.groundColor = new C3(0.3, 0.29, 0.34);
+  if (ringAt().dark) {
+    // (the cellar: one lamp, and the fires)
+    hemi.intensity = 0.95;
+    hemi.diffuse = new C3(1, 0.86, 0.66);
+    hemi.groundColor = new C3(0.34, 0.2, 0.17);
+  }
   sun.intensity = 0.04;
   glow.isEnabled = false; // (it shows through people: the neon's haze is painted on)
 }
@@ -10694,7 +10704,7 @@ function ringPlayer(dt) {
   player.position.set(p.x, p.y, p.z);
   player.rotation.set(p.lean, facing, p.roll);
   blob.setEnabled(true);
-  blob.position.set(p.x, p.y + 0.02, p.z);
+  blob.position.set(p.x, (p.ground ?? p.y) + 0.02, p.z);
   blob.scaling.set(1, 1, 1);
 }
 
@@ -11558,7 +11568,7 @@ engine.runRenderLoop(() => {
           else if (sd.why) toast(sd.why, 2600);
         } else if (boxingDoor(pos)) {
           const bd = boxingDoor(pos);
-          if (bd.go) boxingTransition(true);
+          if (bd.go) boxingTransition(true, bd.ring);
           else toast(bd.why, 2600);
         } else {
           const h = nearestHome(pos.x, pos.z, pos.y);

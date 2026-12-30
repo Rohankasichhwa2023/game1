@@ -18,6 +18,7 @@ const bump = (x, at, w) => Math.exp(-(((x - at) / w) ** 2));
 
 // ---------------------------------------------------------------- the model
 const KEEP = 0, OWNSKIN = 1, SKIN = 2, TRUNKS = 3, STRIPE = 4, BAND = 5, BOOT = 6, SOLE = 7, HAIR = 8, SCALP = 9, BEARD = 10, SOCK = 11, BODY = 12;
+const CHEST = 13, CHEST2 = 14, LEG = 15, LEG2 = 16; // (the trunk and the legs, bare or, for the fighters of pit.js, clothed)
 let kind = null, loading = null, tex = null, src = null, part = null, shade = null, out = null, W = 0, Hh = 0;
 // Resolves to the kind (crowd.js) or null: then the opponents are light figures.
 export function loadBoxer() {
@@ -115,6 +116,7 @@ function mapParts(k) {
         }
         if (r === OWNSKIN && !head && src[o * 4] < 95) r = SKIN; // (the vest painted on the model's own chest)
         if (r === OWNSKIN && !head) r = BODY;
+        if (!head && !arm) r = py >= waist ? (r === BODY ? CHEST2 : r === SKIN ? CHEST : r) : r === BODY ? LEG2 : r === SKIN ? LEG : r;
         part[o] = r || 255;
         shade[o] = clamp(Math.round(s * 128), 40, 170);
       }
@@ -164,12 +166,13 @@ function muscle(x, v, nz) {
 }
 
 const rgb = (h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
-// look: { skin, hair, bald, beard, trunks, trim, boots }
+// look: { skin, hair, bald, beard, trunks, trim, boots; top: a shirt's colour,
+// pants: long ones, stripe: with a stripe }
 // hurt: 0..1, how marked their face is; faceOnly: just the face again
 export const bruise = (look, k) => paintBoxer(look, k, true);
 export function paintBoxer(look, hurt = 0, faceOnly = false) {
   if (!kind) return;
-  const T = rgb(look.skin), A = rgb(look.trunks), B = rgb(look.trim), Bt = rgb(look.boots || "#e8e8ea"), Hr = rgb(look.hair || "#1b1512");
+  const T = rgb(look.skin), A = rgb(look.trunks), B = rgb(look.trim), Bt = rgb(look.boots || "#e8e8ea"), Hr = rgb(look.hair || "#1b1512"), Tp = rgb(look.top || "#ffffff");
   const S0 = [226, 172, 142]; // (the model's own skin)
   const fx0 = Math.floor(W * 0.667), fy0 = Math.floor(Hh * 0.8);
   for (let i = faceOnly ? fy0 * W : 0, o = i * 4; i < part.length; i++, o += 4) {
@@ -197,11 +200,19 @@ export function paintBoxer(look, hurt = 0, faceOnly = false) {
         }
         continue;
       case BODY: c = T; k = s * clamp(0.35 + (lum / 0.72) * 0.65, 0.5, 1.12); break; // (the picture's shading, not its pink)
+      case CHEST2: if (!look.top) { c = T; k = s * clamp(0.35 + (lum / 0.72) * 0.65, 0.5, 1.12); break; }
+      // falls through
+      case CHEST: c = look.top ? Tp : T; k = s * n; break;
+      case LEG2: if (!look.pants) { c = T; k = s * clamp(0.35 + (lum / 0.72) * 0.65, 0.5, 1.12); break; }
+      // falls through
+      case LEG: c = look.pants ? A : T; k = look.pants ? s * 0.97 : s * n; break;
       case SKIN: c = T; k = s * n; break;
       case TRUNKS: c = A; k = s * (0.8 + lum * 0.55); break;
-      case STRIPE: case BAND: c = B; k = 0.95 * s; break;
+      case STRIPE: if (look.pants && !look.stripe) { c = A; k = s * (0.8 + lum * 0.55); break; }
+      // falls through
+      case BAND: c = B; k = 0.95 * s; break;
       case BOOT: c = Bt; k = 0.75 + lum * 0.35; break;
-      case SOCK: c = [232, 232, 228]; k = 0.95; break;
+      case SOCK: c = look.pants ? A : [232, 232, 228]; k = 0.95; break;
       case SOLE: c = [34, 34, 38]; k = 1; break;
       case HAIR: c = Hr; k = 0.55 + lum * 1.1; if (look.bald) out[o + 3] = 0; break;
       case SCALP: c = look.bald ? T : Hr; k = look.bald ? 0.93 : 0.7 + lum * 0.7; break;
@@ -252,6 +263,51 @@ export function makeGlove(col, side, trim = "#f4f4f0") {
   return m;
 }
 
+// Tape round bare knuckles, for people who don't bother with gloves.
+// (round the wrist and the palm; the fist itself stays bare)
+let tapeMat = null;
+export function makeWrap(col) {
+  if (!tapeMat) {
+    tapeMat = new BABYLON.StandardMaterial("boxTape", scene);
+    tapeMat.specularColor = BABYLON.Color3.Black();
+    tapeMat.emissiveColor = new BABYLON.Color3(0.08, 0.08, 0.08);
+  }
+  const c = hex(col), ring = (y, x, z, h, k, tilt) => {
+    const m = MB.CreateCylinder("g", { diameter: 1, height: 1, tessellation: 14 }, scene);
+    m.scaling.set(x, h, z); m.position.y = y; m.rotation.x = tilt;
+    return paintVerts(m, c.scale(k));
+  };
+  const m = BABYLON.Mesh.MergeMeshes([
+    ring(0.045, 0.076, 0.082, 0.034, 0.9, 0.06), ring(0.018, 0.073, 0.08, 0.034, 1, -0.08), ring(-0.008, 0.07, 0.084, 0.032, 0.92, 0.1), // the wrist
+    ring(-0.055, 0.062, 0.1, 0.028, 1, -0.05), // across the palm
+  ], true, true);
+  m.name = "boxWrap";
+  m.material = tapeMat;
+  m.isPickable = false;
+  m.layerMask = INSIDE_MASK;
+  return m;
+}
+
+// ---- other people who fight (pit.js), as they come: the Mixamo people of the
+// street, in their own clothes. name: "npc1" ... Resolves to their kind, or null.
+const others = {};
+export function loadFighter(name) {
+  return (others[name] ??= (async () => {
+    try {
+      if (!(await loadFists()) || !scene.getEngine().getCaps().textureFloat) return null;
+      const res = await importGlb(`models/${name}.glb`, scene);
+      if (!res) return null;
+      const k = buildKind(scene, res, "pit_" + name), mat = k.mesh.material;
+      mat.emissiveColor = new BABYLON.Color3(0.16, 0.15, 0.14);
+      await mat.forceCompilationAsync(k.mesh, { useInstances: true });
+      return (others[name].kind = k);
+    } catch (e) {
+      console.warn(`Couldn't use ${name} as a fighter:`, e);
+      return null;
+    }
+  })());
+}
+
 // ---------------------------------------------------------------- one opponent
 // fightPose (fistClips.js) says what they're doing; place() puts them there.
 export function makeOpponent(look) {
@@ -261,17 +317,22 @@ export function makeOpponent(look) {
     headPivot: { rotation: { x: 0, y: 0, z: 0 } }, crouch: 0, bob: 0, posed: false, ax: [0, 0], az: [0, 0], look,
   };
   root.scaling.set(look.wide || 1, look.high || 1, look.wide || 1);
-  if (kind) {
+  const other = look.model && others[look.model] && others[look.model].kind;
+  if (other) p.model = other.wear(p);
+  if (p.model) p.model.copy.layerMask = INSIDE_MASK;
+  else if (kind) {
     paintBoxer(look);
     p.model = kind.wear(p);
   }
-  if (p.model) {
+  p.kind = p.model ? (other && p.model.kind === other ? other : kind) : null;
+  if (p.model && p.kind === kind) {
     const m = p.model;
     m.copy.layerMask = INSIDE_MASK;
     m.handL = new TN("boxerL", scene);
     m.handL.rotationQuaternion = new BABYLON.Quaternion();
     m.handL.parent = root;
-    p.gloves = [makeGlove(look.gloves || look.trunks, "L"), makeGlove(look.gloves || look.trunks, "R")];
+    const make = look.wraps ? makeWrap : makeGlove, col = look.wraps || look.gloves || look.trunks;
+    p.gloves = [make(col, "L"), make(col, "R")];
     p.gloves[0].parent = m.handL;
     p.gloves[1].parent = m.hand;
   }
@@ -282,17 +343,17 @@ export function drawOpponent(p, dt, y, lean, roll) {
   p.root.position.set(p.x, y, p.z);
   p.root.rotation.set(lean, p.heading, roll);
   if (!p.model) return false; // (a light figure: boxing.js draws it)
-  kind.pose(p.model, p, dt);
-  kind.upload();
+  p.kind.pose(p.model, p, dt);
+  p.kind.upload();
   return true;
 }
 export function dropOpponent(p) {
   if (p.gloves) for (const g of p.gloves) g.dispose();
   if (p.model) {
     const m = p.model;
-    m.handL.dispose();
+    if (m.handL) m.handL.dispose();
     m.handL = null;
-    kind.takeOff(m);
+    p.kind.takeOff(m);
     p.model = null;
   }
   p.root.dispose();

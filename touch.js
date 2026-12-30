@@ -213,6 +213,7 @@ function acts(m) {
   if (v) return { fire: null, alt: null, jump: ["Up", "Space"], tool: null };
   if (m.box) return m.box === "menu"
     ? { fire: null, alt: null, jump: null, tool: null }
+    : m.box === "pit" || m.box === "pitfury" ? { fire: ["Punch", "fire"], alt: ["Kick", "alt"], jump: ["Jump", "tap:Space"], tool: ["Dodge", "tap:KeyQ"] }
     : { fire: ["Punch", "fire"], alt: ["Guard", "alt"], jump: ["Slip", "tap:Space"], tool: ["Hook", "tap:KeyQ"] };
   if (m.swim === "dive") return { fire: ["Fast", "ShiftLeft"], alt: ["Down", "KeyC"], jump: ["Up", "Space"], tool: null };
   if (m.swim) return { fire: null, alt: null, jump: [m.swim === "deep" ? "Dive" : "Climb", "Space"], tool: null };
@@ -518,7 +519,7 @@ function actOf(id) {
   if (id === "use") return "use";
   const arrow = ARROWS.find((x) => "a" + x[0] === id);
   if (arrow) return arrow[2];
-  if (id === "gun") return mode().box === "power" ? "tap:KeyF" : mode().box ? "tap:KeyC" : "tap:KeyG";
+  if (id === "gun") return /power|pitfury/.test(mode().box) ? "tap:KeyF" : mode().box ? "tap:KeyC" : "tap:KeyG";
   const s = SMALL.find((x) => x[0] === id);
   if (s) return s[2];
   const a = acts(mode())[id];
@@ -613,8 +614,8 @@ function tick() {
   label("use", useWord(k) || (k === "KeyE" ? (m.veh ? "Exit" : "E") : k.replace(/^Key|^Digit/, "")));
   // the gun in your hand, and what's left in it (tap: the next gun)
   if (m.box) {
-    label("use", m.box !== "menu" ? "Upper" : "");
-    label("gun", m.box === "power" ? "POWER" : m.box === "fight" ? "Body" : "");
+    label("use", m.box === "menu" ? "" : m.box.startsWith("pit") ? "Throw" : "Upper");
+    label("gun", m.box === "pitfury" ? "FURY" : m.box === "pit" ? "Low" : m.box === "power" ? "POWER" : m.box === "fight" ? "Body" : "");
     return;
   }
   label("gun", m.gun && !m.veh && !m.swim && m.weapon === "gun" ? `${m.gun}\n${m.ammo}` : "");

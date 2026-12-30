@@ -692,6 +692,13 @@ export function countKnock() {
   tone({ f: 120, to: 60, peak: 0.45, attack: 0.002, decay: 0.12 });
   burst({ type: "lowpass", f: 900, peak: 0.35, attack: 0.001, decay: 0.06 });
 }
+// a crate coming apart
+export function smash() {
+  if (!live()) return;
+  for (const [f, p, at, d] of [[700, 0.75, 0, 0.1], [1700, 0.45, 0.015, 0.07], [1100, 0.4, 0.06, 0.08], [2300, 0.25, 0.11, 0.05], [900, 0.25, 0.19, 0.07], [1500, 0.16, 0.28, 0.05]])
+    burst({ type: "bandpass", f, q: 2.2, peak: p, attack: 0.001, decay: d, at });
+  tone({ f: 130, to: 55, peak: 0.45, attack: 0.002, decay: 0.16 });
+}
 // your own heart, when it's going badly; the crowd's stamp, stamp, clap
 export function heart() {
   if (!live()) return;
@@ -1332,7 +1339,7 @@ const hz = (m) => 440 * Math.pow(2, (m - 69) / 12);
 // Three styles (Scarlet Row's venues pick theirs): house (the clubs, the
 // rooftop parties), a swung jazz combo (the lounges) and a pop backing track
 // with its "vocal" line on a lead synth (the karaoke bar).
-const STYLE_BPM = { house: BPM, jazz: 116, pop: 100 };
+const STYLE_BPM = { house: BPM, jazz: 116, pop: 100, under: 142 };
 function makeMusic(style = "house") {
   const bus = gain(0),
     lp = filt("lowpass", 900, 0.8),
@@ -1370,6 +1377,7 @@ function hit(M, at, type, f, q, peak, a, d) {
 function musicStep(M, step, at) {
   if (M.style === "jazz") return jazzStep(M, step, at);
   if (M.style === "pop") return popStep(M, step, at);
+  if (M.style === "under") return underStep(M, step, at);
   const s = step % 16,
     bar = Math.floor(step / 16) % 4;
   const v = (node, peak, a, d) => voice(M, at, node, peak, a, d);
@@ -1401,6 +1409,33 @@ function musicStep(M, step, at) {
     const f = filt("lowpass", 2200, 1);
     for (const m of CHORDS[bar]) for (const det of [-7, 7]) osc("sawtooth", m + 12, at, 0.18, det).connect(f);
     v(f, 0.055, 0.004, 0.13);
+  }
+}
+// ---- under (the fights at Cellar Nine, pit.js): half time, a long sub bass
+// that slides, a hard snare on three, hats that stutter
+const U_BASS = [[29, 0, 0, 0, 0, 0, 29, 0, 0, 0, 32, 0, 0, 0, 0, 0], [29, 0, 0, 0, 0, 0, 0, 0, 0, 0, 27, 0, 27, 0, 24, 0]];
+function underStep(M, step, at) {
+  const s = step % 16, bar = Math.floor(step / 16) % 4, m = U_BASS[bar % 2][s];
+  if (m) {
+    const o = ctx.createOscillator(), f = filt("lowpass", 260, 1);
+    o.type = "triangle";
+    o.frequency.setValueAtTime(hz(m) * 2.6, at);
+    o.frequency.exponentialRampToValueAtTime(hz(m), at + 0.05);
+    o.connect(f);
+    voice(M, at, f, 0.85, 0.004, 0.55);
+    o.start(at);
+    o.stop(at + 0.65);
+  }
+  if (s === 8) {
+    hit(M, at, "bandpass", 1900, 0.8, 0.62, 0.001, 0.17);
+    hit(M, at, "highpass", 4200, 0.7, 0.2, 0.001, 0.09);
+  }
+  if (s % 2 === 0 || (bar === 3 && s > 11) || (bar === 1 && s === 7)) hit(M, at, "highpass", 8200, 0.7, s % 4 ? 0.1 : 0.06, 0.001, 0.03);
+  // two notes, over and over, like something's wrong
+  if (bar % 2 === 0 && (s === 0 || s === 3 || s === 6)) {
+    const o = osc("square", s === 3 ? 61 : 60, at, 0.2), f = filt("lowpass", 900, 3);
+    o.connect(f);
+    voice(M, at, f, 0.07, 0.004, 0.16);
   }
 }
 // ---- jazz: ii–V–I–VI, walking bass, ride and brushes, Rhodes comping and a

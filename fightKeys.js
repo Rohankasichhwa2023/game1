@@ -7,6 +7,10 @@ const LISTS = {
     ["left", "Jab, then cross"], ["KeyQ", "Hook"], ["KeyE", "Uppercut"], ["KeyC", "Body shot"],
     ["right", "Guard (hold)"], ["Space", "Slip a punch"], ["KeyF", "Power punch"], ["move", "Move"],
   ],
+  pit: [
+    ["left", "Punch · punch · punch"], ["right", "Kick (knee up close)"], ["KeyC", "Low kick, trips"], ["KeyE", "Grab and throw"],
+    ["Space", "Jump, then hit: flying kick"], ["KeyQ", "Dodge"], ["KeyR", "Block (or back off)"], ["KeyF", "Fury"], ["move", "Move"],
+  ],
   fists: [["left", "Punch / kick"], ["right", "Block (hold)"], ["KeyR", "Counter (tap)"], ["Space", "Dodge"], ["KeyQ", "Takedown"]],
   sword: [["left", "Slash"], ["right", "Block (hold)"], ["KeyR", "Counter (tap)"], ["Space", "Dodge"], ["KeyQ", "Takedown"]],
 };
@@ -41,11 +45,12 @@ html.touch #fightKeys{display:none}
   addEventListener("blur", () => { for (const k in rows) lit(k, false); });
 }
 
-// list: "ring" | "fists" | "sword" | null (put away); hot: the row to press now.
+// list: "ring" | "pit" | "fists" | "sword" | null (put away); hot: the row to press now.
 // Each of the two fights only ever puts away its own.
+const indoors = (l) => l === "ring" || l === "pit";
 export function fightKeys(list, hot = "", from = "street") {
   if (!list) {
-    if (id && (id === "ring") === (from === "ring")) { id = null; el.classList.remove("on"); }
+    if (id && indoors(id) === (from === "ring")) { id = null; el.classList.remove("on"); }
     return;
   }
   if (!el) make();
@@ -57,7 +62,7 @@ export function fightKeys(list, hot = "", from = "street") {
       r.innerHTML = `<span>${k === "left" || k === "right" ? mouse(k) : `<kbd>${CAP[k]}</kbd>`}</span>${what}`;
       el.appendChild(r);
     }
-    el.classList.toggle("ring", list === "ring");
+    el.classList.toggle("ring", indoors(list));
     el.classList.add("on");
   }
   if (hot !== hotNow) {

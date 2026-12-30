@@ -4636,7 +4636,17 @@ function syncHero(dt, snapAim = false) {
     s.trick || s.aim || dive > 0.15 || Math.max(stuntW.arms, stuntW.legs) > 0.3;
   s.blade = meleeBlade(); // (the sword: null unless it's in hand)
   s.fist = boxFist() || (s.blade ? null : meleeFist());
-  const balled = s.fist ? (s.fist.act ? 1 : s.fist.stance) : 0;
+  s.armsUp = !!(s.fist && s.fist.armsUp);
+  if (s.armsUp) {
+    // both gloves in the air, pumping
+    const t = performance.now() / 1000;
+    for (const [a, o] of [[armL, -1], [armR, 1]]) {
+      const b = Math.sin(t * 7 + o * 0.5);
+      a.sh.rotation.set(-2.75 + 0.12 * b, 0, o * 0.4);
+      a.el.rotation.set(-0.45 - 0.35 * b, 0, 0);
+    }
+  }
+  const balled = s.fist ? (s.fist.act || s.fist.gloved ? 1 : s.fist.stance) : 0;
   s.fistL = vehicle || (w && w.arm === armL) ? 1 : Math.max(balled, m.arms);
   s.fistR =
     vehicle || (w && w.arm === armR) || gun.isEnabled() || s.blade ? 1 : Math.max(balled, m.arms);
@@ -8756,6 +8766,8 @@ function ringCamera(dt) {
   yaw = ringYaw = Math.atan2(dx, dz);
   pitch = 0.12;
   camera.rotation.set(-Math.atan2(dy, Math.hypot(dx, dz)), yaw, 0);
+  // (leaning: by the up vector, which keepCameraLevel puts straight every frame)
+  camera.upVector.set(Math.cos(yaw) * Math.sin(c.roll), Math.cos(c.roll), -Math.sin(yaw) * Math.sin(c.roll));
   camBase.copyFrom(camera.position);
   return true;
 }

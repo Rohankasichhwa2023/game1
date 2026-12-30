@@ -22,9 +22,10 @@
 import { clamp, angDiff, LITE } from "./engine.js";
 import { RENDER_SHIFT } from "./interiors.js";
 import { fightPose, fistClip } from "./fistClips.js";
-import { loadBoxer, makeOpponent, drawOpponent, dropOpponent, makeGlove } from "./boxer.js";
+import { fightKeys } from "./fightKeys.js";
+import { loadBoxer, makeOpponent, drawOpponent, dropOpponent, makeGlove, bruise } from "./boxer.js";
 import {
-  CLUB, RING_Y, RING, DOOR, STEPS, placeClub, showFront, inHall, buildHall, dropHall, updateHall, drawFolk, drawBoard, drawLadder, cheer, folkLook4, hitBag, clearRopes,
+  CLUB, RING_Y, RING, DOOR, STEPS, placeClub, showFront, inHall, buildHall, dropHall, updateHall, drawFolk, drawBoard, drawLadder, cheer, folkLook4, hitBag, clearRopes, spray,
 } from "./boxingHall.js";
 
 const O = RENDER_SHIFT;
@@ -56,13 +57,13 @@ const LADDER = [
     look: { skin: "#e2b593", hair: "#3b3b40", bald: true, trunks: "#3a3f4a", trim: "#c0c6d0", gloves: "#5a2f1c", wide: 1.1, high: 1.0, beard: true } },
   { name: "Silas Quade", nick: "The Mirror", from: "the Heights", style: "counter", hp: 168, pow: 0.95, spd: 1.28, tell: 0.27, guard: 0.36, slip: 0.3, rest: [1.2, 2.1], combo: 2, purse: 1600, say: "He waits. Miss, and he won't.",
     look: { skin: "#b67c57", hair: "#14100e", trunks: "#5b2a86", trim: "#d8d8e4", gloves: "#5b2a86", wide: 0.99, high: 1.03 } },
-  { name: "Oren Strand", nick: "Anvil", from: "the Foundry", style: "slugger", hp: 190, pow: 1.08, spd: 1.12, tell: 0.33, guard: 0.32, slip: 0, rest: [1.1, 1.9], combo: 2, purse: 2200, say: "Forty-one fights. Nobody has heard the last bell.",
+  { name: "Oren Strand", nick: "Anvil", from: "the Foundry", style: "slugger", hp: 194, pow: 1.16, spd: 1.16, tell: 0.33, guard: 0.32, slip: 0, rest: [1.1, 1.9], combo: 2, purse: 2200, say: "Forty-one fights. Nobody has heard the last bell.",
     look: { skin: "#dba57f", hair: "#1b1512", bald: true, trunks: "#1f2f6b", trim: "#c4202a", gloves: "#c4202a", wide: 1.2, high: 1.07 } },
   { name: "Kit Moreno", nick: "Static", from: "Scarlet Row", style: "swarmer", hp: 164, pow: 0.64, spd: 1.46, tell: 0.21, guard: 0.35, slip: 0.22, rest: [1.1, 1.9], combo: 5, purse: 3000, say: "Hands so quick the bell's still ringing.",
     look: { skin: "#c48b63", hair: "#2b1a3a", trunks: "#ff3d9a", trim: "#19191d", gloves: "#ff3d9a", wide: 0.97, high: 0.98 } },
   { name: "Dante Crowe", nick: "The Surgeon", from: "Midtown", style: "boxer", hp: 180, pow: 0.78, spd: 1.42, tell: 0.21, guard: 0.45, slip: 0.25, rest: [1.4, 2.4], combo: 3, purse: 4200, say: "Finds the one spot. Goes back to it.",
     look: { skin: "#5d3a29", hair: "#0e0c0b", trunks: "#f2f2f2", trim: "#0f7f86", gloves: "#0f7f86", wide: 1.06, high: 1.04, beard: true } },
-  { name: "Ezekiel Stone", nick: "The Verdict", from: "the Iron Corner", style: "champion", hp: 196, pow: 0.86, spd: 1.48, tell: 0.18, guard: 0.5, slip: 0.28, rest: [1.5, 2.6], combo: 4, purse: 10000, rounds: 5, title: true, say: "The champion. Nine years. No one has gone the distance.",
+  { name: "Ezekiel Stone", nick: "The Verdict", from: "the Iron Corner", style: "champion", hp: 194, pow: 0.79, spd: 1.48, tell: 0.18, guard: 0.5, slip: 0.28, rest: [1.5, 2.6], combo: 4, purse: 10000, rounds: 5, title: true, say: "The champion. Nine years. No one has gone the distance.",
     look: { skin: "#7a4d35", hair: "#141010", trunks: "#0f0f12", trim: "#d9a836", gloves: "#101014", boots: "#d9a836", wide: 1.13, high: 1.06, beard: true } },
 ];
 // after the belt: challengers, each a bit more than the last
@@ -102,11 +103,14 @@ const PUNCH = {
   cross: { clip: "cross", rate: 1.85, dmg: 8.4, cost: 7.5, reach: 1.56, near: 1.24, chain: 0.58, react: "hitHead" },
   hook: { clip: "hook", rate: 1.75, dmg: 10.5, cost: 9.5, reach: 1.42, near: 1.13, chain: 0.52, react: "hitHead", heavy: true },
   upper: { clip: "uppercut", rate: 1.95, dmg: 13, cost: 12.5, reach: 1.38, near: 1.1, chain: 0.5, react: "hitHead", heavy: true },
+  // (the power punch: only with the power bar full. Slow to come, and it goes through a guard)
+  hay: { clip: "cross", rate: 1.45, dmg: 27, cost: 6, reach: 1.68, near: 1.24, chain: 0.95, react: "hitHead", heavy: true, hay: true },
   body: { clip: "hook", rate: 1.8, dmg: 7.5, cost: 8, reach: 1.44, near: 1.14, chain: 0.5, react: "hitBody", low: true, lean: 0.17 },
 };
 // how much of a punch's dmg counts, on you and on them (tuned with bots of three
 // skills playing the whole ladder), and what you get up with, time after time
-const TUNE = { you: 0.48, them: 0.62, rise: [0, 0.55, 0.42, 0.32, 0.24] };
+// you: how hard you're hit, them: how hard they are (up, down = harder)
+const TUNE = { you: 0.6, them: 0.56, tell: 0.9, rush: 0.7, rise: [0, 0.55, 0.42, 0.32, 0.24] };
 const STYLE = {
   slugger: { far: 1.42, press: 0.75, combos: [["cross"], ["hook"], ["jab", "cross"], ["hook", "upper"], ["body", "hook"]] },
   outboxer: { far: 1.75, press: 0.2, combos: [["jab"], ["jab", "jab"], ["jab", "cross"], ["jab", "jab", "cross"]] },
@@ -124,7 +128,7 @@ export const boxLive = () => !!B;
 // (the round itself: the main camera, crosshair and prompts stand aside from the card on)
 const boxer = (hp, pow, spd, x, z) => ({
   x, z, h: Math.atan2(-x, -z), vx: 0, vz: 0, hp, max: hp, st: 100, pow, spd, act: null, block: false, held: 0, lean: 0, roll: 0,
-  counterT: 0, hurtN: 0, tough: 0, downs: 0, roundDowns: 0, dealt: 0, landed: 0, thrown: 0, idle: Math.random(), openT: 0, hitAt: -9, step: 0,
+  counterT: 0, dazed: 0, rush: 0, hurtN: 0, tough: 0, downs: 0, roundDowns: 0, dealt: 0, landed: 0, thrown: 0, idle: Math.random(), openT: 0, hitAt: -9, step: 0,
 });
 
 export function initBoxing(hooks, busy) {
@@ -202,7 +206,7 @@ function showCard() {
 <div class="bxs"><label>Power</label>${bar(f.pow / 1.35)}<label>Speed</label>${bar((f.spd - 0.75) / 1)}<label>Defence</label>${bar((f.guard + f.slip) / 1)}<label>Chin</label>${bar((f.hp - 50) / 200)}</div>
 <div class="bxp">Purse <b>$${purse.toLocaleString()}</b></div>
 <div class="bxk"><span><kbd>E</kbd> Fight</span>${rec.next ? "<span><kbd>A</kbd><kbd>D</kbd> Pick another</span>" : ""}<span><kbd>Q</kbd> Not now</span></div>
-<div class="bxh"><b>Left click</b> jab, cross · <b>Q</b> hook · <b>E</b> uppercut · <b>C</b> body shot<br><b>Right click</b> guard · <b>Space</b> + a direction: slip it, then hit back</div>`;
+<div class="bxh"><b>Left click</b> jab, cross · <b>Q</b> hook · <b>E</b> uppercut · <b>C</b> body shot<br><b>Right click</b> guard · <b>Space</b> + a direction: slip it, then hit back · <b>F</b> power punch, when the purple bar is full</div>`;
   ui.card.classList.remove("low");
   ui.card.classList.add("on");
 }
@@ -213,7 +217,7 @@ function startBout() {
     i: sel, foe: f, state: "intro", t: 0, round: 1, rounds: f.rounds || 3, clock: 60, cards: [[0, 0], [0, 0], [0, 0]], slow: 0, slowK: 1, stop: 0,
     A: boxer(100, 1, 1, -1.9, -1.9), D: boxer(f.hp, f.pow, f.spd, 1.9, 1.9), p: boxTest.dry ? { root: null } : makeOpponent(f.look),
     ai: { cool: 1.2, plan: [], think: 0, side: 1, sideT: 0, guardT: 0, up: false, seen: null, reactT: 0, streak: 0, last: "" },
-    q: null, qT: 0, combo: 0, comboT: 0, ref: { x: 1.8, z: 0 }, orbit: 0, count: 0, mash: 0,
+    counters: 0, tape: [], tapeT: 0, kick: 0, tilt: 0, beat: 0, q: null, qT: 0, combo: 0, comboT: 0, ref: { x: 1.8, z: 0 }, orbit: 0, count: 0, mash: 0,
   };
   B.p.x = B.D.x; B.p.z = B.D.z;
   if (!gloves) {
@@ -242,7 +246,7 @@ function endBout() {
   B = null;
   clearRopes(0, 0);
   document.body.classList.remove("boxing");
-  ui.hud.classList.remove("on"); ui.card.classList.remove("on"); ui.big.classList.remove("on"); ui.tip.textContent = "";
+  ui.hud.classList.remove("on"); ui.card.classList.remove("on"); ui.big.classList.remove("on"); ui.rep.classList.remove("on"); fightKeys(null, "", "ring");
 }
 // (when the page is left, or something else takes you out of there)
 export function quitBout() { endBout(); }
@@ -263,7 +267,8 @@ export function boxKey(code, repeat) {
     return true;
   }
   if (B.state === "over") {
-    if (B.t > 1.6 && B.menu) {
+    if (B.replay && B.replay.t > 0.12 && /^(KeyE|Enter|Space)$/.test(code)) B.replay.t = 99;
+    else if (B.t > 1.6 && B.menu) {
       if (code === "KeyE" || code === "Enter") { const n = B.won && B.i + 1 <= rec.next ? B.i + 1 : B.i; endBout(); sel = n; startBout(); }
       else if (code === "KeyQ" || code === "Backspace") { endBout(); H.step(O.x + STEPS.x, 0, O.z + STEPS.z - 0.7); drawLadder(ladderRows()); idleBoard(); }
     }
@@ -274,6 +279,7 @@ export function boxKey(code, repeat) {
   else if (code === "KeyQ") press("hook");
   else if (code === "KeyE") press("upper");
   else if (code === "KeyC") press("body");
+  else if (code === "KeyF") press("hay");
   return !MOVE.test(code) || code === "KeyR";
 }
 let leftWas = false, rightHeld = false;
@@ -288,6 +294,7 @@ function press(what) {
   if (!B) return;
   if (B.state === "down" && B.fallen === B.A) { B.mash++; H.sfx.blip(); return; }
   if (B.state !== "fight") return;
+  if (what === "hay" && B.A.rush < 100) return word("POWER NOT READY", true);
   B.q = what;
   B.qT = 0.32;
 }
@@ -303,6 +310,12 @@ function throwPunch(f, id, tell = 0) {
   f.st = Math.max(0, f.st - d.cost * (f === B.A ? 1 : 0.62));
   f.block = false;
   f.thrown++;
+  if (d.hay) {
+    // everybody in the hall sees this one coming
+    f.rush = 0;
+    if (f === B.A) { B.slow = 0.3; B.slowK = 0.45; } else word("LOOK OUT!", true);
+    H.sfx.crowd(0.5); cheer(0.7);
+  }
   if (!tell) H.sfx.swish(!!d.heavy);
 }
 function slip(f, x, z) {
@@ -322,7 +335,7 @@ function land(f, act) {
   const o = other(f), d = act.d, A = B.A, you = f === A;
   act.done = true;
   const gap = dist();
-  if (gap > d.reach + 0.06 || (o.act && o.act.kind === "down")) { act.miss = true; f.st = Math.max(0, f.st - 3); return; }
+  if (gap > d.reach + 0.06 || (o.act && o.act.kind === "down")) { act.miss = true; f.st = Math.max(0, f.st - 3); if (you) punish(); return; }
   if (o.act && o.act.kind === "slip" && o.act.t > 0.02 && o.act.t < 0.36 && !d.low) {
     act.miss = true;
     act.dur *= 1.25; // (off balance)
@@ -330,20 +343,27 @@ function land(f, act) {
     if (!o.act.ok) {
       o.act.ok = true;
       o.counterT = 0.95;
-      if (o === A) { word("SLIPPED"); B.slow = 0.22; B.slowK = 0.35; cheer(0.35); }
-      else B.ai.cool = Math.min(B.ai.cool, 0.05), B.ai.plan = [pickOf(["cross", "hook"])];
+      gain(o, 12);
+      if (o === A) {
+        word(d.hay ? "MADE HIM MISS — HE'S WIDE OPEN!" : "SLIPPED"); B.slow = d.hay ? 0.45 : 0.22; B.slowK = 0.35; cheer(d.hay ? 0.9 : 0.35);
+        if (d.hay) { f.dazed = 1.7; act.dur *= 1.3; H.sfx.crowd(0.7); }
+      } else B.ai.cool = Math.min(B.ai.cool, 0.05), B.ai.plan = [pickOf(["cross", "hook"])];
     }
     return;
   }
   let dmg = d.dmg * f.pow * (you ? TUNE.them : TUNE.you) * rnd(0.9, 1.1) * (f.st < 18 ? 0.6 : f.st < 38 ? 0.82 : 1);
   const mid = o.act && o.act.kind === "punch" && !o.act.done, counter = f.counterT > 0 || mid;
   if (f.counterT > 0) dmg *= 1.75; else if (mid) dmg *= 1.3;
+  if (o.dazed > 0) dmg *= 1.2;
+  if (counter && you && f.counterT > 0) B.counters++;
   f.counterT = 0;
   if (o.block && !d.low) {
-    const through = d.clip === "uppercut" ? 0.42 : d.heavy ? 0.26 : 0.14;
+    const through = d.hay ? 0.5 : d.clip === "uppercut" ? 0.42 : d.heavy ? 0.26 : 0.14;
     o.st -= dmg * (you ? 0.75 : 1.15);
     o.held = 0.2;
     H.sfx.blockHit();
+    gain(f, 1.5); gain(o, 2);
+    if (d.hay) o.st = 0;
     if (o.st <= 0) {
       // nothing left behind the gloves: the guard breaks
       o.st = 22; o.block = false; o.noBlock = 1.1;
@@ -359,6 +379,12 @@ function land(f, act) {
   if (d.low) o.st = Math.max(0, o.st - dmg * 1.7);
   if (you) { B.combo = B.comboT > 0 ? B.combo + 1 : 1; B.comboT = 1.5; } else { B.combo = 0; }
   const big1 = d.heavy || counter;
+  gain(f, dmg * (you ? TUNE.rush : 1.05) + (counter ? 6 : 0)); gain(o, dmg * 0.35);
+  // how it shows: the sweat flying, the camera thrown about
+  const sx = Math.sin(f.h), sz = Math.cos(f.h);
+  spray(o.x - sx * 0.12, RING_Y + (d.low ? 1.1 : 1.62), o.z - sz * 0.12, sx, sz, big1 ? 26 : 9);
+  if (you) B.kick = Math.max(B.kick, d.hay ? 1.6 : big1 ? 0.8 : 0.25);
+  else { B.kick = Math.max(B.kick, big1 ? 0.5 : 0.2); B.tilt = (d.clip === "hook" ? -1 : 1) * (d.hay ? 0.16 : big1 ? 0.085 : 0.035); }
   H.sfx.impact(!!big1);
   B.stop = Math.max(B.stop, big1 ? 0.085 : 0.045);
   H.shake(you ? (big1 ? 0.12 : 0.05) : big1 ? 0.34 : 0.16);
@@ -367,6 +393,13 @@ function land(f, act) {
   else if (you && B.combo >= 3) { word(`${B.combo} PUNCH COMBO`); cheer(0.3 + B.combo * 0.08); if (B.combo % 3 === 0) H.sfx.crowd(0.4); }
   else if (big1) cheer(0.3);
   // rocked by it (not for ever: after a few in a row they cover up)
+  if (d.hay || (big1 && counter && o.hp < o.max * 0.5 && o.dazed <= 0 && Math.random() < 0.45)) {
+    o.dazed = d.hay ? 2.1 : 1.4;
+    o.tough = 0; o.hurtN = 0; o.block = false;
+    word(o === A ? "YOU'RE ROCKED — COVER UP!" : "HE'S ROCKED — FINISH IT!", o === A);
+    H.sfx.crowd(0.9); cheer(1);
+    if (o === B.D) { B.ai.plan = []; B.ai.up = false; } else B.ai.cool = Math.min(B.ai.cool, 0.35);
+  }
   if (o.tough <= 0) {
     hurt(o, d.react, big1 ? 0.5 : 0.3);
     if (++o.hurtN >= (o === B.A ? 3 : 4)) { o.tough = 1.3; o.hurtN = 0; if (o === B.D) { B.ai.up = true; B.ai.guardT = 0.9; } }
@@ -374,6 +407,17 @@ function land(f, act) {
   const ux = Math.sin(f.h), uz = Math.cos(f.h), push = big1 ? 1.5 : 0.7;
   o.vx += ux * push; o.vz += uz * push;
   hp(o, dmg, f);
+}
+function gain(f, n) {
+  const was = f.rush;
+  f.rush = Math.min(100, f.rush + n);
+  if (f === B.A && was < 100 && f.rush >= 100) { word(H.touch ? "POWER PUNCH READY" : "POWER PUNCH READY — F"); H.sfx.chime(true); }
+}
+// you missed: the better they are, the surer they make you pay
+function punish() {
+  const { ai, D } = B;
+  if (D.act || D.dazed > 0 || dist() > 1.9 || Math.random() > 0.12 + B.i * 0.055) return;
+  ai.plan = [pickOf(["cross", "hook", "jab"])]; ai.first = true; ai.quick = true; ai.cool = 0;
 }
 function hp(o, dmg, from, blocked) {
   o.hp -= dmg;
@@ -397,6 +441,8 @@ function knockdown(o) {
   const them = o === B.D;
   // the fight's stopped, or whether they'll beat the count: worked out now
   B.stopped = o.roundDowns >= 3;
+  o.dazed = 0;
+  if (them) bruiseThem();
   const heart = clamp(0.98 - o.downs * 0.3 + B.i * 0.022, 0, 0.94);
   B.rises = them ? !B.stopped && Math.random() < heart : false;
   B.riseAt = Math.floor(rnd(4 + o.downs, 10));
@@ -410,6 +456,7 @@ function think(dt) {
   D.block = false;
   ai.cool -= dt; ai.guardT -= dt; ai.sideT -= dt;
   if (ai.sideT <= 0) { ai.side = Math.random() < 0.5 ? -1 : 1; ai.sideT = rnd(0.8, 2.4); }
+  if (D.dazed > 0) { ai.plan = []; ai.cool = Math.max(ai.cool, 0.4); return [-0.45, ai.side * 0.4]; } // (just staying up)
   // yours coming in: seen (or not) as it starts, answered a moment later
   const a = A.act;
   if (a && a.kind === "punch" && a !== ai.seen) {
@@ -436,10 +483,16 @@ function think(dt) {
     if (ai.plan.length) {
       const id = ai.plan[0], d = PUNCH[id];
       if (gap > d.reach + 0.12) { f = 1.25; if ((ai.think += dt) > 0.7) { ai.plan = []; ai.think = 0; } }
-      else { ai.plan.shift(); ai.think = 0; throwPunch(D, id, foe.tell * (ai.first ? 1 : d.heavy ? 0.5 : 0.18)); ai.first = false; if (!ai.plan.length) ai.cool = rnd(...foe.rest) * (D.st < 30 ? 1.7 : 1) * (A.hp < A.max * 0.3 ? 0.75 : 1); return [0, 0]; }
-    } else if (ai.cool <= 0 && D.st > 16) {
+      else {
+        ai.plan.shift(); ai.think = 0;
+        throwPunch(D, id, d.hay ? 0.62 : foe.tell * TUNE.tell * (ai.quick ? 0.6 : ai.first ? 1 : d.heavy ? 0.5 : 0.18));
+        // (the good ones show you one and throw another)
+        if (ai.first && !ai.quick && !d.hay && B.i > 3 && Math.random() < 0.08 + (B.i - 3) * 0.022) { D.act.feint = true; D.thrown--; ai.plan = [id === "body" ? "hook" : pickOf(["body", "hook", "cross"])]; ai.first = true; return [0, 0]; }
+        ai.first = ai.quick = false; if (!ai.plan.length) ai.cool = rnd(...foe.rest) * (D.st < 30 ? 1.7 : 1) * (A.hp < A.max * 0.3 ? 0.75 : 1); return [0, 0]; }
+    } else if ((ai.cool <= 0 || (A.st < 14 && B.i > 2 && ai.cool < 0.5)) && D.st > 16) {
       let c = pickOf(st.combos).slice(0, foe.combo);
       if (A.block && Math.random() < 0.3 + B.i * 0.04) c = c.map((p) => (Math.random() < 0.6 ? "body" : p)); // (hiding behind your gloves: round them)
+      if (D.rush >= 100 && B.i > 2) c = ["hay"];
       ai.plan = c; ai.first = true; ai.think = 0;
     } else {
       const far = D.st < 25 ? 2 : A.act && A.act.kind === "hurt" ? 1.1 : st.far;
@@ -481,6 +534,13 @@ function tick(dt) {
       }
     }
     B.comboT -= dt;
+    // your heart in your ears; the crowd stamping for the big one
+    B.beat -= dt;
+    if (B.beat <= 0) {
+      const low = A.hp < A.max * 0.28;
+      B.beat = low ? 0.72 : A.rush >= 100 ? 1.5 : 0.3;
+      if (low) H.sfx.heart(); else if (A.rush >= 100) H.sfx.stomp();
+    }
   } else A.block = false;
   // ---- them
   let [bf, br] = live ? think(dt) : [0, 0];
@@ -495,6 +555,12 @@ function tick(dt) {
     if (f.noBlock) f.noBlock = Math.max(0, f.noBlock - dt);
     f.counterT = Math.max(0, f.counterT - dt);
     f.tough = Math.max(0, f.tough - dt);
+    if (f.dazed > 0) {
+      // legs gone: swaying on the spot
+      f.dazed -= dt; f.block = f.block && f === A;
+      f.roll = 0.09 * Math.sin(B.time * 5.2); f.lean = 0.05 + 0.05 * Math.sin(B.time * 3.7);
+      v[0] *= 0.45; v[1] *= 0.45;
+    }
     if (!a && f.hurtN && B.time - f.hitAt > 1) f.hurtN = 0;
     if (a) {
       a.t += dt;
@@ -502,11 +568,12 @@ function tick(dt) {
         // drawn back while you can see it coming, then thrown
         if (a.t < a.tell) { a.u = a.hitU * 0.42 * smooth(0, a.tell, a.t); if (a.t + dt >= a.tell) H.sfx.swish(!!a.d.heavy); }
         else a.u = (a.tell ? a.hitU * 0.42 : 0) + ((a.t - a.tell) / a.dur);
+        if (a.feint && a.t > a.tell * 0.75) { f.act = null; }
         const to = o.x - f.x, tz = o.z - f.z, l = Math.hypot(to, tz) || 1;
         if (!a.done && a.t >= a.tell && l > a.d.near && l < a.d.near + 0.85) { const s = Math.min((l - a.d.near) / dt, 3.6); v[0] = (to / l) * s; v[1] = (tz / l) * s; }
         const k = a.d.lean ? Math.sin(Math.PI * clamp(a.u / 0.75, 0, 1)) : 0;
         f.lean = (a.d.lean || 0) * k;
-        if (!a.done && a.u >= a.hitU) land(f, a);
+        if (!a.done && !a.feint && a.u >= a.hitU) land(f, a);
         if (f.act === a && a.u >= 0.8) f.act = null;
       } else if (a.kind === "slip") {
         const k = Math.sin(Math.PI * clamp(a.t / a.dur, 0, 1)), s = a.t < 0.2 ? 1.9 : 0.2;
@@ -560,7 +627,8 @@ function endRound() {
   const t = B.cards[0], up = t[0] - t[1];
   const tip = B.A.st < 25 ? "Breathe. Don't throw what you can't pay for." : ta > td + 12 ? "Hands up! Slip him and hit back — that's where he's open." : B.ai.streak > 2 ? "He's reading you. Mix it up, go downstairs." : B.foe.guard > 0.3 ? "He's hiding behind his gloves. Body shots — C — bring them down." : "Good. Behind the jab, then the right hand. Again.";
   big(`END OF ROUND ${B.round}`, `“${tip}”<br>${up > 0 ? "You're ahead on the cards" : up < 0 ? "You're behind on the cards" : "Even on the cards"}`, 5200);
-  for (const f of [A, D]) { f.hp = Math.min(f.max, f.hp + (f.max - f.hp) * 0.3 + f.max * 0.05); f.st = 100; }
+  if (B.round < B.rounds) bruiseThem();
+  for (const f of [A, D]) { f.dazed = 0; f.hp = Math.min(f.max, f.hp + (f.max - f.hp) * 0.3 + f.max * 0.05); f.st = 100; }
 }
 function decide() {
   const w = B.cards.map((c) => Math.sign(c[0] - c[1])), you = w.filter((x) => x > 0).length, them = w.filter((x) => x < 0).length;
@@ -574,6 +642,14 @@ function finish(won, how) {
   if (won > 0) {
     rec.w++; if (stop) rec.ko++;
     cash = first ? f.purse : Math.round(f.purse * 0.2);
+    // something on top for doing it in style
+    B.bonus = [];
+    const add = (what, k) => B.bonus.push([what, Math.round(cash * k)]);
+    if (stop && B.round === 1) add("First-round finish", 0.5);
+    if (!B.A.downs) add("Never went down", 0.25);
+    if (B.counters >= 4) add("Counter puncher", 0.25);
+    if (B.A.thrown > 14 && B.A.landed / B.A.thrown > 0.7) add("Sharpshooter", 0.25);
+    cash += B.bonus.reduce((t, b) => t + b[1], 0);
     if (first) rec.next++;
   } else if (won < 0) { rec.l++; cash = Math.round(f.purse * 0.08); } else { rec.d++; cash = Math.round(f.purse * 0.15); }
   save();
@@ -581,6 +657,7 @@ function finish(won, how) {
   B.cash = cash; B.newBelt = won > 0 && first && B.i === LADDER.length - 1;
   drawLadder(ladderRows());
   if (won > 0) { cheer(1); H.sfx.crowd(1); }
+  if (/KNOCKOUT|STOPPED/.test(how) && B.tape.length > 10 && !boxTest.dry) B.replay = { t: 0, end: B.tape[B.tape.length - 1].at - B.tape[0].at };
 }
 function overCard() {
   const c = B.cards, stop = /KNOCKOUT|STOPPED/.test(B.how), next = foeAt(B.won ? Math.min(B.i + 1, rec.next) : B.i);
@@ -588,6 +665,7 @@ function overCard() {
 <div class="bxw ${B.won ? "w" : ""}">${B.newBelt ? "NEW CHAMPION!" : B.result > 0 ? "YOU WIN" : B.result < 0 ? "YOU LOSE" : "A DRAW"}</div>
 ${stop ? "" : `<p>Judges: ${c.map((x) => x.join("–")).join(" · ")}</p>`}
 <p>Punches landed: you ${B.A.landed} of ${B.A.thrown} · ${B.foe.name.split(" ")[0]} ${B.D.landed} of ${B.D.thrown}</p>
+${B.bonus && B.bonus.length ? `<p class="bxb">${B.bonus.map((b) => `${b[0]} <b>+$${b[1].toLocaleString()}</b>`).join(" · ")}</p>` : ""}
 <div class="bxp">${B.result > 0 ? "Purse" : "Show money"} <b>$${B.cash.toLocaleString()}</b> · Record ${record()}</div>
 <div class="bxk"><span><kbd>E</kbd> ${B.won ? `Next: ${next.name}` : "Fight again"}</span><span><kbd>Q</kbd> Leave the ring</span></div>`;
   ui.card.classList.add("on", "low");
@@ -631,7 +709,16 @@ export function stepBoxing(dt) {
       if (o === A) { B.mash = Math.max(0, B.mash - dt * 1.1); ui.mash.style.width = clamp(B.mash / B.need, 0, 1) * 100 + "%"; }
     }
   } else if (B.state === "over") {
-    if (!B.menu && B.t > 2.2) overCard();
+    const r = B.replay;
+    if (r && B.t > 0.7) {
+      if (!r.on) { r.on = true; big("", "", 0); ui.rep.classList.add("on"); }
+      // (slowest just as it lands)
+      const gone = r.t / r.end;
+      r.t += dt * (gone > 0.28 && gone < 0.62 ? 0.22 : 0.5);
+      if (r.t >= r.end) { B.replay = null; B.show = null; B.t = 1; ui.rep.classList.remove("on"); }
+      else B.show = tapeAt(r.t);
+    }
+    if (!B.menu && !B.replay && B.t > 2.2) overCard();
   }
   ui.mashW.classList.toggle("on", B.state === "down" && B.fallen === A && !A.act?.up && !B.stopped);
   // (small steps, so slow frames play the same)
@@ -648,13 +735,31 @@ export function stepBoxing(dt) {
   poseThem(dt);
   bars();
 }
+// ---- the last few seconds, kept to be seen again
+function keepTape(dt, a, d) {
+  if (B.state !== "fight" && !(B.state === "down" && B.t < 1.35)) return;
+  if (B.state === "fight" && B.wasDown) B.tape.length = 0;
+  B.wasDown = B.state === "down";
+  const one = (f, s) => ({ x: f.x, z: f.z, h: f.h, id: s.id, u: s.u, lean: f.lean, roll: f.roll, key: f.act });
+  B.tapeT += dt;
+  B.tape.push({ at: B.tapeT, A: one(B.A, a), D: one(B.D, d) });
+  while (B.tape.length && B.tapeT - B.tape[0].at > (B.wasDown ? 2.6 : 1.25)) B.tape.shift();
+}
+function tapeAt(t) {
+  const T = B.tape, at = T[0].at + t;
+  let i = 0;
+  while (i < T.length - 2 && T[i + 1].at < at) i++;
+  const p = T[i], q = T[i + 1], k = clamp((at - p.at) / Math.max(1e-4, q.at - p.at), 0, 1);
+  const mix = (a, b) => ({ x: a.x + (b.x - a.x) * k, z: a.z + (b.z - a.z) * k, h: a.h + angDiff(b.h, a.h) * k, id: a.id, u: a.id === b.id && a.key === b.key && b.u >= a.u ? a.u + (b.u - a.u) * k : a.u, lean: a.lean + (b.lean - a.lean) * k, roll: a.roll + (b.roll - a.roll) * k, key: a.key });
+  return { A: mix(p.A, q.A), D: mix(p.D, q.D) };
+}
+const bruiseThem = () => { if (B.p && B.p.model) bruise(B.foe.look, clamp(1.15 - B.D.hp / B.D.max + B.D.downs * 0.15, 0, 1)); };
 const smoothTo = (v, to, dt, k) => v + (to - v) * (1 - Math.exp(-dt * k));
 // a clip and how far into it, for either of them
 function poseOf(f, o = {}) {
   const a = f.act;
   o.id = f.block ? "block" : "stance"; o.u = 0.5;
   if (!a) {
-    if (B.state === "over" && B.result && (f === B.A) === B.result > 0) { o.id = "uppercut"; o.u = 0.34 + 0.02 * Math.sin(B.t * 5); }
     return o;
   }
   if (a.kind === "punch") { o.id = a.clip; o.u = clamp(a.u, 0, 1); }
@@ -662,22 +767,30 @@ function poseOf(f, o = {}) {
   else if (a.kind === "down") { if (a.up) { o.id = "getup"; o.u = clamp(a.up / 2.3, 0, 1); } else { o.id = "ko"; o.u = clamp(a.t / 1.25, 0, 1); } }
   return o;
 }
-const PZ = {}, light = { legL: 0, legR: 0 };
+const PZ = {}, PT = {};
 let lookD = null, lookRef = null, lookCut = null;
 function poseThem(dt) {
-  const { D, p, A } = B, s = poseOf(D, PZ);
-  D.idle = (D.idle + dt / 2.2) % 1;
-  const u = s.id === "stance" ? D.idle : s.id === "block" ? 0.5 + 0.35 * Math.sin(B.t * 2.8) : s.u, again = !!D.act && D.act !== B.shown;
-  B.shown = D.act;
+  const show = B.show, D = show ? show.D : B.D, A = show ? show.A : B.A, p = B.p, s = show ? D : poseOf(D, PZ), key = show ? D.key : D.act;
+  if (!show) keepTape(dt, poseOf(A, PT), s);
+  B.idle = ((B.idle || 0) + dt / 2.2) % 1;
+  const u = s.id === "stance" ? B.idle : s.id === "block" ? 0.5 + 0.35 * Math.sin(B.t * 2.8) : s.u, again = !!key && key !== B.shown;
+  B.shown = key;
   p.x = D.x; p.z = D.z; p.heading = D.h;
-  D.leanS = smoothTo(D.leanS || 0, D.lean, dt, 20); D.rollS = smoothTo(D.rollS || 0, D.roll, dt, 20);
-  if (p.model && !D.act && (B.state === "rest" || (B.state === "over" && B.result >= 0))) p.fight = null;
+  B.leanS = smoothTo(B.leanS || 0, D.lean, dt, 20); B.rollS = smoothTo(B.rollS || 0, D.roll, dt, 20);
+  const won = B.state === "over" && !show && B.result < 0;
+  if (won !== !!p.won) {
+    // (their gloves in the air: the "hands up" pose does it)
+    p.won = p.posed = won; p.state = won ? "surrender" : "brawl";
+    if (won) { p.ax = [2.9, 2.9]; p.az = [0.35, 0.35]; }
+  }
+  if (won) { const b = 0.14 * Math.sin(B.t * 7); p.ax[0] = 2.8 + b; p.ax[1] = 2.8 - b; }
+  if (p.model && !show && !D.act && (B.state === "rest" || B.state === "over")) p.fight = null;
   else fightPose(p, s.id, u, again, 0, 0);
-  if (!drawOpponent(p, dt, RING_Y, D.leanS, D.rollS)) {
+  if (!drawOpponent(p, dt, RING_Y, B.leanS, B.rollS)) {
     // no model on this machine: the light figure, in their colours
     const l = B.foe.look, a = p.bArms || [1.25, 1.35, -0.2, -0.2], g = p.bLegs || [0.2, -0.2, 0.9, 0.9];
     lookD = B.lookD || (B.lookD = folkLook4(l.skin, l.trunks, l.skin, l.bald ? l.skin : l.hair));
-    drawFolk(0, lookD, D.x, RING_Y + (p.bLift || 0), D.z, D.h, { legL: g[0], legR: g[1], lx: -a[0], lz: -a[2], rx: -a[1], rz: a[3], le: g[2], re: g[3], stiff: true, wide: l.wide }, l.high || 1, true, (p.bLean || 0) + D.leanS, D.rollS);
+    drawFolk(0, lookD, D.x, RING_Y + (p.bLift || 0), D.z, D.h, { legL: g[0], legR: g[1], lx: -a[0], lz: -a[2], rx: -a[1], rz: a[3], le: g[2], re: g[3], stiff: true, wide: l.wide }, l.high || 1, true, (p.bLean || 0) + B.leanS, B.rollS);
   }
   // ---- the referee: to one side of them both, out of the camera's way; over
   // whoever's down, counting
@@ -685,8 +798,14 @@ function poseThem(dt) {
   const cx = (B.cx ?? 0) - mx, cz = (B.cz ?? -4) - mz, cl = Math.hypot(cx, cz) || 1;
   let tx = mx - (cx / cl) * 1.75, tz = mz - (cz / cl) * 1.75;
   if (down) { tx = B.fallen.x - (cx / cl) * 1.15; tz = B.fallen.z - (cz / cl) * 1.15; }
-  if (B.state === "over") { tx = mx - (cx / cl) * 1.4; tz = mz - (cz / cl) * 1.4; }
+  if (B.state === "over" && !show) {
+    // beside whoever won, as the camera sees it, on the side with more room
+    const w = B.result < 0 ? D : A, qx = (B.cx ?? 0) - w.x, qz = (B.cz ?? 0) - w.z, ql = Math.hypot(qx, qz) || 1;
+    if (!B.refSide || B.refT > 0) B.refSide = (qz * w.x - qx * w.z) > 0 ? -1 : 1;
+    tx = w.x + (qz / ql) * B.refSide - (qx / ql) * 0.25; tz = w.z - (qx / ql) * B.refSide - (qz / ql) * 0.25;
+  }
   tx = clamp(tx, -2.75, 2.75); tz = clamp(tz, -2.75, 2.75);
+  if (B.refT > 0) { B.refT -= dt; R.x = tx; R.z = tz; } // (after a cut: there already, not walking across the picture)
   const rx = R.x, rz = R.z;
   const dx = tx - rx, dz = tz - rz, l = Math.hypot(dx, dz), go = Math.min(l, dt * (l > 1.2 ? 3.2 : 1.6));
   if (l > 0.12) { R.x += (dx / l) * go; R.z += (dz / l) * go; }
@@ -722,22 +841,23 @@ export function boxTimeScale(rdt) {
 const me = { x: 0, y: 0, z: 0, h: 0, vx: 0, vz: 0, lean: 0, roll: 0 };
 export function boxPlayer(dt) {
   if (!B || !B.A) return null;
-  const a = B.A;
+  const a = B.show ? B.show.A : B.A;
   me.x = O.x + a.x; me.z = O.z + a.z; me.y = RING_Y; me.h = a.h;
   const idle = B.state === "rest" || B.state === "intro" || B.state === "ready";
-  me.vx = idle ? 0 : a.wx || 0; me.vz = idle ? 0 : a.wz || 0;
+  me.vx = idle || B.show ? 0 : a.wx || 0; me.vz = idle ? 0 : a.wz || 0;
   me.still = !!(a.act && a.act.kind !== "slip");
   me.lean = smoothTo(me.lean, a.lean, dt, 20); me.roll = smoothTo(me.roll, a.roll, dt, 20);
   return me;
 }
-const fist = { act: null, u: 0, stance: 1, block: false, run: false }, PA = {};
+const fist = { gloved: true, act: null, u: 0, stance: 1, block: false, run: false }, PA = {};
 export function boxFist() {
   if (!B || !B.A) return null;
-  const s = poseOf(B.A, PA);
+  const s = B.show ? B.show.A : poseOf(B.A, PA);
   fist.act = s.id === "stance" || s.id === "block" ? null : s.id;
   fist.u = s.u;
   fist.block = s.id === "block";
-  fist.stance = B.state === "rest" || (B.state === "over" && B.result <= 0) ? 0 : 1; // (hands down)
+  fist.stance = B.state === "rest" || (B.state === "over" && !B.show) ? 0 : 1; // (hands down)
+  fist.armsUp = B.state === "over" && !B.show && B.result > 0;
   return fist;
 }
 // The fight's own camera: low, over your shoulder and off to the side, both of
@@ -746,7 +866,12 @@ export function boxFist() {
 const cam = { on: false, x: 0, y: 0, z: 0, tx: 0, ty: 0, tz: 0, fov: 0.9 };
 export function boxCamera(dt, turn) {
   if (!B || !B.A) { cam.on = false; return null; }
-  const { A, D } = B, dx = D.x - A.x, dz = D.z - A.z, base = Math.atan2(dx, dz), gap = Math.hypot(dx, dz);
+  const A = B.show ? B.show.A : B.A, D = B.show ? B.show.D : B.D, dx = D.x - A.x, dz = D.z - A.z, gap = Math.hypot(dx, dz), now = Math.atan2(dx, dz);
+  // (it follows you round a little late, so circling feels like circling)
+  B.ang = B.ang === undefined || !cam.on ? now : B.ang + angDiff(now, B.ang) * (1 - Math.exp(-dt * 4.5));
+  const base = B.state === "fight" ? B.ang : now;
+  B.kick = Math.max(0, B.kick - dt * (B.kick > 0.9 ? 1.6 : 3.4)); B.tilt *= Math.exp(-dt * 4.2);
+  cam.roll = 0;
   B.orbit = clamp((B.orbit || 0) + turn, -1.1, 0.75);
   let x, y, z, tx, ty, tz, fov = 0.8, k = 7;
   const at = (a, r, h, ox, oz) => { x = ox - Math.sin(a) * r; z = oz - Math.cos(a) * r; y = RING_Y + h; };
@@ -757,31 +882,51 @@ export function boxCamera(dt, turn) {
     if (u < 0.5) { at(0.6 + u * 1.6, 7.4 - u * 2, 2.4 - u, 0, 0); tx = 0; ty = RING_Y + 1; tz = 0; }
     else { at(D.h + Math.PI + 0.5 - u * 0.5, 2.1 - u * 0.5, 1.45, D.x, D.z); tx = D.x; ty = RING_Y + 1.35; tz = D.z; if (!B.cut) { B.cut = 1; cam.on = false; } }
   } else if (B.state === "rest") { at(A.h + Math.PI + 0.45 + B.t * 0.03, 2.2, 1.5, A.x, A.z); tx = A.x; ty = RING_Y + 1.3; tz = A.z; }
+  else if (B.show) {
+    // the replay: low, from the other side, closing in as it lands
+    const u = B.replay ? B.replay.t / B.replay.end : 1;
+    B.repAng ??= now - 1.75;
+    at(B.repAng + u * 0.55, 3.1 - 1.0 * smooth(0, 0.45, u), 0.75 + 0.35 * u, A.x + dx * 0.5, A.z + dz * 0.5);
+    tx = A.x + dx * 0.6; ty = RING_Y + 1.25 - 0.55 * smooth(0.5, 0.95, u); tz = A.z + dz * 0.6; fov = 0.72; k = 9; cam.roll = 0.05;
+  }
   else if (B.state === "over") { const w = B.result < 0 ? D : A; at(w.h + Math.PI + 0.7 - B.t * 0.09, 2.7, 1.2, w.x, w.z); tx = w.x; ty = RING_Y + 1.2; tz = w.z; k = 3; }
-  else if (B.state === "down") {
+  else if (B.state === "down" && B.t > 0.13) {
+    // (the punch is seen to land from where you were; then cut: going round
+    // would be through your back)
     const f = B.fallen;
     // (from the side the other one isn't on)
     at(base + (f === D ? 1.85 : 0.95) + B.t * 0.03, 2.9 * wide, 1.05, f.x, f.z); tx = f.x; ty = RING_Y + 0.55; tz = f.z; k = 2.6;
   } else {
     // (the camera is behind you and to the right: base + a bit)
-    const a = base - 0.62 + B.orbit, r = (2.15 + gap * 0.55) * wide, m = 0.52;
-    at(a, r, 1.62, A.x + dx * m, A.z + dz * m); tx = A.x + dx * 0.56; ty = RING_Y + 1.18; tz = A.z + dz * 0.56;
-    const h = A.act && A.act.kind === "punch" && A.act.d.heavy ? 0.03 : 0;
-    fov -= h;
+    // closer as you trade, lower behind your guard; out again as you part
+    const t = performance.now() / 1000, tight = smooth(2.1, 1.2, gap), hot = Math.min(1, B.kick);
+    B.tight = smoothTo(B.tight || 0, tight, dt, 2.2); B.low = smoothTo(B.low || 0, A.block ? 1 : 0, dt, 6);
+    const last = D.hp < D.max * 0.25 || A.hp < A.max * 0.25 ? 1 : 0;
+    B.last = smoothTo(B.last || 0, last, dt, 1);
+    // (further round to the side up close, or your own back hides them)
+    const a = base - 0.6 + B.orbit + 0.05 * Math.sin(t * 0.31) - 0.36 * B.tight, r = (2.3 + gap * 0.55 - 0.32 * B.tight - 0.25 * B.low - 0.2 * B.last) * wide, m = 0.52;
+    // (somebody's holding it: it breathes, and leans when you're hit or out on your feet)
+    cam.roll = B.tilt + 0.006 * Math.sin(t * 0.9) + (A.dazed > 0 ? 0.075 * Math.sin(t * 3.1) : 0) - 0.03 * (A.act && A.act.kind === "slip" ? A.act.r * Math.sin(Math.PI * clamp(A.act.t / A.act.dur, 0, 1)) : 0);
+    fov -= 0.09 * hot + 0.03 * B.last - (A.dazed > 0 ? 0.04 * Math.sin(t * 2.3) : 0);
+    at(a, r, 1.6 - 0.16 * B.low - 0.1 * B.tight + 0.018 * Math.sin(t * 1.7), A.x + dx * m, A.z + dz * m); tx = A.x + dx * 0.56; ty = RING_Y + 1.18; tz = A.z + dz * 0.56;
+    if (A.act && A.act.kind === "punch" && A.act.d.hay && !A.act.done) fov -= 0.1;
   }
-  const cut = !cam.on || B.camState !== (B.state === "ready" ? "fight" : B.state) && (B.state === "ready" || B.state === "rest");
-  B.camState = B.state === "ready" ? "fight" : B.state;
+  const from = B.camState, view = B.show ? "replay" : B.state === "ready" || (B.state === "down" && B.t <= 0.13) ? "fight" : B.state;
+  const cut = !cam.on || (view !== from && (view === "replay" || from === "replay" || view === "down" || view === "over" || view === "rest" || from === "rest"));
+  B.camState = view;
+  if (cut) B.refT = 0.12;
   const e = cut ? 1 : 1 - Math.exp(-dt * k);
   cam.on = true;
+  cam.fov ||= fov;
   cam.x += (O.x + x - cam.x) * e; cam.y += (y - cam.y) * e; cam.z += (O.z + z - cam.z) * e;
   cam.tx += (O.x + tx - cam.tx) * e; cam.ty += (ty - cam.ty) * e; cam.tz += (O.z + tz - cam.tz) * e;
-  cam.fov = fov;
+  cam.fov = cut ? fov : cam.fov + (fov - cam.fov) * (1 - Math.exp(-dt * 16));
   B.cx = cam.x - O.x; B.cz = cam.z - O.z;
   clearRopes(B.cx, B.cz);
   return cam;
 }
 // for touch.js: what the thumb buttons are
-export const boxMode = () => (!B || B.state === "card" || B.state === "over" ? (B ? "menu" : null) : "fight");
+export const boxMode = () => (!B || B.state === "card" || B.state === "over" ? (B ? "menu" : null) : B.A.rush >= 100 ? "power" : "fight");
 
 // ---------------------------------------------------------------- on the screen
 let ui = null;
@@ -801,14 +946,18 @@ function makeHud() {
 #bxHud .r .b i,#bxHud .r .b u{left:auto;right:0}
 #bxHud .s{height:6px;background:rgba(8,9,13,.7);border-radius:3px;overflow:hidden;margin-top:4px;position:relative}
 #bxHud .s i{position:absolute;inset:0 auto 0 0;background:#ffd23e}#bxHud .r .s i{left:auto;right:0}#bxHud .s.low i{background:#ff7a2e}
+#bxHud .p{height:8px;background:rgba(8,9,13,.7);border-radius:3px;overflow:hidden;margin-top:4px;position:relative}
+#bxHud .p i{position:absolute;inset:0 auto 0 0;background:linear-gradient(90deg,#7b3bff,#ff4fd8)}#bxHud .r .p i{left:auto;right:0}
+#bxHud .p.full{box-shadow:0 0 0 2px #fff,0 0 14px 3px #ff4fd8;animation:bxp .5s infinite alternate}@keyframes bxp{to{box-shadow:0 0 0 2px #fff,0 0 4px 1px #ff4fd8}}
+#bxHud .pl{font:800 11px system-ui;color:#ff9be8;margin-top:3px;height:14px;text-shadow:0 1px 3px #000}#bxHud .r .pl{text-align:right}
+#bxRep{position:absolute;left:0;right:0;top:0;bottom:0;border:solid #000;border-width:9vh 0;display:none}#bxRep.on{display:block;pointer-events:auto}#bxRep:before{content:"";position:absolute;inset:-9vh 0;background:#000;opacity:0;animation:bxw .45s ease-out}@keyframes bxw{0%,30%{opacity:1}100%{opacity:0}}#bxRep b{position:absolute;left:4vw;top:-6.6vh;font:900 italic 4.4vh Impact,"Arial Narrow",sans-serif;letter-spacing:2px;color:#ff5a4a}#bxRep span{position:absolute;right:4vw;top:-5.6vh;font:600 2vh system-ui}
+#bxCard .bxb{color:#ffcf5a;font-size:13.5px}#bxCard .bxb b{color:#7dffa4}
 #bxHud .c{background:rgba(8,9,13,.82);border-radius:6px;text-align:center;padding:5px 0 6px;box-shadow:0 0 0 1.5px rgba(255,255,255,.28)}
 #bxHud .c b{display:block;font:900 30px/1 Impact,"Arial Narrow",sans-serif;letter-spacing:1px}#bxHud .c small{font:700 11px system-ui;color:#ffcf5a}
 #bxHud .c.end b{color:#ff5a4a}
 #bxWord{position:absolute;left:50%;top:27%;transform:translateX(-50%);font:900 italic 30px Impact,"Arial Narrow",sans-serif;letter-spacing:1px;color:#ffcf5a;text-shadow:0 2px 0 #000,0 0 12px rgba(0,0,0,.7);opacity:0;transition:opacity .25s}
 #bxWord.bad{color:#ff6a55}#bxWord.on{opacity:1;transition:none}
 #bxMash{position:absolute;left:50%;top:62%;transform:translateX(-50%);width:min(360px,70vw);height:18px;border-radius:4px;background:rgba(8,9,13,.8);box-shadow:0 0 0 2px #fff;overflow:hidden;display:none}#bxMash.on{display:block}#bxMash i{position:absolute;inset:0 auto 0 0;width:0;background:#5fd38a}
-#bxTip{position:absolute;left:50%;bottom:22px;transform:translateX(-50%);font-size:13px;background:rgba(8,9,13,.62);padding:7px 14px;border-radius:6px;white-space:nowrap}
-#bxTip b{color:#ffcf5a}
 #bxFlash{position:absolute;inset:0;background:radial-gradient(ellipse at center,rgba(190,10,10,0) 45%,rgba(190,10,10,.75));opacity:0}
 #bxBig{left:50%;top:39%;transform:translate(-50%,-50%);text-align:center;opacity:0;transition:opacity .3s;width:92vw}#bxBig.on{opacity:1;transition:none}#bxBig.low{top:72%}#bxCard.low{top:auto;bottom:4vh;transform:translateX(-50%)}
 #bxBig>b{display:block;font:900 clamp(46px,9vw,104px)/1 Impact,"Arial Narrow",sans-serif;letter-spacing:2px;text-shadow:0 4px 0 #000,0 0 28px rgba(0,0,0,.8)}
@@ -826,19 +975,20 @@ function makeHud() {
 #bxCard kbd{background:#fff;color:#111;border-radius:4px;padding:2px 8px;font:800 13px system-ui;margin-right:3px;pointer-events:auto}
 #bxCard .bxh{margin-top:12px;font-size:12.5px;line-height:1.6;color:#b9bfcc}html.touch #bxCard .bxh{display:none}
 #bxCard .bxw{font:900 56px/1.1 Impact,"Arial Narrow",sans-serif;color:#ff6a55}#bxCard .bxw.w{color:#ffcf5a}
-html.touch #bxTip{display:none}
 @media (max-height:480px){#bxCard{padding:10px 18px}#bxCard p{margin:4px 0}#bxCard .bxn{font-size:22px;margin:4px 0}#bxHud .top{top:8px}#bxCard .bxw{font-size:36px}}
 body.boxing .hud,body.boxing #meleeHud,body.boxing #missionHud{visibility:hidden!important}`;
   document.head.appendChild(css);
   const el = (id, html, parent = document.body) => { const e = document.createElement("div"); e.id = id; e.innerHTML = html; parent.appendChild(e); return e; };
-  const hud = el("bxHud", `<div id="bxFlash"></div><div class="top"><div class="l"><div class="n"><span></span><small></small></div><div class="b"><u></u><i></i></div><div class="s"><i></i></div></div><div class="c"><b></b><small></small></div><div class="r"><div class="n"><small></small><span></span></div><div class="b"><u></u><i></i></div><div class="s"><i></i></div></div></div>
-<div id="bxWord"></div><div id="bxMash"><i></i></div><div id="bxTip"></div>`);
+  const hud = el("bxHud", `<div id="bxFlash"></div><div class="top"><div class="l"><div class="n"><span></span><small></small></div><div class="b"><u></u><i></i></div><div class="s"><i></i></div><div class="p"><i></i></div><div class="pl"></div></div><div class="c"><b></b><small></small></div><div class="r"><div class="n"><small></small><span></span></div><div class="b"><u></u><i></i></div><div class="s"><i></i></div><div class="p"><i></i></div><div class="pl"></div></div></div><div id="bxRep"><b>REPLAY</b><span></span></div>
+<div id="bxWord"></div><div id="bxMash"><i></i></div>`);
   const q = (s) => hud.querySelector(s);
   ui = {
-    hud, card: el("bxCard", ""), big: el("bxBig", ""), flash: q("#bxFlash"), word: q("#bxWord"), mashW: q("#bxMash"), mash: q("#bxMash i"), tip: q("#bxTip"),
+    hud, card: el("bxCard", ""), big: el("bxBig", ""), flash: q("#bxFlash"), word: q("#bxWord"), mashW: q("#bxMash"), mash: q("#bxMash i"),
     a: q(".l .n span"), an: q(".l .n small"), d: q(".r .n span"), dn: q(".r .n small"), c: q(".c"), clock: q(".c b"), rd: q(".c small"),
-    ah: q(".l .b i"), au: q(".l .b u"), dh: q(".r .b i"), du: q(".r .b u"), as: q(".l .s"), ds: q(".r .s"),
+    ah: q(".l .b i"), au: q(".l .b u"), dh: q(".r .b i"), du: q(".r .b u"), as: q(".l .s"), ds: q(".r .s"), ap: q(".l .p"), dp: q(".r .p"), al: q(".l .pl"), dl: q(".r .pl"), rep: q("#bxRep"),
   };
+  ui.rep.querySelector("span").textContent = H.touch ? "Tap to skip" : "E — skip";
+  ui.rep.addEventListener("pointerdown", (e) => { e.stopPropagation(); if (B && B.replay && B.replay.t > 0.12) B.replay.t = 99; });
 }
 let bigT = 0, wordT = 0, flashV = 0;
 function big(a, b, ms) {
@@ -862,14 +1012,19 @@ function bars() {
   set("ah", ui.ah, pct(A.hp / A.max), w); set("au", ui.au, pct(A.hp / A.max), w);
   set("dh", ui.dh, pct(D.hp / D.max), w); set("du", ui.du, pct(D.hp / D.max), w);
   set("as", ui.as.firstChild, pct(A.st / 100), w); set("ds", ui.ds.firstChild, pct(D.st / 100), w);
+  set("ap", ui.ap.firstChild, pct(A.rush / 100), w); set("dp", ui.dp.firstChild, pct(D.rush / 100), w);
+  ui.ap.classList.toggle("full", A.rush >= 100); ui.dp.classList.toggle("full", D.rush >= 100 && B.i > 2);
+  set("al", ui.al, A.rush >= 100 ? (H.touch ? "POWER PUNCH READY" : "F — POWER PUNCH") : "", (e, v) => (e.textContent = v));
+  set("dl", ui.dl, D.rush >= 100 && B.i > 2 ? "BIG ONE COMING — SLIP IT" : "", (e, v) => (e.textContent = v));
   ui.as.classList.toggle("low", A.st < 30); ui.ds.classList.toggle("low", D.st < 30);
   const s = Math.ceil(B.clock), clock = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`, tx = (e, v) => (e.textContent = v);
   set("cl", ui.clock, clock, tx); set("rd", ui.rd, `ROUND ${B.round} OF ${B.rounds}`, tx);
   ui.c.classList.toggle("end", B.clock <= 10);
   flashV = Math.max(A.hp < A.max * 0.25 && B.state === "fight" ? 0.22 + 0.1 * Math.sin(performance.now() / 180) : 0, flashV - 0.03);
   set("fl", ui.flash, flashV.toFixed(2), (e, v) => (e.style.opacity = v));
-  const tip = B.i < 3 && B.round === 1 && B.state === "fight" && !LITE ? "<b>Click</b> jab · cross　<b>Q</b> hook　<b>E</b> uppercut　<b>C</b> body　<b>Right click</b> guard　<b>Space</b> slip" : "";
-  set("tip", ui.tip, tip, (e, v) => { e.innerHTML = v; e.style.display = v ? "" : "none"; });
+  // the buttons: there all fight, the one to press now lit up
+  const foeHay = D.act && D.act.d && D.act.d.hay && !D.act.done, floored = B.state === "down" && B.fallen === A;
+  fightKeys(B.state === "over" || B.state === "intro" ? null : "ring", foeHay ? "Space" : floored ? "left" : A.rush >= 100 ? "KeyF" : A.dazed > 0 ? "right" : "", "ring");
   drawBoard("YOU", B.foe.name.split(" ")[1].toUpperCase(), B.state === "down" && B.count ? String(B.count) : clock, B.state === "over" ? B.how : `ROUND ${B.round}`);
 }
 // for tests

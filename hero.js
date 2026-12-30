@@ -1016,7 +1016,7 @@ export function buildHero(scene, res, rig, parent) {
       hang[side] += clamp((to - hang[side]) * (1 - Math.exp(-dt * 10)), -2.5 * dt, 2.5 * dt);
     }
     for (const h in hold) {
-      const to = onWeb && h === side ? 1 : 0;
+      const to = s.armsUp || (onWeb && h === side) ? 1 : 0; // (armsUp: a boxing match won)
       hold[h] += (to - hold[h]) * (1 - Math.exp(-dt * (to ? 20 : 12)));
     }
     if (flyT >= 0) {

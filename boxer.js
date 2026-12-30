@@ -165,11 +165,15 @@ function muscle(x, v, nz) {
 
 const rgb = (h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
 // look: { skin, hair, bald, beard, trunks, trim, boots }
-export function paintBoxer(look) {
+// hurt: 0..1, how marked their face is; faceOnly: just the face again
+export const bruise = (look, k) => paintBoxer(look, k, true);
+export function paintBoxer(look, hurt = 0, faceOnly = false) {
   if (!kind) return;
   const T = rgb(look.skin), A = rgb(look.trunks), B = rgb(look.trim), Bt = rgb(look.boots || "#e8e8ea"), Hr = rgb(look.hair || "#1b1512");
   const S0 = [226, 172, 142]; // (the model's own skin)
-  for (let i = 0, o = 0; i < part.length; i++, o += 4) {
+  const fx0 = Math.floor(W * 0.667), fy0 = Math.floor(Hh * 0.8);
+  for (let i = faceOnly ? fy0 * W : 0, o = i * 4; i < part.length; i++, o += 4) {
+    if (faceOnly && i % W < fx0) { i += fx0 - (i % W); o = i * 4; }
     const p = part[i];
     if (!p || p === 255) continue; // (never drawn, or as it came)
     const s = shade[i] / 128, n = 1 + ((((i * 7919) ^ (i >> 5)) & 15) - 7.5) * 0.0035;
@@ -179,7 +183,18 @@ export function paintBoxer(look) {
     switch (p) {
       case OWNSKIN: case BEARD:
         for (let j = 0; j < 3; j++) out[o + j] = clamp((src[o + j] / S0[j]) * T[j] * s, 0, 255);
-        if (p === BEARD && look.beard) for (let j = 0; j < 3; j++) out[o + j] += (Hr[j] * 0.8 * n - out[o + j]) * 0.72;
+        if (hurt > 0 && p !== BODY) {
+          // (round the eyes, a cheek, the nose)
+          const x = (i % W) / W - 0.7526, y = Math.floor(i / W) / Hh, b = (at, up, r) => Math.exp(-(((x - at) / r) ** 2 + ((y - up) / (r * 1.3)) ** 2));
+          const h = hurt * Math.min(1, b(-0.028, 0.93, 0.015) + 0.75 * b(0.031, 0.918, 0.014) * (hurt > 0.45 ? 1 : 0) + 0.5 * b(0, 0.908, 0.008) + 0.55 * b(0.012, 0.886, 0.008));
+          out[o] *= 1 - 0.25 * h; out[o + 1] *= 1 - 0.68 * h; out[o + 2] *= 1 - 0.55 * h;
+        }
+        if (p === BEARD && look.beard) {
+          // (thinning out towards its edges and round the mouth)
+          const ax = Math.abs((i % W) / W - 0.7526), y = Math.floor(i / W) / Hh, e = (v) => clamp(v, 0, 1);
+          const w = 0.72 * Math.min(e((0.9 + ax * 0.75 - y) / 0.026), e((0.062 - ax) / 0.016), Math.max(e((ax - 0.017) / 0.008), e((0.878 - y) / 0.01)));
+          for (let j = 0; j < 3; j++) out[o + j] += (Hr[j] * 0.8 * n - out[o + j]) * w;
+        }
         continue;
       case BODY: c = T; k = s * clamp(0.35 + (lum / 0.72) * 0.65, 0.5, 1.12); break; // (the picture's shading, not its pink)
       case SKIN: c = T; k = s * n; break;

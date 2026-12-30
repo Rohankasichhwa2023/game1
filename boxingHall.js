@@ -406,6 +406,18 @@ export function buildHall(ladder) {
     return { p, t: 0, wait: 1 + R() * 3 };
   });
   captureSolids(null);
+  // sweat, knocked off in the lights
+  const sweat = new BABYLON.ParticleSystem("boxSweat", 160, scene);
+  sweat.particleTexture = dotT;
+  sweat.layerMask = INSIDE_MASK;
+  sweat.emitter = new BABYLON.Vector3(0, -5, 0);
+  sweat.minEmitBox = new BABYLON.Vector3(-0.07, -0.07, -0.07); sweat.maxEmitBox = new BABYLON.Vector3(0.07, 0.07, 0.07);
+  sweat.minSize = 0.012; sweat.maxSize = 0.034; sweat.minLifeTime = 0.25; sweat.maxLifeTime = 0.65;
+  sweat.minEmitPower = 0.8; sweat.maxEmitPower = 2.8; sweat.gravity = new BABYLON.Vector3(0, -6.5, 0);
+  sweat.color1 = new BABYLON.Color4(1, 1, 1, 0.85); sweat.color2 = new BABYLON.Color4(0.8, 0.9, 1, 0.6); sweat.colorDead = new BABYLON.Color4(0.8, 0.9, 1, 0);
+  sweat.blendMode = BABYLON.ParticleSystem.BLENDMODE_STANDARD;
+  sweat.manualEmitCount = 0;
+  sweat.start();
 
   // everything still, one mesh per material
   const meshes = [...loose];
@@ -419,7 +431,7 @@ export function buildHall(ladder) {
     meshes.push(k);
   }
   for (const m of [...posts, ...ropes].flatMap((q) => q.m)) m.freezeWorldMatrix();
-  hall = { posts, ropes, meshes, own, texs, solids, bags, flashes, boardT, ladderT, crowd: makeCrowd(), t: 0, hype: 0, roar: 0 };
+  hall = { sweat, posts, ropes, meshes, own, texs, solids, bags, flashes, boardT, ladderT, crowd: makeCrowd(), t: 0, hype: 0, roar: 0 };
   drawLadder(ladder);
   folkReady();
   return { x: O.x + DOOR.x, y: 0, z: O.z + DOOR.z, yaw: 0 };
@@ -429,6 +441,7 @@ export function dropHall() {
   for (const m of hall.meshes) {
     m.dispose(true, false);
   }
+  hall.sweat.dispose(false);
   for (const b of hall.bags) b.pivot.dispose();
   for (const m of hall.own) m.dispose(false, false);
   for (const t of hall.texs) t.dispose();
@@ -554,6 +567,14 @@ export function updateHall(dt, focus, cx, cz) {
     b.ax += b.vx * dt; b.az += b.vz * dt;
     b.pivot.rotation.x = -b.az; b.pivot.rotation.z = b.ax;
   }
+}
+// sweat flying off a punch that landed at (x, y, z), local, thrown along (dx, dz)
+export function spray(x, y, z, dx, dz, n) {
+  if (!hall) return;
+  const s = hall.sweat;
+  s.emitter.set(x, y, z);
+  s.direction1.set(dx - dz * 0.7, 0.1, dz + dx * 0.7); s.direction2.set(dx + dz * 0.7, 1.3, dz - dx * 0.7);
+  s.manualEmitCount = n;
 }
 // a punch at (x, z), local, thrown along (dx, dz): true if there was a bag there
 export function hitBag(x, z, dx, dz, k) {

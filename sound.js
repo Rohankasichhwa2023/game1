@@ -692,6 +692,20 @@ export function countKnock() {
   tone({ f: 120, to: 60, peak: 0.45, attack: 0.002, decay: 0.12 });
   burst({ type: "lowpass", f: 900, peak: 0.35, attack: 0.001, decay: 0.06 });
 }
+// your own heart, when it's going badly; the crowd's stamp, stamp, clap
+export function heart() {
+  if (!live()) return;
+  tone({ f: 62, to: 38, peak: 0.5, attack: 0.008, decay: 0.13 });
+  tone({ f: 54, to: 34, peak: 0.36, attack: 0.008, decay: 0.15, at: 0.2 });
+}
+export function stomp() {
+  if (!live()) return;
+  for (const at of [0, 0.36]) {
+    burst({ type: "lowpass", f: 170, peak: 0.5, attack: 0.004, decay: 0.16, at });
+    tone({ f: 70, to: 42, peak: 0.2, attack: 0.004, decay: 0.14, at });
+  }
+  for (const at of [0.72, 0.735, 0.752]) burst({ type: "bandpass", f: 1500, q: 0.9, peak: 0.17, attack: 0.001, decay: 0.06, at });
+}
 export function crowd(k = 0.5) {
   if (!live()) return;
   for (const [f, q, p, at] of [[620, 0.9, 0.42, 0], [1150, 1.1, 0.26, 0.06], [1900, 1.4, 0.12, 0.12]])

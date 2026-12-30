@@ -41,6 +41,7 @@ import { peds, enterBrawl, leaveBrawl, knockDown, scare, KO_SPEED, GETUP } from 
 import { fistsLoaded, fistClip, fightPose } from "./fistClips.js";
 import { blocked } from "./combat.js";
 import * as sfx from "./sound.js";
+import { fightKeys } from "./fightKeys.js";
 
 const TAU = Math.PI * 2;
 const smooth = (u) => u * u * (3 - 2 * u);
@@ -1465,7 +1466,7 @@ export function poseMelee(dt) {
 }
 
 // ---------------------------------------------------------------- HUD
-let hudEl = null, hudHtml = "", hudOn = false;
+let hudEl = null, hudHtml = "", hudOn = false, keysFor = "", keysTill = 0;
 function updateHud() {
   if (!hudEl) {
     const st = document.createElement("style");
@@ -1495,6 +1496,11 @@ function updateHud() {
     hudOn = show;
     hudEl.classList.toggle("on", show);
   }
+  // the buttons: in a fight, and for a while after your hands (or the sword) come up
+  const arm = !show ? "" : H.blade() ? "sword" : "fists";
+  if (arm !== keysFor) { keysFor = arm; keysTill = F.now + 12; }
+  if (F.engaged || F.combo > 0) keysTill = Math.max(keysTill, F.now + 3);
+  fightKeys(arm && F.now < keysTill ? arm : null, F.threat && F.threat.red ? "Space" : F.threat && F.threat.open ? "KeyR" : F.special >= SPECIAL_AT ? "KeyQ" : "");
   if (!show) return;
   let h = `<div class="st">${H.blade() ? "Sword" : "Fists"}</div>`;
   const sp = Math.round(F.stam / 2) * 2, scol = sp < 15 ? "#ff5a4a" : sp < 35 ? "#ffc23d" : "#7bd88f";

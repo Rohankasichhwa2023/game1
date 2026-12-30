@@ -518,7 +518,7 @@ function actOf(id) {
   if (id === "use") return "use";
   const arrow = ARROWS.find((x) => "a" + x[0] === id);
   if (arrow) return arrow[2];
-  if (id === "gun") return mode().box ? "tap:KeyC" : "tap:KeyG";
+  if (id === "gun") return mode().box === "power" ? "tap:KeyF" : mode().box ? "tap:KeyC" : "tap:KeyG";
   const s = SMALL.find((x) => x[0] === id);
   if (s) return s[2];
   const a = acts(mode())[id];
@@ -613,8 +613,8 @@ function tick() {
   label("use", useWord(k) || (k === "KeyE" ? (m.veh ? "Exit" : "E") : k.replace(/^Key|^Digit/, "")));
   // the gun in your hand, and what's left in it (tap: the next gun)
   if (m.box) {
-    label("use", m.box === "fight" ? "Upper" : "");
-    label("gun", m.box === "fight" ? "Body" : "");
+    label("use", m.box !== "menu" ? "Upper" : "");
+    label("gun", m.box === "power" ? "POWER" : m.box === "fight" ? "Body" : "");
     return;
   }
   label("gun", m.gun && !m.veh && !m.swim && m.weapon === "gun" ? `${m.gun}\n${m.ammo}` : "");

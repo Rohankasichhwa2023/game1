@@ -1,7 +1,7 @@
 // police.js — the wanted level and the police who come with it.
 //
-// Crimes (punching people, knocking them down, gunfire, ramming and taking
-// cars, anything done to a cop) add HEAT; heat buys STARS (1–5). Below one
+// Crimes (gunfire, running people over, the sword, ramming and taking cars,
+// anything done to a cop; not a fist fight with a passer-by) add HEAT; heat buys STARS (1–5). Below one
 // star the heat fades on its own; once you have a star it only goes when you
 // shake the police off: stay out of their sight until the search runs out
 // (the stars blink while they're looking). They see you from the street, so
@@ -43,8 +43,8 @@ export function initPolice(hooks) {
 // ---------------------------------------------------------------- heat & stars
 const STARS = [20, 80, 180, 320, 500];
 const HEAT = {
-  punch: 9, // a punch / kick that lands on someone
-  down: 24, // someone knocked down (run over, shot, beaten)
+  punch: 9, // a sword blow that lands on someone (bare hands are let off: main.js)
+  down: 24, // someone knocked down (run over, shot, cut down)
   shot: 3, // each shot fired
   ram: 5, // a car rammed (more for a hard hit)
   jack: 12, // a car taken from its driver

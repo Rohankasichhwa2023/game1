@@ -175,6 +175,10 @@ import { TERRAIN_BOX } from "./terrain.js";
 import { buildBridges, seaAt, deckAt, landSdf, onBridge } from "./water.js";
 import { buildUnderwater, updateUnderwater, underwaterNow, seabedH, waterDepth, wetAt, breathe, SURF_Y } from "./underwater.js";
 import { setUnderSky } from "./waterMat.js";
+import {
+  initBoxing, boxingClub, boxingFrame, boxingDoorPrompt, boxingDoor, enterBoxing, leaveBoxing, boxingPrompt, boxingInteract,
+  boxLive, boxKey, boxButtons, stepBoxing, updateBoxing, boxingAudio, boxingCrowd, boxTimeScale, boxPlayer, boxFist, boxCamera, boxMode, boxTest,
+} from "./boxing.js";
 import { planSewers, buildSewers, setSewerShown, setSewerSky, updateSewers, sewerFloor, sewerHere, manholeNear, ladderNear, sewerDebug, sewerPoint, sewerChamber, sewerSound, shafts as sewerShafts } from "./sewers.js";
 import { buildSeaLife, updateSeaLife } from "./sealife.js";
 import {
@@ -303,13 +307,15 @@ import {
   meleeVel,
   meleeFacing,
   meleeCam,
+  meleeFocus,
+  meleeKO,
+  meleeRoom,
+  meleeFist,
   meleeView,
   meleeEyeY,
   meleeTimeScale,
-  meleeStyle,
   meleeWeights,
   meleeBlade,
-  cycleStyle,
 } from "./melee.js";
 import { loadHero } from "./hero.js";
 import { makeCockpit } from "./cockpit.js";
@@ -843,6 +849,44 @@ initScarlet({
   camDir: () => ({ x: Math.sin(yaw), z: Math.cos(yaw) }),
   toast: (html, ms) => toast(html, ms),
 });
+// Midtown's boxing club (boxing.js)
+let bagHit = { id: null, u: 0, n: 0, h: 0, heavy: false };
+initBoxing(
+  {
+    get pos() {
+      return pos;
+    },
+    get keys() {
+      return keys;
+    },
+    touch: TOUCH,
+    wanted: () => wanted.stars > 0,
+    away: () => !!home || !!realm,
+    night: () => !!state.night,
+    toast: (html, ms) => toast(html, ms),
+    addCash: (n) => addCash(n),
+    sfx,
+    shake: (k) => (shake = Math.max(shake, k)),
+    palms: () => (hero ? [hero.palmL, hero.palmR] : null),
+    fists: () => (hero && hero.fists) || null,
+    step: (x, y, z) => boxStep(x, y, z),
+    // (your own punches, out of the ring: at the bags)
+    punching: () => {
+      const f = meleeFist();
+      if (!f || !f.act || /^hit|ko|getup/.test(f.act)) {
+        bagHit.id = null;
+        return null;
+      }
+      if (f.act !== bagHit.id || f.u < bagHit.u - 0.05) bagHit.n++;
+      bagHit.id = f.act;
+      bagHit.u = f.u;
+      bagHit.h = facing;
+      bagHit.heavy = /hook|uppercut|kick|spin|knee/.test(f.act);
+      return bagHit;
+    },
+  },
+  (x, z) => !!nearestHome(x, z, terrainH(x, z)) || enterables.some((e) => Math.hypot((e.x ?? e.xf?.cx ?? 1e9) - x, (e.z ?? e.xf?.cz ?? 1e9) - z) < 14),
+);
 // Midtown's back alleys (alleys.js): gangs and muggers after dark
 initAlleys({
   get pos() {
@@ -1534,6 +1578,7 @@ function applyTimeOfDay() {
   // and neon behind them showed through as pale blobs hanging in the air)
   glow.isEnabled = lit > 0.02 && !!(home || realm);
   if (inClub()) clubLight(); // (inside a club: its own light, not the sky's)
+  if (home && home.boxing) boxingLight();
   setSewerSky(f); // (what comes down through the grates)
   if (home && home.sewer) sewerLight();
   document.body.classList.toggle("night", state.night);
@@ -1627,6 +1672,11 @@ window.addEventListener("keydown", (e) => {
     return;
   }
   if (e.code === "Space" && !bigMapOpen) e.preventDefault(); // (on the map it presses buttons)
+  if (boxLive() && !homeBusy) {
+    // up in the ring (boxing.js): the keys are the fight's
+    if (!boxKey(e.code, e.repeat) || e.code === "KeyR") keys[e.code] = true;
+    return;
+  }
   // in a fist fight Space dodges (flip / cartwheel) instead of jumping
   if (e.code === "Space" && !e.repeat && !bigMapOpen && meleeWantsDodge()) {
     meleeDodge();
@@ -1650,7 +1700,7 @@ window.addEventListener("keydown", (e) => {
   if (e.code === "KeyF") toggleWeapon();
   if (e.code === "KeyN") skipTime();
   if (e.code === "KeyV") toggleFirstPerson();
-  if (e.code === "KeyG") weapon === "gun" && !vehicle ? nextGun() : cycleStyle();
+  if (e.code === "KeyG" && weapon === "gun" && !vehicle) nextGun();
   // 1–5: that gun (unless the number is an answer to someone)
   const slot = /^Digit([1-5])$/.exec(e.code);
   if (slot && !vehicle && !swordFight && !inConversation() && getComputedStyle(document.getElementById("missionChoice")).display === "none") {
@@ -1696,7 +1746,7 @@ let firing = false,
 // "web" (press = shoot a web line, hold = swing, release = let go; right
 // click = web zip), "fists" or "sword" (strike; right click counters /
 // blocks). F toggles. (The sword needs its clips in player.glb.)
-let weapon = "gun",
+let weapon = "fists", // (what you start with)
   webHeld = false,
   zipHeld = false;
 // Which gun "gun" is (guns.js: G for the next one, remembered between visits),
@@ -1810,6 +1860,12 @@ const syncButtons = (e) => {
   }
   const left = (e.buttons & 1) !== 0;
   mouseLeft = left;
+  if (boxLive()) {
+    fistLeft = left;
+    fistRight = false;
+    boxButtons(left, (e.buttons & 2) !== 0);
+    return;
+  }
   if (mounted()) {
     // (the vehicle's own guns: updateMounted)
     firing = aiming = webHeld = zipHeld = fistLeft = fistRight = false;
@@ -1892,7 +1948,7 @@ const weaponLabel = () =>
       ? "Web shooter <small><kbd>F</kbd> switch</small>"
       : weapon === "sword"
         ? "Sword <small><kbd>F</kbd> switch</small>"
-        : `Fists · ${meleeStyle()} <small><kbd>G</kbd> style · <kbd>F</kbd> switch</small>`;
+        : "Fists <small><kbd>F</kbd> switch</small>";
 gun.setEnabled(weapon === "gun");
 showGun();
 canvas.addEventListener("pointerdown", (e) => {
@@ -1957,6 +2013,7 @@ if (TOUCH) document.getElementById("clickToPlay").style.display = "none";
 // Touch: a finger dragged on the right of the screen looks round (as the
 // mouse does), the big button is the left mouse button, the one by it the
 // right (a toggle for the gun's sights: a thumb can't hold it and drag too).
+const boxThumbs = { l: false, r: false };
 initTouch({
   look(dx, dy) {
     const k = (aiming ? 1.6 * Math.min(1, GUN().aimFov / 0.62) ** 0.7 : 3.4) / Math.max(innerWidth, 1);
@@ -1969,6 +2026,7 @@ initTouch({
   },
   fire(on) {
     mouseLeft = on;
+    if (boxLive()) return void boxButtons((boxThumbs.l = on), boxThumbs.r);
     if (vehicle) return;
     if (handToHand()) {
       if (on && !fistLeft) meleeQueued = true;
@@ -1980,6 +2038,7 @@ initTouch({
     }
   },
   alt(on) {
+    if (boxLive()) return void boxButtons(boxThumbs.l, (boxThumbs.r = on));
     if (vehicle) return;
     if (handToHand()) {
       if (on && !fistRight) counterQueued = true;
@@ -2003,6 +2062,7 @@ initTouch({
     veh: vehicle ? vehicle.kind : null,
     guns: !!mounted(),
     weapon,
+    box: boxMode(),
     aiming,
     swim: vehicle ? null : diving ? "dive" : swimming ? (diveSpot() ? "deep" : "swim") : null,
     jet: !!(vehicle && vehicle.kind === "plane" && vehicle.spec && vehicle.spec.boostK),
@@ -4575,9 +4635,11 @@ function syncHero(dt, snapAim = false) {
   s.noFlip =
     s.trick || s.aim || dive > 0.15 || Math.max(stuntW.arms, stuntW.legs) > 0.3;
   s.blade = meleeBlade(); // (the sword: null unless it's in hand)
-  s.fistL = vehicle || (w && w.arm === armL) ? 1 : m.arms;
+  s.fist = boxFist() || (s.blade ? null : meleeFist());
+  const balled = s.fist ? (s.fist.act ? 1 : s.fist.stance) : 0;
+  s.fistL = vehicle || (w && w.arm === armL) ? 1 : Math.max(balled, m.arms);
   s.fistR =
-    vehicle || (w && w.arm === armR) || gun.isEnabled() || s.blade ? 1 : m.arms;
+    vehicle || (w && w.arm === armR) || gun.isEnabled() || s.blade ? 1 : Math.max(balled, m.arms);
   hero.update(dt, s, snapAim);
 }
 
@@ -7294,8 +7356,9 @@ pedHooks.onDown = (p, force) => {
   if (!p.ko)
     sfx.npcDeath(Math.hypot(p.x - pos.x, p.z - pos.z), panOf(p.x, p.z)); // (a knockout isn't a death)
   missionOnPedDown(p, force);
-  // (anyone but a cop or a gunman, knocked down near you: that's on you)
-  if (!p.goon && Math.hypot(p.x - pos.x, p.z - pos.z) < 40) crime("down");
+  // (anyone but a cop or a gunman, knocked down near you: that's on you — but
+  // nobody calls the police over a fist fight: they're only out cold)
+  if (!p.goon && !(p.ko && weapon !== "sword") && Math.hypot(p.x - pos.x, p.z - pos.z) < 40) crime("down");
 };
 pedHooks.onNear = (p, d) => {
   const now = performance.now();
@@ -7835,7 +7898,7 @@ let bikeSeat = true; // seen from the seat of the bike you're on (V changes it f
 try {
   firstPerson = localStorage.getItem(FP_STORE) === "1";
 } catch (e) {}
-const fpActive = () => (firstPerson || sighted()) && !vehicle;
+const fpActive = () => (firstPerson || sighted()) && !vehicle && !boxLive();
 const VM_GROUP = 2; // reticles use 1; the hands go over everything
 const vmRoot = new BABYLON.TransformNode("vmRoot", scene);
 vmRoot.parent = camera;
@@ -8352,7 +8415,7 @@ function seatCamera(dt) {
   // (on a bike, down far enough to have the bars and the clocks at the
   // bottom of the view; in a bus / lorry, down to its big flat wheel)
   const big = !bike && specOf(v).ht > 2.2;
-  const down = bike ? 0.3 : big ? 0.06 : -0.04;
+  const down = bike ? 0.3 : big ? 0.13 : 0.1;
   camera.rotation.set(clamp(pitch + down + (v.mesh.rotation.x || 0), -1.3, 1.3), yaw, 0);
   if (shake > 0.001) {
     const s = shake * shake * 0.12;
@@ -8413,6 +8476,9 @@ function updateFirstPersonCamera(dt) {
   camBase.copyFrom(camera.position);
   camOff.set(0, 0, 0);
   camPivotY = camPrevY = pos.y;
+  // squared up to someone: your eyes stay on them (never with a gun out)
+  if (handToHand() && !airborne && !diving && downTimer <= 0) fightCamera(dt, 0);
+  else fightTurn = 0;
   // never any roll: the horizon stays level (see keepCameraLevel)
   camera.rotation.set(clamp(pitch - vmKick * 0.004, -1.5, 1.5), yaw, 0);
   // coming in from the third person camera (sightsIn)
@@ -8420,6 +8486,10 @@ function updateFirstPersonCamera(dt) {
     camera.position.addInPlace(_camIn.scale(camIn));
     camIn *= Math.exp(-dt * 22);
   } else camIn = 0;
+  // (a blow landing, or taken: seen from the eyes, a smaller nudge)
+  moveJolt(dt);
+  camera.position.x += joltAt.x * 0.5;
+  camera.position.z += joltAt.z * 0.5;
   if (shake > 0.001) {
     const s = shake * shake * 0.18;
     camera.position.addInPlaceFromFloats(
@@ -8593,6 +8663,51 @@ const camOff = new V3(), // camera offset from the pivot (smoothed in the air)
   camBase = new V3(); // camera position before shake
 let camInit = false;
 const SWING_EXTRA_DIST = 4; // how much further back the camera sits while swinging
+// ---- the fight camera (fists and sword). It comes round a little to the side,
+// so the person you're fighting isn't hidden behind you, looks between the two
+// of you, and goes with each blow: a nudge the way it went, a touch closer on the
+// heavy ones, and right in for the last one going down.
+const FIGHT_SIDE = 0.95; // (rad) how far round from straight behind you
+const joltAt = { x: 0, z: 0, vx: 0, vz: 0, zoom: 0 };
+function fightJolt(ux, uz, k) {
+  joltAt.vx += ux * k * 2.6;
+  joltAt.vz += uz * k * 2.6;
+  joltAt.zoom = Math.min(1, joltAt.zoom + k * 0.6);
+}
+// (a stiff, well damped spring: there and back in about a quarter of a second)
+function moveJolt(dt) {
+  const n = Math.max(1, Math.ceil(dt / 0.01)), h = dt / n;
+  for (let i = 0; i < n; i++) {
+    joltAt.vx += (-420 * joltAt.x - 26 * joltAt.vx) * h;
+    joltAt.vz += (-420 * joltAt.z - 26 * joltAt.vz) * h;
+    joltAt.x += joltAt.vx * h;
+    joltAt.z += joltAt.vz * h;
+  }
+  joltAt.zoom *= Math.exp(-dt * 6);
+}
+let fightRoom = 4.1,
+  fightTurn = 0, // how fast it's coming round (rad/s, eased)
+  fightSideOf = 1; // which side of you it's on
+// (side: how far round to stand; 0, through your own eyes: straight at them)
+function fightCamera(dt, side = FIGHT_SIDE) {
+  const f = meleeFocus();
+  let want = 0;
+  if (f && !aiming && !vehicle && performance.now() - lastMouseAt > 700) {
+    const dx = f.x - pos.x,
+      dz = f.z - pos.z,
+      d = Math.hypot(dx, dz);
+    if (d > 0.3 && d < 6) {
+      const off = angDiff(Math.atan2(dx, dz), yaw); // (+: they're to the right of where you look)
+      if (Math.abs(off) > 0.12 && Math.abs(off) < 1.9) fightSideOf = Math.sign(off);
+      const e = off - fightSideOf * side;
+      // (near enough is left alone: it only moves when it needs to)
+      if (Math.abs(e) > 0.28) want = clamp((e - Math.sign(e) * 0.2) * 2.4, -2.2, 2.2);
+    }
+  }
+  fightTurn += (want - fightTurn) * (1 - Math.exp(-dt * 5));
+  if (Math.abs(fightTurn) > 0.001) yaw += fightTurn * dt;
+  return f;
+}
 const camLook = { x: 0, z: 0 },
   camWant = new V3(),
   lookAt = new V3();
@@ -8622,6 +8737,27 @@ function armClear(tp, dist) {
       return Math.max(0, s - 0.6);
   }
   return dist;
+}
+// a boxing match (boxing.js) has a camera of its own; the mouse swings it a little
+let ringYaw = 0, ringFov = 0;
+function ringCamera(dt) {
+  const c = boxCamera(dt, angDiff(yaw, ringYaw));
+  if (!c) {
+    ringYaw = yaw;
+    if (ringFov) camera.fov = ringFov;
+    ringFov = 0;
+    return false;
+  }
+  if (!ringFov) ringFov = camera.fov;
+  camera.fov = c.fov;
+  const j = shake * 0.16, dx = c.tx - c.x, dy = c.ty - c.y, dz = c.tz - c.z;
+  shake = Math.max(0, shake - dt * 1.4);
+  camera.position.set(c.x + (Math.random() - 0.5) * j, c.y + (Math.random() - 0.5) * j, c.z + (Math.random() - 0.5) * j);
+  yaw = ringYaw = Math.atan2(dx, dz);
+  pitch = 0.12;
+  camera.rotation.set(-Math.atan2(dy, Math.hypot(dx, dz)), yaw, 0);
+  camBase.copyFrom(camera.position);
+  return true;
 }
 function updateCamera(dt) {
   keepCameraLevel();
@@ -8659,6 +8795,7 @@ function updateCamera(dt) {
     seatCamera(dt);
     return;
   }
+  if (home && home.boxing && ringCamera(dt)) return;
   const eyes = fpActive();
   if (eyes !== camEyes) {
     camEyes = eyes;
@@ -8737,11 +8874,29 @@ function updateCamera(dt) {
     ((free ? clamp((sp - 8) / 30, 0, 1) * 2 : 0) - camExtra) *
     (1 - Math.exp(-dt * 2.5));
   dist += camExtra + SWING_EXTRA_DIST * swingCam; // swinging: sit further back to see more of the city
-  if (free) dist += 1.6 * meleeCam(); // fist fight: back a little to see who's coming
+  moveJolt(dt);
+  const foe = free && !airborne ? fightCamera(dt) : ((fightTurn = 0), null);
+  // a fight: in close (further back for a crowd), and right in for the knockout
+  if (free) {
+    fightRoom += (meleeRoom() - fightRoom) * (1 - Math.exp(-dt * 2));
+    dist += (Math.min(dist, fightRoom) - dist) * meleeCam() - 1.1 * smooth(0, 0.6, meleeKO()) - 0.3 * joltAt.zoom;
+  }
+  let lookX = 0,
+    lookZ = 0;
+  if (foe) {
+    const fx = foe.x - pos.x,
+      fz = foe.z - pos.z,
+      fd = Math.hypot(fx, fz) || 1,
+      go = Math.min(fd * 0.5, 1.1) * meleeCam();
+    lookX = (fx / fd) * go;
+    lookZ = (fz / fd) * go;
+    side += (0.35 - side) * meleeCam(); // (the two of you in the middle)
+    h -= 0.18 * meleeCam();
+  }
   const la = free && airborne && hs > 0.5 ? Math.min(hs * 0.08, 2.4) / hs : 0;
   const kl = 1 - Math.exp(-dt * 3);
-  camLook.x += (v.x * la - camLook.x) * kl;
-  camLook.z += (v.z * la - camLook.z) * kl;
+  camLook.x += (v.x * la + lookX - camLook.x) * kl;
+  camLook.z += (v.z * la + lookZ - camLook.z) * kl;
   // the pivot trails the body's height a little in the air, so the arc of a
   // swing doesn't jerk the view up and down
   // (it catches up faster the further it falls behind, instead of hitting a
@@ -9099,6 +9254,12 @@ function updateCamera(dt) {
   // follows on from there (not from a shaken position)
   camBase.copyFrom(camera.position);
   camOff.copyFrom(camera.position).subtractInPlace(camTarget);
+  if (free && (Math.abs(joltAt.x) > 1e-4 || Math.abs(joltAt.z) > 1e-4)) {
+    camera.position.x += joltAt.x;
+    camera.position.z += joltAt.z;
+    camTarget.x += joltAt.x * 0.4; // (it turns a little too, not just slides)
+    camTarget.z += joltAt.z * 0.4;
+  }
   if (shake > 0.001) {
     // crash shake
     const s = shake * shake * 0.45;
@@ -9138,7 +9299,7 @@ function updateCamera(dt) {
       ? GUN().aimFov
       : vehicle
         ? 1.05 + clamp(Math.abs(vehicle.speed) / 40, 0, 1) * 0.15
-        : 1.0 + clamp(airSpeed / SWING_MAX, 0, 1) * 0.25; // widen while web-swinging
+        : 1.0 + clamp(airSpeed / SWING_MAX, 0, 1) * 0.25 - (free ? 0.1 * smooth(0, 0.6, meleeKO()) : 0); // widen while web-swinging
   camera.fov += (fovT - camera.fov) * (1 - Math.exp(-dt * fovRate()));
 }
 
@@ -9371,7 +9532,8 @@ function updateSound(dt) {
     traffic: traf,
     swim,
     party: home || realm ? null : partyAudio(),
-    club: home && home.club ? clubAudio() : home || realm ? null : scarletAudio(),
+    crowd: boxingCrowd(),
+    club: home && home.boxing ? boxingAudio() : home && home.club ? clubAudio() : home || realm ? null : scarletAudio(),
     busk: home || realm ? null : scarletBusk(),
     heli: (() => {
       const h = !home && !realm && heliSource();
@@ -9399,6 +9561,8 @@ function updateHud(dt) {
         ? sewerLoc()
         : home.club
         ? `${home.label} · Scarlet Row`
+        : home.boxing
+        ? "Iron Corner · Midtown"
         : `${home.typeLabel || home.label} · No. ${home.no}`
     : "";
   for (const e of enterables) {
@@ -9517,6 +9681,8 @@ function updateHud(dt) {
           : ""
         : home.club
         ? clubPrompt(pos.x, pos.z)
+        : home.boxing
+        ? boxingPrompt(pos)
         : atExit(pos.x, pos.z)
           ? "<kbd>E</kbd> Leave"
           : "";
@@ -9569,6 +9735,7 @@ function updateHud(dt) {
     else if (jobPrompt()) pr = jobPrompt();
     else if (onGround && dealPrompt()) pr = dealPrompt();
     else if (onGround && scarletPrompt(pos)) pr = scarletPrompt(pos);
+    else if (onGround && !realm && boxingDoorPrompt(pos)) pr = boxingDoorPrompt(pos);
     else if (hm) pr = `<kbd>E</kbd> Enter ${hm.label.toLowerCase()}`;
     else if (weapon === "web" && !home) pr = webPrompt("Web launch");
   }
@@ -9794,6 +9961,11 @@ function drawMinimap() {
     }
   // Scarlet Row's open doors (at night), and Roxy when she has work
   if (!realm) {
+    const bx = boxingClub().door;
+    if (bx) {
+      dot(bx.x, bx.z, 4.6, "#140a0a");
+      dot(bx.x, bx.z, 3.4, "#ff3b2f");
+    }
     for (const m of scarletMarkers()) {
       dot(m.x, m.z, 4.2, "#140a1e");
       dot(m.x, m.z, 3, m.col);
@@ -10158,6 +10330,8 @@ for (let i = 0; i + 1 < MOORINGS.length; i += 2) {
     desc: "Motorboats",
   });
 }
+if (boxingClub().door)
+  MAP_PLACES.push({ key: "boxing", cat: "building", icon: "glove", x: boxingClub().door.x, z: boxingClub().door.z, name: "Iron Corner Boxing Club", desc: "Fight your way up the ladder · cash purses · always open" });
 // Scarlet Row: the street, and each of its doors (they open at night)
 {
   const vs = scarletVenues();
@@ -10226,6 +10400,7 @@ function toggleBigMap(force) {
 // ---------------------------------------------------------------- start + debug params
 // ?night=1  ?time=<hours>  ?ride=car|bike  ?b=<enterable>&f=<floor>  ?jump=1  ?at=x,z,yaw  ?pitch= ?dist=
 window.__city = {
+  boxing: boxTest,
   plaza: landmarks.times,
   pos,
   enterables,
@@ -10430,6 +10605,85 @@ function clubTransition(entering, v) {
       }),
     );
   }, 380);
+}
+
+// The Iron Corner (boxing.js): the same again, open all hours. Fists only.
+let boxWeapon = null;
+function boxingTransition(entering) {
+  if (homeBusy) return;
+  homeBusy = true;
+  sfx.door();
+  for (const k in keys) keys[k] = false;
+  firing = false;
+  aiming = false;
+  fadeEl.classList.add("on");
+  setTimeout(() => {
+    const at = entering ? enterBoxing() : leaveBoxing(), d = boxingClub().door;
+    home = entering ? { boxing: true, label: "Iron Corner", tx: d.x, tz: d.z } : null;
+    if (entering) {
+      boxWeapon = weapon;
+      setWeapon("fists");
+    } else if (boxWeapon) setWeapon(boxWeapon);
+    camera.layerMask = entering ? INSIDE_MASK : WORLD_MASK;
+    applyTimeOfDay(); // (the hall's light, or the sky's back)
+    boxStep(at.x, at.y, at.z);
+    yaw = facing = at.yaw;
+    camera.position.set(pos.x, pos.y + 1.8, pos.z);
+    updateCamera(1);
+    if (entering) toast("IRON CORNER<small>The ring is straight ahead: up the steps to fight whoever's next</small>", 3400);
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        fadeEl.classList.remove("on");
+        homeBusy = false;
+      }),
+    );
+  }, 380);
+}
+function boxStep(x, y, z) {
+  pos.set(x, y, z);
+  vy = 0;
+  onGround = true;
+  airVel.x = airVel.z = 0;
+  player.rotation.x = player.rotation.z = 0;
+}
+// bright over the ring (the light comes from above), the hall round it dark
+// because of its own colours
+function boxingLight() {
+  hemi.intensity = 1.02;
+  hemi.diffuse = new C3(1, 0.96, 0.88);
+  hemi.groundColor = new C3(0.3, 0.29, 0.34);
+  sun.intensity = 0.04;
+  glow.isEnabled = false; // (it shows through people: the neon's haze is painted on)
+}
+// In a bout boxing.js says where you are; here you're put there, and the legs
+// told which way they're stepping.
+function ringPlayer(dt) {
+  const p = boxPlayer(dt);
+  if (!p) {
+    moveAmt = 0;
+    return; // (the card's up: you wait where you stand)
+  }
+  const v = p.still ? 0 : Math.hypot(p.vx, p.vz), go = v > 0.25;
+  pos.set(p.x, p.y, p.z);
+  facing = p.h;
+  vy = 0;
+  onGround = true;
+  airT = landT = 0;
+  visY = p.y;
+  visOff = null;
+  if (go) {
+    const sn = Math.sin(facing), cs = Math.cos(facing);
+    stepF = (p.vx * sn + p.vz * cs) / v;
+    stepR = (p.vx * cs - p.vz * sn) / v;
+  }
+  stepSlow = true;
+  moveAmt += ((go ? 0.6 : 0) - moveAmt) * Math.min(1, dt * 12);
+  walkPhase += dt * 2.6 * v;
+  player.position.set(p.x, p.y, p.z);
+  player.rotation.set(p.lean, facing, p.roll);
+  blob.setEnabled(true);
+  blob.position.set(p.x, p.y + 0.02, p.z);
+  blob.scaling.set(1, 1, 1);
 }
 
 // ---------------------------------------------------------------- the sewers
@@ -11099,6 +11353,9 @@ initMelee({
   // the sword's attacks (hero.js), while it's the weapon in hand
   blade: () =>
     (weapon === "sword" && !vehicle && !swimming && hero && hero.sword) || null,
+  // the fist-fight animations (hero.js): null without a character model
+  fistClips: () => (hero && hero.fists) || null,
+  jolt: (ux, uz, k) => fightJolt(ux, uz, k),
   gunUp: () => weapon === "gun" && (aiming || firing || aimTimer > 0),
   speed: () => {
     const v = playerVel();
@@ -11114,11 +11371,11 @@ initMelee({
         : p.alley
           ? alleyHit(p, dmg, fx, fz, how)
           : missionHitGoon(p, dmg, fx, fz, how),
-  onAssault: () => crime("punch"),
+  // (bare hands: no police. A sword is another matter)
+  onAssault: () => weapon === "sword" && crime("punch"),
   spark: (x, y, z, size, life) => spark(new V3(x, y, z), size, life),
   shake: (a) => (shake = Math.max(shake, a)),
   pan: (x, z) => panOf(x, z),
-  toast: (html, ms) => toast(html, ms),
 });
 
 // ---- the character model: swapped in for the rig's shapes once it has loaded
@@ -11244,7 +11501,7 @@ releaseMaterials();
 engine.runRenderLoop(() => {
   perfBegin();
   const rdt = frameDt();
-  const dt = rdt * missionTimeScale() * meleeTimeScale(rdt);
+  const dt = rdt * missionTimeScale() * meleeTimeScale(rdt) * boxTimeScale(rdt);
   const now = performance.now();
   if (interactQueued) {
     interactQueued = false;
@@ -11257,6 +11514,8 @@ engine.runRenderLoop(() => {
       } else if (home.academy) academy.interact();
       else if (home.club) {
         if (clubInteract(pos.x, pos.z) === "leave") clubTransition(false);
+      } else if (home.boxing) {
+        if (boxingInteract(pos) === "leave") boxingTransition(false);
       } else if (atExit(pos.x, pos.z)) homeTransition(false);
     } else if (vehicle) {
       if (vehicle.kind === "plane") leavePlane();
@@ -11285,6 +11544,10 @@ engine.runRenderLoop(() => {
           if (sd.v && jobActive()) toast("THE BOUNCER<small>“You're working tonight, aren't you? Off you go.”</small>", 2400);
           else if (sd.v) clubTransition(true, sd.v);
           else if (sd.why) toast(sd.why, 2600);
+        } else if (boxingDoor(pos)) {
+          const bd = boxingDoor(pos);
+          if (bd.go) boxingTransition(true);
+          else toast(bd.why, 2600);
         } else {
           const h = nearestHome(pos.x, pos.z, pos.y);
           if (h) homeTransition(true, h);
@@ -11345,7 +11608,8 @@ engine.runRenderLoop(() => {
   updateAlleys(dt);
   setJobHudHidden(!!home || !!realm || homeBusy);
   updateJobs(dt);
-  if (!homeBusy) updateMelee(dt); // fist fights (before the player moves: it drives lunges)
+  if (home && home.boxing && !homeBusy) stepBoxing(dt);
+  if (!homeBusy && !boxLive()) updateMelee(dt); // fist fights (before the player moves: it drives lunges)
   // the Gatekeeper (her blows land through melee.js, so: also before you move)
   if (!home && !realm && !homeBusy)
     updateVillain(dt, { pos, vehicle, dead: playerDead });
@@ -11357,7 +11621,10 @@ engine.runRenderLoop(() => {
   if (homeBusy) {
     /* frozen while the screen is black */
   } else if (vehicle) updateVehicle(dt);
-  else {
+  else if (boxLive()) {
+    ringPlayer(dt);
+    syncHero(dt);
+  } else {
     updatePlayer(dt);
     // (you can't walk through the Gatekeeper)
     const vp = !home && !realm && villainPush(pos);
@@ -11429,9 +11696,11 @@ engine.runRenderLoop(() => {
           : pos,
       vehicle,
     });
+  boxingFrame(dt);
   if (!homeBusy) trackVelocity(dt);
   updateGunFeel(dt);
   updateCamera(dt);
+  if (home && home.boxing) updateBoxing(dt, camera.position); // (the crowd)
   // first person: the hands hang off the camera, so they (and the shot / web
   // that leaves them) are placed after it has moved this frame
   updateViewModel(dt);

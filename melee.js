@@ -9,14 +9,13 @@
 //
 //   You      Q (or left click with fists out) strikes. You step in to whoever
 //            is in the direction you're pushing (or looking) and chain into
-//            the next move of your fighting style; 12 clean hits in a row and
+//            the next move (jab, cross, hook, uppercut); 12 clean hits in a row and
 //            the next is a COMBO TAKEDOWN (it finishes someone below 40%).
 //            R / right click: COUNTER when the bolt over an attacker's head
 //            flares (the last moment of their wind-up); otherwise it raises
 //            your guard — BLOCK while held, a PARRY if it goes up just as the
 //            blow lands. Space in a fight DODGEs (front / back flip, cartwheel
 //            to the side) — the only answer to a red-bolt charge.
-//            G changes style: Boxing, Muay Thai, Kung Fu, Taekwondo.
 //            With the SWORD (F, if player.glb has its clips) the moves are the
 //            model's clips: slash → chop → backhand → low spin, the advancing
 //            great-sword combo as the combo takedown, a running leap at anyone
@@ -38,7 +37,8 @@
 // animates a brawling ped from the pose values set here, and main.js applies
 // the player's movement / facing / pose (see the hooks in initMelee).
 import { scene, clamp, rr, rand, angDiff, terrainH } from "./engine.js";
-import { peds, enterBrawl, leaveBrawl, knockDown, scare } from "./people.js";
+import { peds, enterBrawl, leaveBrawl, knockDown, scare, KO_SPEED, GETUP } from "./people.js";
+import { fistsLoaded, fistClip, fightPose } from "./fistClips.js";
 import { blocked } from "./combat.js";
 import * as sfx from "./sound.js";
 
@@ -78,80 +78,89 @@ function M(name, o) {
 }
 const H2 = (o) => [o, o];   // hold a pose across two keyframes
 
-const STYLES = [
-  {
-    name: "Boxing",
-    desc: "Fast hands: jab, cross, hook, uppercut",
-    moves: [
-      M("Jab", { dur: 0.3, hits: [0.4], dmg: 11, kf: [[0.38, { aLx: -1.62, aLz: 0.05, eL: -0.05, twist: 0.45, lean: 0.16 }], [0.55, { aLx: -1.58, aLz: 0.05, eL: -0.12, twist: 0.42, lean: 0.15 }]] }),
-      M("Cross", { dur: 0.34, hits: [0.42], dmg: 14, kf: [[0.4, { aRx: -1.62, aRz: 0.05, eR: -0.02, twist: -0.45, lean: 0.22, hRx: 0.42, kR: 0.55 }], [0.56, { aRx: -1.58, aRz: 0.05, eR: -0.1, twist: -0.42, lean: 0.2, hRx: 0.4, kR: 0.5 }]] }),
-      M("Left hook", { dur: 0.38, hits: [0.5], dmg: 16, reach: 1.2, kf: [[0.24, { twist: -0.2, aLx: -1.25, aLz: 0.8, eL: -1.7 }], [0.5, { twist: 0.75, aLx: -1.45, aLz: 1.25, eL: -1.45, lean: 0.14 }], [0.62, { twist: 0.7, aLx: -1.4, aLz: 1.2, eL: -1.5, lean: 0.12 }]] }),
-      M("Uppercut", { dur: 0.5, hits: [0.5], dmg: 24, units: 2, heavy: true, floor: true, push: 2.2, kf: [[0.3, { aRx: -0.25, aRz: 0.25, eR: -1.9, y: -0.2, lean: 0.3, twist: 0.15, kL: 0.65, kR: 0.7, hLx: -0.55, hRx: 0.0 }], [0.5, { aRx: -2.5, aRz: 0.1, eR: -1.35, y: 0.05, lean: -0.18, twist: -0.5 }], [0.66, { aRx: -2.45, aRz: 0.1, eR: -1.4, y: 0.03, lean: -0.15, twist: -0.45 }]] }),
-    ],
-    finisher: M("Haymaker", { dur: 0.62, hits: [0.52], dmg: 40, units: 4, heavy: true, floor: true, push: 3, step: 0.5, kf: [[0.3, { aRx: -0.9, aRz: 1.1, eR: -1.4, twist: 0.55, lean: -0.05, y: -0.05 }], [0.52, { aRx: -1.85, aRz: 0.55, eR: -0.35, twist: -0.75, lean: 0.3, hRx: 0.45, kR: 0.5 }], [0.7, { aRx: -1.5, aRz: 0.4, eR: -0.5, twist: -0.7, lean: 0.28, hRx: 0.4, kR: 0.5 }]] }),
-    counter: M("Slip & cross", { dur: 0.5, hits: [0.55], dmg: 22, units: 2, heavy: true, push: 2.2, kf: [[0.25, { roll: 0.3, y: -0.16, twist: 0.4, lean: 0.2, kL: 0.6, kR: 0.6 }], [0.55, { aRx: -1.62, eR: 0, aRz: 0.05, twist: -0.5, lean: 0.22, roll: -0.05 }], [0.7, { aRx: -1.55, eR: -0.1, twist: -0.45, lean: 0.2 }]] }),
-  },
-  {
-    name: "Muay Thai",
-    desc: "Elbows, knees and roundhouse kicks",
-    moves: [
-      M("Elbow", { dur: 0.36, hits: [0.45], dmg: 15, reach: 1.15, kf: [[0.2, { twist: 0.3, aRx: -1.3, aRz: 0.6, eR: -2.5 }], [0.45, { twist: -0.7, aRx: -1.55, aRz: 1.0, eR: -2.6, lean: 0.18 }], [0.6, { twist: -0.65, aRx: -1.5, aRz: 0.95, eR: -2.55, lean: 0.16 }]] }),
-      M("Clinch knee", { dur: 0.45, hits: [0.5], dmg: 17, kick: true, reach: 1.15, kf: [[0.2, { aLx: -1.45, eL: -1.1, aRx: -1.45, eR: -1.1, lean: 0.15 }], ...H2({ aLx: -1.25, eL: -1.4, aRx: -1.25, eR: -1.4, hRx: -1.9, kR: 2.1, hLx: 0.1, kL: 0.15, lean: -0.12, y: 0.04 }).map((q, i) => [0.5 + i * 0.12, q])] }),
-      M("Roundhouse", { dur: 0.55, hits: [0.5], dmg: 22, kick: true, reach: 1.6, push: 2, kf: [[0.2, { twist: 0.45, hLx: -0.1, kL: 0.2 }], ...H2({ hRx: -0.75, hRz: 1.45, kR: 0.2, hLx: 0.05, kL: 0.1, twist: -0.95, roll: 0.4, aLx: -0.9, aLz: 0.3, eL: -1.6, aRx: 0.1, aRz: 0.7, eR: -0.4 }).map((q, i) => [0.5 + i * 0.12, q])] }),
-      M("Teep", { dur: 0.45, hits: [0.48], dmg: 16, kick: true, reach: 1.55, push: 3.2, heavy: true, kf: [[0.25, { hLx: -1.3, kL: 1.7, lean: -0.05 }], [0.48, { hLx: -1.5, kL: 0.05, lean: -0.3, aLx: -0.5, aLz: 0.4, eL: -1.2 }], [0.66, { hLx: -1.2, kL: 1.4 }]] }),
-    ],
-    finisher: M("Flying knee", { dur: 0.66, hits: [0.52], dmg: 40, units: 4, heavy: true, floor: true, kick: true, push: 3, step: 1.2, kf: [[0.28, { y: -0.18, kL: 0.75, kR: 0.75, hLx: -0.5, hRx: -0.3, lean: 0.2 }], [0.52, { y: 0.55, hRx: -2.0, kR: 2.2, hLx: 0.35, kL: 1.1, lean: -0.15, aLx: -2.5, eL: -1.0, aRx: -2.5, eR: -1.0 }], [0.74, { y: 0.22, hRx: -1.2, kR: 1.6, hLx: 0.1, kL: 0.8, aLx: -1.8, eL: -1.4, aRx: -1.8, eR: -1.4 }]] }),
-    counter: M("Catch & elbow", { dur: 0.55, hits: [0.55], dmg: 24, units: 2, heavy: true, push: 2, kf: [[0.25, { aLx: -1.5, aLz: 0.35, eL: -1.0, twist: 0.35, lean: -0.05 }], ...H2({ aLx: -1.3, aLz: 0.2, eL: -1.2, aRx: -1.55, aRz: 1.0, eR: -2.6, twist: -0.75, lean: 0.2 }).map((q, i) => [0.55 + i * 0.13, q])] }),
-  },
-  {
-    name: "Kung Fu",
-    desc: "Palm strikes, chain punches, spinning kicks",
-    moves: [
-      M("Palm strike", { dur: 0.32, hits: [0.42], dmg: 12, push: 2, kf: [...H2({ aLx: -1.55, aLz: 0.0, eL: -0.12, twist: 0.5, lean: 0.2, hLx: -0.5, kL: 0.55, y: -0.12 }).map((q, i) => [0.4 + i * 0.15, q])] }),
-      M("Chain punches", {
-        dur: 0.55, hits: [0.2, 0.38, 0.56], dmg: 6, reach: 1.2, push: 0.6,
-        kf: [0.17, 0.32, 0.47, 0.62].map((t, i) => [t, i % 2 ? { aLx: -1.6, eL: -0.05, aRx: -1.0, eR: -1.4, twist: 0.3, lean: 0.15 } : { aRx: -1.6, eR: -0.05, aLx: -1.0, eL: -1.4, twist: -0.1, lean: 0.15 }]),
-      }),
-      M("Spinning hook kick", { dur: 0.62, hits: [0.55], dmg: 22, kick: true, reach: 1.6, push: 2.4, heavy: true, kf: [[0.12, {}], [0.4, { spin: -3.2, hRz: 0.8, hRx: -0.3, kR: 0.6, lean: -0.1 }], [0.58, { spin: -5.2, hRz: 1.45, hRx: -0.5, kR: 0.15, roll: 0.4, lean: -0.15 }], [0.78, { spin: -TAU, hRz: 0.3, kR: 0.4 }], [1, { spin: -TAU }]] }),
-      M("Tiger claw", { dur: 0.42, hits: [0.48], dmg: 15, reach: 1.25, kf: [[0.22, { aRx: -2.3, aRz: 0.5, eR: -1.2, twist: 0.4, y: 0.03 }], [0.48, { aRx: -1.2, aRz: 0.2, eR: -0.4, twist: -0.5, lean: 0.3, y: -0.12, kL: 0.5, kR: 0.55 }], [0.62, { aRx: -1.0, eR: -0.5, twist: -0.45, lean: 0.28, y: -0.1 }]] }),
-    ],
-    finisher: M("Dragon kick", { dur: 0.7, hits: [0.5], dmg: 40, units: 4, heavy: true, floor: true, kick: true, push: 3.5, step: 1.6, kf: [[0.25, { y: -0.2, kL: 0.8, kR: 0.8, lean: 0.25 }], [0.5, { y: 0.6, hLx: -1.65, kL: 0.0, hRx: -0.6, kR: 1.9, lean: -0.3, aLx: -0.3, aLz: 0.9, eL: -0.5, aRx: -0.2, aRz: 1.0, eR: -0.5 }], [0.7, { y: 0.3, hLx: -1.2, kL: 0.4, hRx: -0.5, kR: 1.4 }]] }),
-    counter: M("Parry & double palm", { dur: 0.55, hits: [0.55], dmg: 24, units: 2, heavy: true, push: 4, kf: [[0.22, { aLx: -1.35, aLz: 0.8, eL: -1.6, twist: -0.3 }], ...H2({ aLx: -1.55, aLz: 0.15, eL: -0.1, aRx: -1.55, aRz: 0.15, eR: -0.1, lean: 0.25, twist: 0.1, y: -0.1, hLx: -0.55, kL: 0.6 }).map((q, i) => [0.55 + i * 0.15, q])] }),
-  },
-  {
-    name: "Taekwondo",
-    desc: "Snap, side, axe and tornado kicks",
-    moves: [
-      M("Front snap kick", { dur: 0.42, hits: [0.45], dmg: 14, kick: true, reach: 1.55, kf: [[0.22, { hRx: -1.35, kR: 1.7, lean: -0.05 }], [0.45, { hRx: -1.6, kR: 0.05, lean: -0.2, aLx: -0.5, aLz: 0.4, eL: -1.3 }], [0.65, { hRx: -1.2, kR: 1.5 }]] }),
-      M("Side kick", { dur: 0.5, hits: [0.5], dmg: 18, kick: true, reach: 1.7, push: 2.6, kf: [[0.25, { twist: 1.0, hLz: 0.9, kL: 1.7, hLx: -0.4, roll: -0.25 }], ...H2({ twist: 1.35, hLz: 1.5, kL: 0.05, hLx: -0.15, roll: -0.55, aRx: -0.3, aRz: 0.8, eR: -0.6 }).map((q, i) => [0.5 + i * 0.15, q])] }),
-      M("Axe kick", { dur: 0.55, hits: [0.55], dmg: 20, kick: true, reach: 1.5, heavy: true, kf: [[0.35, { hRx: -2.6, kR: 0.05, hRz: 0.35, lean: -0.32, aLx: -1.0, eL: -1.2 }], [0.55, { hRx: -0.7, kR: 0.05, hRz: 0.1, lean: 0.15 }], [0.7, { hRx: -0.3, kR: 0.3 }]] }),
-      M("Back-spin kick", { dur: 0.6, hits: [0.55], dmg: 22, kick: true, reach: 1.6, push: 3, heavy: true, kf: [[0.15, { aLx: -1.3, aLz: 0.7, eL: -1.6 }], [0.4, { spin: -2.3, lean: 0.5, hRx: 0.4, kR: 1.6 }], [0.55, { spin: -3.14, lean: 0.7, hRx: 1.4, kR: 0.05 }], [0.75, { spin: -3.6, lean: 0.3, hRx: 0.5, kR: 0.8 }], [1, { spin: -TAU }]] }),
-    ],
-    finisher: M("Tornado kick", { dur: 0.75, hits: [0.55], dmg: 40, units: 4, heavy: true, floor: true, kick: true, push: 3.2, step: 1.0, kf: [[0.1, { y: -0.15, kL: 0.6, kR: 0.6 }], [0.35, { spin: -3.3, y: 0.45, kL: 1.2, hLx: -0.6, hRx: -0.3, kR: 1.0 }], [0.55, { spin: -5.0, y: 0.5, hRz: 1.5, hRx: -0.6, kR: 0.15, roll: 0.45, kL: 1.4, hLx: -0.7 }], [0.75, { spin: -TAU, y: 0.15, hRz: 0.3 }], [1, { spin: -TAU }]] }),
-    counter: M("Check & side kick", { dur: 0.58, hits: [0.55], dmg: 24, units: 2, heavy: true, kick: true, push: 3.2, reach: 1.7, kf: [[0.2, { aLx: -1.3, aLz: 0.7, eL: -1.6 }], [0.38, { twist: 1.0, hLz: 0.9, kL: 1.7, hLx: -0.4, roll: -0.25 }], ...H2({ twist: 1.35, hLz: 1.5, kL: 0.05, hLx: -0.15, roll: -0.55, aRx: -0.3, aRz: 0.8, eR: -0.6 }).map((q, i) => [0.55 + i * 0.13, q])] }),
-  },
-];
+// Your bare-hand moves without the fighting animations (models/fists.bin
+// missing, or no character model); with them it's FIST_MOVES, below.
+const FISTS = {
+  // the chain, in order
+  moves: [
+    M("Jab", { dur: 0.3, hits: [0.4], dmg: 11, kf: [[0.38, { aLx: -1.62, aLz: 0.05, eL: -0.05, twist: 0.45, lean: 0.16 }], [0.55, { aLx: -1.58, aLz: 0.05, eL: -0.12, twist: 0.42, lean: 0.15 }]] }),
+    M("Cross", { dur: 0.34, hits: [0.42], dmg: 14, kf: [[0.4, { aRx: -1.62, aRz: 0.05, eR: -0.02, twist: -0.45, lean: 0.22, hRx: 0.42, kR: 0.55 }], [0.56, { aRx: -1.58, aRz: 0.05, eR: -0.1, twist: -0.42, lean: 0.2, hRx: 0.4, kR: 0.5 }]] }),
+    M("Left hook", { dur: 0.38, hits: [0.5], dmg: 16, reach: 1.2, kf: [[0.24, { twist: -0.2, aLx: -1.25, aLz: 0.8, eL: -1.7 }], [0.5, { twist: 0.75, aLx: -1.45, aLz: 1.25, eL: -1.45, lean: 0.14 }], [0.62, { twist: 0.7, aLx: -1.4, aLz: 1.2, eL: -1.5, lean: 0.12 }]] }),
+    M("Uppercut", { dur: 0.5, hits: [0.5], dmg: 24, units: 2, heavy: true, floor: true, push: 2.2, kf: [[0.3, { aRx: -0.25, aRz: 0.25, eR: -1.9, y: -0.2, lean: 0.3, twist: 0.15, kL: 0.65, kR: 0.7, hLx: -0.55, hRx: 0.0 }], [0.5, { aRx: -2.5, aRz: 0.1, eR: -1.35, y: 0.05, lean: -0.18, twist: -0.5 }], [0.66, { aRx: -2.45, aRz: 0.1, eR: -1.4, y: 0.03, lean: -0.15, twist: -0.45 }]] }),
+  ],
+  // the combo takedown, and the blow after a counter
+  finisher: M("Haymaker", { dur: 0.62, hits: [0.52], dmg: 40, units: 4, heavy: true, floor: true, push: 3, step: 0.5, kf: [[0.3, { aRx: -0.9, aRz: 1.1, eR: -1.4, twist: 0.55, lean: -0.05, y: -0.05 }], [0.52, { aRx: -1.85, aRz: 0.55, eR: -0.35, twist: -0.75, lean: 0.3, hRx: 0.45, kR: 0.5 }], [0.7, { aRx: -1.5, aRz: 0.4, eR: -0.5, twist: -0.7, lean: 0.28, hRx: 0.4, kR: 0.5 }]] }),
+  counter: M("Slip & cross", { dur: 0.5, hits: [0.55], dmg: 22, units: 2, heavy: true, push: 2.2, kf: [[0.25, { roll: 0.3, y: -0.16, twist: 0.4, lean: 0.2, kL: 0.6, kR: 0.6 }], [0.55, { aRx: -1.62, eR: 0, aRz: 0.05, twist: -0.5, lean: 0.22, roll: -0.05 }], [0.7, { aRx: -1.55, eR: -0.1, twist: -0.45, lean: 0.2 }]] }),
+};
 // someone floored at your feet: a hard blow (knocks them out if they're badly hurt)
 const TAKEDOWN = M("Ground takedown", { dur: 0.6, hits: [0.55], dmg: 30, units: 4, heavy: true, reach: 1.8, step: 0.1, kf: [[0.3, { y: -0.3, lean: 0.55, kL: 1.0, kR: 1.1, hLx: -0.8, hRx: -0.2, aRx: -2.6, eR: -0.6, aLx: -0.5 }], [0.55, { y: -0.5, lean: 0.8, kL: 1.4, kR: 1.5, hLx: -1.0, hRx: -0.5, aRx: -0.6, eR: -0.1 }], [0.75, { y: -0.45, lean: 0.75, kL: 1.35, kR: 1.45, hLx: -0.95, hRx: -0.45, aRx: -0.7, eR: -0.15 }]] });
 const SPECIAL_AT = 12;    // clean hits in a row for a combo takedown
-const FINISHERS = new Set(STYLES.map((st) => st.finisher));
-const isFinisher = (def) => FINISHERS.has(def) || !!def.finisher;
+const isFinisher = (def) => def === FISTS.finisher || !!def.finisher;
 const STAM_MAX = 100;
+
+// ---------------------------------------------------------------- your moves, animated
+// Each is a clip in fistClips.js. speed: how much faster than recorded; stand:
+// how far from them it lands best (m); body: it lands on the body, not the head;
+// fp: roughly the same thing for the first-person arms (at the moment it lands).
+const FIST_MOVES = {
+  jab: { dmg: 11, speed: 1.7, stand: 0.95, push: 1.2, fp: { aLx: -1.62, aLz: 0.05, eL: -0.05, twist: 0.45, lean: 0.16 } },
+  cross: { dmg: 14, speed: 1.5, stand: 0.95, push: 1.4, fp: { aRx: -1.62, aRz: 0.05, eR: -0.02, twist: -0.45, lean: 0.22 } },
+  hook: { dmg: 16, speed: 1.65, stand: 0.95, push: 1.6, fp: { twist: 0.75, aLx: -1.45, aLz: 1.25, eL: -1.45, lean: 0.14 } },
+  uppercut: { dmg: 20, speed: 1.75, stand: 1.32, units: 2, heavy: true, body: true, push: 1.8, fp: { aRx: -1.3, aRz: 0.1, eR: -0.9, twist: -0.5, lean: 0.2 } },
+  kick: { dmg: 24, speed: 1.6, stand: 1.3, units: 2, heavy: true, kick: true, body: true, floor: true, push: 2.6, fp: { aLx: -0.9, aLz: 0.4, eL: -1.4, aRx: -0.4, aRz: 0.7, eR: -0.8, lean: -0.12 } },
+  spin: { dmg: 40, speed: 1.5, stand: 1.15, units: 4, heavy: true, kick: true, floor: true, push: 3.2, finisher: true, fp: { aLx: -0.6, aLz: 0.9, eL: -0.9, aRx: -0.5, aRz: 0.9, eR: -0.8, lean: -0.2 } },
+  knee: { dmg: 24, speed: 1.6, stand: 0.85, units: 2, heavy: true, kick: true, body: true, push: 2.2, fp: { aLx: -1.35, aLz: 0.1, eL: -1.0, aRx: -1.35, aRz: 0.1, eR: -1.0 } },
+  fly: { dmg: 28, speed: 1.05, stand: 1.25, units: 3, heavy: true, kick: true, floor: true, push: 3.4, fp: { aLx: -1.2, aLz: 0.5, eL: -0.8, aRx: -0.6, aRz: 0.9, eR: -0.8, y: 0.3 } },
+  stomp: { dmg: 30, speed: 1.6, stand: 0.95, units: 4, heavy: true, kick: true, push: 0.4, takedown: true, fp: { aLx: -0.8, aLz: 0.5, eL: -1.0, aRx: -0.8, aRz: 0.5, eR: -1.0, y: -0.15, lean: 0.2 } },
+};
+// a jab snaps the head straight back; the bigger ones turn it aside
+const headClip = (blow) => (blow === "jab" && fistClip("hitHead2") ? "hitHead2" : "hitHead");
+// the string you throw by just attacking: left and right in turn
+const FIST_CHAINS = [["jab", "cross", "hook", "uppercut", "kick"], ["jab", "uppercut", "hook", "kick"]];
+const FLY_FROM = 2.6, FLY_TO = 6; // (m) someone this far off: the flying kick
+let fistsFor = null, fistDefs = {};
+// The move for clip id (null: no such clip).
+function fistDef(id) {
+  const info = H.fistClips && H.fistClips();
+  if (!info || !info[id]) return null;
+  if (fistsFor !== info) {
+    fistsFor = info;
+    fistDefs = {};
+  }
+  if (fistDefs[id]) return fistDefs[id];
+  const c = info[id], { speed, stand, fp, ...o } = FIST_MOVES[id], hit = c.hit;
+  return (fistDefs[id] = M(id, {
+    ...o,
+    fist: id, from: 0, span: 1,
+    info: id === "fly" ? { travel: true, travelAt: c.travelAt, hits: [hit] } : null,
+    dur: c.dur / speed,
+    hits: [hit],
+    // (straight on into the next one while this arm or leg is still coming back)
+    recover: hit + (c.back - hit) * 0.7,
+    reach: stand / 0.75,
+    step: 0.25,
+    kf: [[hit * 0.55, { twist: -(fp.twist || 0) * 0.4 }], [hit, fp], [Math.min(0.95, hit + 0.1), fp], [Math.min(0.99, c.back), {}]],
+  }));
+}
+const fistMove = (n) => {
+  const chain = FIST_CHAINS[fistDef("cross") ? 0 : 1];
+  return fistDef(chain[n % chain.length]);
+};
 
 // ---------------------------------------------------------------- the sword
 // Its moves are the character model's clips (hero.js); H.blade() says how long
-// each is, when its blows land and how far it carries you. They're played a
-// little faster than recorded, from just after the clip's slow start until
-// it's back in the stance; a moment after the last blow you can go straight
-// into the next move, or walk off.
-const SWORD_SPEED = 1.5;
+// each is, when its blows land and how far it carries you. They're played
+// faster than recorded, from LEAD before the first blow (the wind-up before
+// that is cut) until it's back in the stance; FOLLOW after the last blow you
+// can go straight into the next move, or walk off. (Both in s of the clip.)
+const SWORD_SPEED = 1.9, LEAD = 0.5, FOLLOW = 0.28;
 const SWORD = {
   slash: { dmg: 30, units: 2, push: 1.6 },
   chop: { dmg: 36, units: 3, heavy: true, push: 2 },
   backhand: { dmg: 32, units: 2, push: 1.8 },
   spin: { dmg: 34, units: 3, heavy: true, push: 2.4 },
-  lunge: { dmg: 24, units: 2, heavy: true, push: 1.2, speed: 1.3, finisher: true },
-  leap: { dmg: 44, units: 4, heavy: true, floor: true, push: 3, speed: 1.25 },
+  lunge: { dmg: 24, units: 2, heavy: true, push: 1.2, speed: 1.6, finisher: true },
+  leap: { dmg: 44, units: 4, heavy: true, floor: true, push: 3, speed: 1.5 },
 };
 const SWORD_CHAIN = ["slash", "chop", "backhand", "spin"];
 // (a rough swing for the first-person arms; the model plays the real thing)
@@ -174,14 +183,15 @@ function swordDef(id, takedown = false) {
   if (swordDefs[key]) return swordDefs[key];
   const c = info[id], o = SWORD[id] || SWORD.slash, speed = o.speed ?? SWORD_SPEED;
   const first = c.hits[0], last = c.hits[c.hits.length - 1];
-  const from = Math.min(0.2 / c.dur, first * 0.3), cut = Math.max(c.back, Math.min(1, last + 0.3 / c.dur)), span = cut - from;
+  // (the lunge and the leap keep their run-up: it carries you there)
+  const from = Math.max(Math.min(0.2 / c.dur, first * 0.3), o.speed ? 0 : first - LEAD / c.dur), cut = Math.max(c.back, Math.min(1, last + 0.3 / c.dur)), span = cut - from;
   const hits = c.hits.map((h) => (h - from) / span);
   return (swordDefs[key] = M((takedown ? "Finishing " : "") + id, {
     ...o,
     clip: id, from, span, info: c,
     dur: (c.dur * span) / speed,
     hits,
-    recover: Math.min(1, (last + 0.3 / c.dur - from) / span),
+    recover: Math.min(1, (last + FOLLOW / c.dur - from) / span),
     reach: clamp(c.reach + 0.45, 1.7, 3.2),
     step: 0,
     takedown,
@@ -206,12 +216,17 @@ export const foes = [];
 // wind: telegraph time (the bolt shows; counter any time in it), stand: how
 // close they step in, red: unblockable / uncounterable — dodge it.
 // quick: a fast follow-up jab (combos, and hitting back after a block / slip)
+// clip: the animation (fistClips.js) they do it with; body: it lands on yours.
 const ATK = {
-  jab: { name: "jab", pose: "jab", wind: 0.45, dmg: 9, range: 1.75, stand: 1.15 },
-  quick: { name: "quick", pose: "jab", wind: 0.4, dmg: 7, range: 1.75, stand: 1.1 },
-  hay: { name: "hay", pose: "hay", wind: 0.66, dmg: 16, range: 1.85, stand: 1.2, heavy: true },
-  kick: { name: "kick", pose: "kick", wind: 0.58, dmg: 13, range: 2.0, stand: 1.4, heavy: true },
-  rush: { name: "rush", pose: "rush", wind: 0.8, dmg: 22, range: 2.3, stand: 0.9, heavy: true, red: true },
+  jab: { name: "jab", pose: "jab", wind: 0.45, dmg: 9, range: 1.75, stand: 1.0, clip: "jab" },
+  quick: { name: "quick", pose: "jab", wind: 0.4, dmg: 7, range: 1.75, stand: 1.0, clip: "cross" },
+  cross: { name: "cross", pose: "jab", wind: 0.52, dmg: 12, range: 1.8, stand: 1.0, clip: "cross" },
+  hay: { name: "hay", pose: "hay", wind: 0.66, dmg: 16, range: 1.85, stand: 1.0, heavy: true, clip: "hook" },
+  upper: { name: "upper", pose: "hay", wind: 0.68, dmg: 15, range: 2.0, stand: 1.32, heavy: true, body: true, clip: "uppercut" },
+  knee: { name: "knee", pose: "kick", wind: 0.6, dmg: 14, range: 1.6, stand: 0.9, heavy: true, body: true, clip: "knee" },
+  spin: { name: "spin", pose: "kick", wind: 0.85, dmg: 19, range: 2.0, stand: 1.2, heavy: true, clip: "spin" },
+  kick: { name: "kick", pose: "kick", wind: 0.58, dmg: 13, range: 2.1, stand: 1.35, heavy: true, body: true, clip: "kick" },
+  rush: { name: "rush", pose: "rush", wind: 0.8, dmg: 22, range: 2.3, stand: 1.15, heavy: true, red: true, body: true, clip: "fly" },
 };
 // the counter window: the last part of a wind-up (never shorter than 0.25 s)
 const counterWin = (A) => Math.max(0.25, A.wind * 0.4);
@@ -223,11 +238,12 @@ let H = null;              // hooks from main.js
 let P = null;              // player position (V3, feet)
 export const brawlers = []; // { p, state, t, ... }
 const F = {
-  style: 0, seq: 0, lastEnd: -9, now: 0,
+  seq: 0, lastEnd: -9, now: 0,
   combo: 0, comboT: 0, best: 0, special: 0,
   act: null, queued: null,
   vx: 0, vz: 0, kx: 0, kz: 0, face: null,
   blockHeld: false, blocking: false, invuln: 0,
+  ready: 0, focus: null, ko: 0,
   guardW: 0, poseW: 0, viewW: 0, cam: 0, engaged: false, glidePh: 0,
   hitstop: 0, slowmo: 0, gcool: 0, lastTarget: null, threat: null, fightN: 0,
   stam: STAM_MAX, stamT: 0, blockAt: -9, flash: "", flashT: 0,
@@ -257,7 +273,6 @@ export const meleeCam = () => F.cam;                              // 0..1, the c
 export const meleeVel = () => ({ x: F.vx, z: F.vz });             // root motion this frame (m/s)
 export const meleeFacing = () => F.face;                          // null = leave facing alone
 export const meleeEyeY = () => clamp(S.y * F.poseW, -0.5, 0.7);  // first person: crouches / jumps move the eyes
-export const meleeStyle = () => (H && H.blade() ? "Sword" : STYLES[F.style].name);
 export function meleeView() {                                     // first-person arms (null = keep them down)
   return F.viewW > 0.05 || (F.guardW > 0.05 && F.engaged) ? V : null;
 }
@@ -274,6 +289,30 @@ export function meleeBlade() {
   blade.block = F.blocking;
   return blade;
 }
+// The same for bare hands (null: the sword's out, or there are no clips).
+const fistState = { act: null, u: 0, stance: 0, block: false, run: false };
+export function meleeFist() {
+  if (!H || H.blade() || !H.fistClips()) return null;
+  const a = F.act;
+  fistState.act = (a && ((a.kind === "move" && a.def.fist) || (a.kind === "hurt" && a.clip))) || null;
+  fistState.u = !fistState.act ? 0 : a.kind === "move" ? clipU(a) : clamp((a.t * 1.5) / H.fistClips()[a.clip].dur, 0, 1);
+  fistState.run = !!(a && a.kind === "glide"); // (stepping up to them)
+  fistState.stance = F.guardW;
+  fistState.block = F.blocking;
+  return fistState;
+}
+// For the camera: whoever you're squared up to (null: nobody), and how much the
+// last one going down should be made of (0..1).
+export const meleeFocus = () => (F.engaged ? F.focus : null);
+// how far back the camera wants to be: close for one, further for a crowd (m)
+export const meleeRoom = () => {
+  let n = 0;
+  for (const b of brawlers) if (!b.timid && b.d < 8) n++;
+  return (H && H.blade() ? 5.2 : 4.1) + 0.8 * clamp(n - 1, 0, 3);
+};
+export const meleeKO = () => clamp(F.ko, 0, 1);
+// a blow landing (or taken): a nudge of the camera the way it went
+const jolt = (ux, uz, k) => H.jolt && H.jolt(ux, uz, k);
 // Hit-stop on every blow (the world freezes for a beat), slow motion on the
 // last knockout of a fight.
 export function meleeTimeScale(rdt) {
@@ -332,13 +371,6 @@ export function meleeDodge() {
   F.invuln = tired ? 0.12 : 0.3;
   F.queued = null;
   sfx.swish(!tired);
-}
-export function cycleStyle() {
-  if (H.blade()) return;                       // (the sword has the one)
-  F.style = (F.style + 1) % STYLES.length;
-  F.seq = 0;
-  const st = STYLES[F.style];
-  if (H.toast) H.toast(`${st.name.toUpperCase()}<small>${st.desc} · G next style</small>`, 1800);
 }
 
 // ---------------------------------------------------------------- targets
@@ -407,8 +439,8 @@ function counterable() {
 const recoverAt = (def) => def.recover ?? Math.max(def.hits[def.hits.length - 1] + 0.18, 0.8);
 function startAttack() {
   const sword = !!H.blade();
-  const tgt = pickTarget(sword ? 9 : 4.5);
-  const st = STYLES[F.style];
+  const animated = !sword && !!fistDef("jab");
+  let tgt = pickTarget(sword ? 9 : animated ? FLY_TO : 4.5);
   const b = tgt && tgt.__b;
   let def = null;
   if (sword) {
@@ -423,19 +455,29 @@ function startAttack() {
       F.seq++;
     }
     if (!def) return;
+  } else if (animated) {
+    let d = tgt ? Math.hypot(tgt.x - P.x, tgt.z - P.z) : 0;
+    if (d > 4.5 && !b) { tgt = null; d = 0; }  // (someone just walking by over there)
+    if (b && b.state === "floored") def = fistDef("stomp");
+    else if (tgt && F.special >= SPECIAL_AT && (def = fistDef("spin"))) F.special = 0;       // combo takedown
+    else if (tgt && d > FLY_FROM && F.stam > 25) def = fistDef("fly");                       // too far for a step in
+    if (!def) {
+      if (F.now - F.lastEnd > 0.9) F.seq = 0;
+      def = fistMove(F.seq++);
+    }
   } else if (b && b.state === "floored") def = TAKEDOWN;
-  else if (tgt && F.special >= SPECIAL_AT) { def = st.finisher; F.special = 0; }   // combo takedown
+  else if (tgt && F.special >= SPECIAL_AT) { def = FISTS.finisher; F.special = 0; }   // combo takedown
   else {
     if (F.now - F.lastEnd > 0.9) F.seq = 0;
-    def = st.moves[F.seq % st.moves.length];
+    def = FISTS.moves[F.seq % FISTS.moves.length];
     F.seq++;
   }
-  const cost = isFinisher(def) ? 25 : def.heavy || def.kick ? 16 : 10;
+  const cost = (isFinisher(def) ? 25 : def.heavy || def.kick ? 16 : 10) * (sword ? 0.5 : 1); // (the sword swings twice as often)
   const tired = F.stam < cost;                  // tired: slow and weak
   spend(cost);
   begin(def, tgt, null, tired);
 }
-const mkMove = (def, target, counter, tired) => ({ kind: "move", def, t: 0, target, done: 0, counter, swished: false, dm: tired ? 1.6 : 1, weak: tired, whiff: false, tscale: travelScale(def, target) });
+const mkMove = (def, target, counter, tired) => ({ kind: "move", def, t: 0, target, done: 0, counter, swished: false, dm: tired ? (def.clip ? 1.25 : 1.6) : 1, weak: tired, whiff: false, tscale: travelScale(def, target) });
 // A move that carries you (sword lunge / leap): stretched or shortened to
 // bring the first blow to whoever it's aimed at.
 function travelScale(def, tgt) {
@@ -443,7 +485,7 @@ function travelScale(def, tgt) {
   if (!c || !c.travel || !tgt) return 1;
   const go = c.travelAt(c.hits[0]) - c.travelAt(def.from);
   if (go < 0.3) return 1;
-  return clamp((Math.hypot(tgt.x - P.x, tgt.z - P.z) - def.reach * 0.6) / go, 0.35, 1.6);
+  return clamp((Math.hypot(tgt.x - P.x, tgt.z - P.z) - def.reach * (def.fist ? 0.75 : 0.6)) / go, 0.35, def.fist ? 5 : 1.6);
 }
 function begin(def, tgt, counter, tired = false) {
   if (tgt && !(def.info && def.info.travel)) {
@@ -467,7 +509,7 @@ function doCounter(b) {
   F.queued = null;
   F.invuln = 0.65;
   sfx.blockHit(H.pan(who.x, who.z));
-  begin((H.blade() && swordDef("chop")) || STYLES[F.style].counter, who, b);
+  begin((H.blade() && swordDef("chop")) || fistDef("knee") || FISTS.counter, who, b);
 }
 function endAct() {
   if (F.act && F.act.kind === "move") F.lastEnd = F.now;
@@ -509,8 +551,9 @@ function stepAct(a, dt) {
       if (p && validTarget(p)) {
         const ox = p.x - P.x, oz = p.z - P.z, d = Math.hypot(ox, oz) || 0.01;
         if (a.done < def.hits.length) F.face = faceTo(ox, oz, dt, a.done ? 6 : 14);
-        if (d < Math.max(0.9, def.reach * 0.5)) v = Math.min(v, 0);
+        if (d < Math.max(0.9, def.reach * (def.fist ? 0.7 : 0.5))) v = Math.min(v, 0);
       }
+      if (def.fist && a.done) v = Math.min(v, 1.2); // (it's landed: come down there)
       F.vx = Math.sin(f) * v;
       F.vz = Math.cos(f) * v;
     } else if (a.target && a.done < def.hits.length && validTarget(a.target)) {
@@ -541,12 +584,13 @@ function stepAct(a, dt) {
       if (F.act !== a) return;      // blocked: your fist bounced off (that reaction takes over)
     }
     // (a sword move's slow return to the stance: walking off cuts it short)
-    if (def.clip && a.done >= def.hits.length && u >= recoverAt(def)) {
+    if ((def.clip || def.fist) && a.done >= def.hits.length && u >= recoverAt(def)) {
       const i = H.input();
       if (Math.hypot(i.x, i.z) > 0.1) { endAct(); return; }
     }
     // a whiffed / blocked swing leaves you open a little longer
-    const end = a.whiff ? 1.3 : 1;
+    // (not the sword: a miss flows on nearly as fast)
+    const end = !a.whiff ? 1 : def.clip ? Math.min(1, recoverAt(def) + 0.1) : 1.3;
     if (F.queued && u >= (a.whiff ? end : recoverAt(def))) {
       const q = F.queued;
       F.queued = null;
@@ -627,6 +671,7 @@ function hitFoe(p, def, a, ux, uz) {
   H.spark(p.x - ux * 0.25, p.y + (def.kick ? 1.1 : 1.4), p.z - uz * 0.25, heavy ? 0.36 : 0.24, heavy ? 0.12 : 0.08);
   H.shake(heavy ? 0.2 : 0.1);
   F.hitstop = heavy ? 0.085 : 0.05;
+  jolt(ux, uz, heavy ? 1 : 0.45);
   if (how === "down") {
     sfx.knockout(pan);
     H.shake(0.3);
@@ -717,7 +762,8 @@ function landHit(p, def, ux, uz, counter, weak) {
   const y = groundY(p) + (def.kick ? 1.15 : 1.45);
   H.spark(p.x - ux * 0.22, y, p.z - uz * 0.22, heavy ? 0.36 : 0.24, heavy ? 0.12 : 0.08);
   H.shake(heavy ? 0.2 : 0.09);
-  F.hitstop = heavy ? 0.085 : 0.045;
+  F.hitstop = heavy ? 0.095 : 0.05;
+  jolt(ux, uz, heavy ? 1 : 0.45);
   const pan = H.pan(p.x, p.z);
   // a mission gunman: their own health (a few punches, or one takedown)
   if (p.goon) {
@@ -751,6 +797,8 @@ function landHit(p, def, ux, uz, counter, weak) {
     b.poise -= def.dmg * (light ? 1 : 2.4);
     b.poiseT = 0.7;
     if (b.poise > 0) {
+      b.flinch = 0;                    // (between swings, it shows)
+      b.hitClip = def.body ? "hitBody" : headClip(def.fist);
       p.nod = -0.35;
       p.look = (rand() - 0.5) * 0.7;
       return;
@@ -765,7 +813,8 @@ function landHit(p, def, ux, uz, counter, weak) {
   } else {
     b.state = "hurt";
     b.t = 0;
-    b.dur = heavy ? 0.6 : 0.25 + rand() * 0.1;
+    b.dur = heavy ? 0.6 : 0.3 + rand() * 0.1;
+    b.hitClip = def.body ? "hitBody" : headClip(def.fist);
     b.vx = ux * def.push;
     b.vz = uz * def.push;
     // which way the head snaps: from the side the blow came from
@@ -781,9 +830,11 @@ function landHit(p, def, ux, uz, counter, weak) {
 function knockOut(p, ux, uz) {
   const pan = H.pan(p.x, p.z);
   if (p.__b) dropBrawler(p.__b, null);
+  const f = p.fight, lying = f && ((f.id === "ko" && f.u > 0.5) || (f.id === "getup" && f.u < 0.5)) ? 9 : 0; // (already down)
   p.ko = true;                     // (no death cry: they're out cold, not dead)
   knockDown(p, ux * 5, uz * 5);
   p.ko = false;
+  if (p.state === "down") p.koT = lying;
   if (p.state === "down" && !p.dead) p.timer = rr(12, 18);
   p.hp = undefined;                // back to full when they come round
   sfx.knockout(pan);
@@ -791,7 +842,7 @@ function knockOut(p, ux, uz) {
   F.hitstop = 0.12;
   scare(p.x, p.z, 12);             // onlookers back off (the curious ones film it)
   const left = brawlers.some((b) => b.d < 15 && !b.timid);
-  if (!left && (F.fightN >= 2 || F.combo >= 5)) F.slowmo = 0.9;        // the last one down: slow motion
+  if (!left && (F.fightN >= 2 || F.combo >= 5)) { F.slowmo = 0.9; F.ko = 1.6; }       // the last one down: slow motion
 }
 const maxHp = (p) => (p.persona.elderly ? 50 : 95 + p.persona.brave * 85);
 
@@ -847,6 +898,7 @@ function startRiposte(b) {
   if (b.riposte && b.d < 3.5 && !H.dead()) {
     b.riposte = false;
     b.atk = rand() < 0.6 ? ATK.quick : ATK.hay;
+    b.fresh = true;
     b.state = "windup";
     return;
   }
@@ -862,9 +914,11 @@ function dropBrawler(b, how) {
   if (how) leaveBrawl(b.p, how, P.x, P.z);
 }
 function pickAttack(p) {
-  const r = rand();
-  if (p.persona.brave > 0.8 && r < 0.2) return ATK.rush;
-  return r < 0.4 ? ATK.jab : r < 0.74 ? ATK.hay : ATK.kick;
+  const r = rand(), { brave } = p.persona;
+  if (brave > 0.8 && r < 0.2) return ATK.rush;
+  if (!fistsLoaded()) return r < 0.4 ? ATK.jab : r < 0.74 ? ATK.hay : ATK.kick;
+  if (brave > 0.65 && r > 0.94) return ATK.spin;
+  return r < 0.27 ? ATK.jab : r < 0.42 ? ATK.cross : r < 0.56 ? ATK.hay : r < 0.7 ? ATK.upper : r < 0.86 ? ATK.kick : ATK.knee;
 }
 // set a brawling ped's pose (people.js eases the arms toward these)
 function pose(p, arms, lean = 0.08, twist = 0, kick = 0, lift = 0, roll = 0, crouch = 0) {
@@ -875,6 +929,63 @@ function pose(p, arms, lean = 0.08, twist = 0, kick = 0, lift = 0, roll = 0, cro
   p.bLift = lift;
   p.bRoll = roll;
   p.bCrouch = crouch;
+}
+// The same, with the fighting animations: what they're doing, as a clip and how
+// far into it. (b.fu: into the blow they're throwing.)
+const RUN_UP = 0.42;                  // the flying kick leaves the ground this long before it lands (s)
+function animate(b, dt) {
+  const p = b.p;
+  const stance = (lean = 0, roll = 0) => fightPose(p, "stance", (F.now / 2.2 + b.ring * 5) % 1, false, lean, roll);
+  if (b.flinch !== undefined) b.flinch += dt;
+  switch (b.state) {
+    case "cover":
+      fightPose(p, "block", 0.5 + 0.3 * Math.sin(F.now * 3));
+      return;
+    case "slip": {
+      const s = Math.sin(Math.PI * clamp(b.t / 0.35, 0, 1));
+      stance(-0.28 * s, b.side * 0.25 * s);
+      return;
+    }
+    case "windup": case "countered": {
+      const { clip, wind } = b.atk, { hit } = fistClip(clip);
+      if (b.state === "windup") {
+        // slow at first (so it can be read), then all at once
+        let k = clamp(b.t / wind, 0, 1);
+        if (clip === "fly") {
+          if (wind - b.t > RUN_UP) { p.fight = p.bLegs = null; pose(p, [0.9, 0.7, 0.2, 0.2], 0.25); return; } // (running at you)
+          k = 1 - (wind - b.t) / RUN_UP;
+        } else k = 0.55 * k + 0.45 * k * k * k;
+        b.fu = hit * k;
+        fightPose(p, clip, b.fu, b.fresh);
+        b.fresh = false;
+      } else fightPose(p, clip, Math.min(b.fu || 0, hit * 0.8));
+      return;
+    }
+    case "strike": case "recover": {
+      const { clip } = b.atk;
+      b.fu += (dt * 1.35) / fistClip(clip).dur;
+      if (b.fu < 1) fightPose(p, clip, b.fu);
+      else stance();
+      return;
+    }
+    case "hurt": {
+      const c = fistClip(b.hitClip || "hitHead");
+      fightPose(p, c.id, 0.04 + (b.t * 1.45) / c.dur, b.t <= dt);
+      return;
+    }
+    case "floored":
+      fightPose(p, "ko", (b.t * KO_SPEED) / fistClip("ko").dur);
+      return;
+    case "rise":
+      fightPose(p, "getup", b.t / GETUP);
+      return;
+    default:
+      // (rocked, but still on their feet)
+      if (b.flinch < 0.4) {
+        const c = fistClip(b.hitClip);
+        fightPose(p, c.id, 0.04 + (b.flinch * 1.5) / c.dur, b.flinch <= dt);
+      } else stance();
+  }
 }
 const mixA = (a, b, k) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k, a[3] + (b[3] - a[3]) * k];
 function windPose(b, u) {
@@ -947,10 +1058,12 @@ export function strikePlayer(A, ux, uz, pan = 0) {
     }
   }
   sfx.impact(!!A.heavy, pan);
+  jolt(ux, uz, A.heavy ? 1.3 : 0.8);
+  F.hitstop = A.heavy ? 0.07 : 0.04;
   H.hurtPlayer(A.dmg * mult * (0.85 + rand() * 0.3), ux, uz);
   endAct();
   const dur = A.red ? 0.95 : A.heavy ? 0.62 : 0.5, kb = A.red ? 2.2 : A.heavy ? 1.3 : 1;
-  F.act = { kind: "hurt", t: 0, dur, side: rand() < 0.5 ? -1 : 1, ux: ux * kb, uz: uz * kb };
+  F.act = { kind: "hurt", t: 0, dur, side: rand() < 0.5 ? -1 : 1, ux: ux * kb, uz: uz * kb, clip: A.body ? "hitBody" : headClip(A.clip) };
   F.queued = null;
   F.combo = 0;
   F.special = 0;
@@ -993,11 +1106,13 @@ function updateBrawlers(dt, can) {
           const sx = p.x - o.p.x, sz = p.z - o.p.z, sd = Math.hypot(sx, sz);
           if (sd < 1.4 && sd > 0.01) { mvx += (sx / sd) * (1.4 - sd) * 3; mvz += (sz / sd) * (1.4 - sd) * 3; }
         }
+        if (b.fu !== undefined && b.fu < 1 && fistsLoaded()) b.fu = 1;
         const bounce = Math.sin(F.now * 7 + i) * 0.06;
         pose(p, [PG[0] + bounce, PG[1] - bounce, PG[2], PG[3]], 0.1);
         b.cool -= dt;
         if (reachable && !H.dead() && b.cool <= 0 && F.gcool <= 0 && attacking < 2 && d < 4.2) {
           b.atk = pickAttack(p);
+          b.fresh = true;
           b.state = "windup";
           b.t = 0;
           attacking++;
@@ -1043,6 +1158,7 @@ function updateBrawlers(dt, can) {
           // the good ones put combinations together
           if (reachable && b.atk !== ATK.rush && b.atk !== ATK.quick && rand() < b.skill * 0.45) {
             b.atk = ATK.quick;
+            b.fresh = true;
             b.state = "windup";
           } else b.state = "recover";
           b.t = 0;
@@ -1053,7 +1169,7 @@ function updateBrawlers(dt, can) {
         mvx = -ux * 0.9;
         mvz = -uz * 0.9;
         pose(p, mixA([0.9, 0.9, 0.1, 0.1], PG, clamp(b.t / 0.5, 0, 1)), 0.05);
-        if (b.t > 0.4) { b.state = "circle"; b.cool = rr(0.5, 1.5) * (1.3 - b.skill * 0.6); }
+        if (b.t > (fistsLoaded() ? 0.55 : 0.4)) { b.state = "circle"; b.cool = rr(0.5, 1.5) * (1.3 - b.skill * 0.6); }
         break;
       case "countered":          // caught mid-swing: frozen until your counter lands
         faceMe(12);
@@ -1088,15 +1204,19 @@ function updateBrawlers(dt, can) {
         mvz = b.vz * k * 2;
         pose(p, [0.3, 0.25, 1.1, 1.0], -1.45, 0, 0.2, 0.13);
         nodT = 0.3;
-        if (b.t > 1.8) { b.state = "rise"; b.t = 0; }
+        if (b.t > (fistsLoaded() ? 2.3 : 1.8)) { b.state = "rise"; b.t = 0; }
         break;
       }
       case "rise": {
         const u = clamp(b.t / 0.7, 0, 1);
         pose(p, mixA([0.3, 0.25, 1.1, 1.0], PG, u), -1.45 * (1 - smooth(u)) + 0.08 * u, 0, 0, 0.13 * (1 - u), 0, 0.3 * Math.sin(Math.PI * u));
-        if (b.t > 0.7) { b.state = "circle"; b.cool = rr(0.6, 1.4); }
+        if (b.t > (fistsLoaded() ? GETUP : 0.7)) { b.state = "circle"; b.cool = rr(0.6, 1.4); }
         break;
       }
+    }
+    if (fistsLoaded()) {
+      animate(b, dt);
+      if (p.model && p.model.kind.fights) lookT = nodT = 0;   // (it's in the clip)
     }
     p.look += (lookT - p.look) * Math.min(1, dt * 14);
     p.nod += (nodT - p.nod) * Math.min(1, dt * 14);
@@ -1205,6 +1325,10 @@ export function updateMelee(dt) {
   }
   F.fightN = fighters ? Math.max(F.fightN, fighters) : 0;
   F.engaged = F.engaged && can;
+  F.focus = near || (F.engaged ? F.focus : null);
+  if (F.focus && F.focus.state === "away") F.focus = null;
+  if (F.ko > 0) F.ko -= dt;
+  F.ready = F.engaged || F.act || F.blockHeld ? 2.2 : Math.max(0, F.ready - dt);
   F.cam += ((F.engaged ? 1 : 0) - F.cam) * Math.min(1, dt * 2.5);
   F.blocking = can && F.blockHeld && !F.act && H.onGround();
   // squared up: keep facing the nearest one (you can still circle round them)
@@ -1289,21 +1413,21 @@ const lerp = (a, b, k) => a + (b - a) * k;
 // only has the dodges and the stagger)
 const meleeW = { body: 0, arms: 0, legs: 0 };
 export function meleeWeights() {
-  const pw = F.poseW, gw = H && H.blade() ? 0 : F.guardW;
+  const pw = F.poseW, gw = H && (H.blade() || H.fistClips()) ? 0 : F.guardW;
   meleeW.body = meleeW.arms = Math.max(pw, gw);
   meleeW.legs = H ? Math.max(pw, gw * (H.speed() > 1 ? 0 : 1)) : 0;
   return meleeW;
 }
 export function poseMelee(dt) {
   if (!H) return;
-  const R = H.rig, can = H.canFight() && !H.swimming(), sword = !!H.blade();
-  const a = can ? F.act : null, byClip = !!(a && a.kind === "move" && a.def.clip);
+  const R = H.rig, can = H.canFight() && !H.swimming(), fists = !H.blade() && !!H.fistClips(), sword = !!H.blade() || fists;
+  const a = can ? F.act : null, byClip = !!(a && ((a.kind === "move" && (a.def.clip || a.def.fist)) || (fists && (a.kind === "hurt" || a.kind === "glide"))));
   if (a) samplePose(a, S);
   else if (F.blocking) Object.assign(S, BLOCK);
   const activeT = (a && !byClip) || (F.blocking && !sword) ? 1 : 0, viewT = a || F.blocking ? 1 : 0;
   F.poseW += (activeT - F.poseW) * Math.min(1, dt * (activeT ? 30 : 12));
   F.viewW += (viewT - F.viewW) * Math.min(1, dt * (viewT ? 30 : 12));
-  F.guardW += ((can && !H.gunUp() && (F.engaged || H.fists()) ? 1 : 0) - F.guardW) * Math.min(1, dt * 6);
+  F.guardW += ((can && !H.gunUp() && (F.engaged || (sword ? F.ready > 0 : H.fists())) ? 1 : 0) - F.guardW) * Math.min(1, dt * 6);
   if (!can) { F.poseW = 0; F.viewW = 0; F.guardW = 0; }
   const pw = F.poseW, gw = sword ? 0 : F.guardW;
   // first-person arms: the same pose, from the guard
@@ -1372,7 +1496,7 @@ function updateHud() {
     hudEl.classList.toggle("on", show);
   }
   if (!show) return;
-  let h = H.blade() ? `<div class="st">Sword</div>` : `<div class="st">${STYLES[F.style].name} · <kbd>G</kbd></div>`;
+  let h = `<div class="st">${H.blade() ? "Sword" : "Fists"}</div>`;
   const sp = Math.round(F.stam / 2) * 2, scol = sp < 15 ? "#ff5a4a" : sp < 35 ? "#ffc23d" : "#7bd88f";
   h += `<div class="sm">${sp < 15 ? "TIRED" : "STAMINA"}<span class="bar"><i style="width:${sp}%;background:${scol}"></i></span></div>`;
   if (F.combo >= 2) h += `<div class="cb">${F.combo}<small>HIT COMBO</small></div>`;

@@ -20,11 +20,13 @@
 // The sword (melee.js, weapon F) is all clips: a sword appears in the right
 // hand, and its attacks, its block and its ready stance are played as melee.js
 // says (s.blade). There's only a sword if player.glb has some of its clips.
+// Fist fights work the same way (s.fist), with the clips in fistClips.js.
 //
 // Maths: bones are worked out in the model's own (glTF) space. That's the
 // player's space mirrored left-right, so a rotation (x, y, z, w) in one is
 // (x, −y, −z, w) in the other. Quaternions are plain [x, y, z, w] arrays.
 import { CLIPS, SWORD_CLIPS, clipFor, boneName } from "./heroClips.js";
+import { loadFists, fistsOn, fistTravel } from "./fistClips.js";
 
 // ---------------------------------------------------------------- settings
 export const HERO = {
@@ -685,7 +687,7 @@ function makeSword(scene, blade) {
 export async function loadHero(scene, rig, parent) {
   let root = null;
   try {
-    const res = await importGlb(HERO.url, scene);
+    const [res] = await Promise.all([importGlb(HERO.url, scene), loadFists()]);
     if (!res) {
       console.info(`No ${HERO.url}: using the built-in character. (Make one with tools/convert.html)`);
       return null;
@@ -820,6 +822,9 @@ export function buildHero(scene, res, rig, parent) {
   const readyClip = clips[["slash", "chop", "backhand", "spin", "lunge", "leap"].find((id) => clips[id])] || null;
   src.ready = readyClip;
   src.guard = clips.guard || readyClip;
+  // fist fights (fistClips.js): the stance, the guard, each blow and each hit taken
+  const fists3 = fistsOn(sk);
+  if (fists3) for (const id in fists3) src["fi_" + id] = fists3[id];
   const swU = {}; // where each attack is (0..1), kept while it fades out
   const backwards = !clips.back; // no clip for it: the forward one, played in reverse
   const CH = Object.keys(src);
@@ -969,8 +974,14 @@ export function buildHero(scene, res, rig, parent) {
   };
   let started = false, full = 0, aimW = 0, aim2W = 0, jumping = false, jumpV = 7, wasGround = true, fistL = 0, fistR = 0;
   // the sword stance over the upper body while walking: ready / blocking
-  const over = { ready: 0, guard: 0 };
-  const ov = Q();
+  const over = { ready: 0, guard: 0, fi_stance: 0, fi_block: 0 };
+  const ov = Q(), hipsQ = Q();
+  let runPh = 0; // (a quick run up to someone, in a fight)
+  let legYaw = 0; // squared up and stepping sideways: the hips turned that way (rad)
+  const spineI = byName.Spine;
+  // the sword carried: that arm hangs, and hardly swings, as you walk and run
+  const swordArm = ["RightArm", "RightForeArm", "RightHand"].map((n) => byName[n]).filter((i) => i !== undefined);
+  let carry = 0;
 
   // ---- swinging, and landing from it
   let onWeb = null, // the swing we're on (a new one is a new object)
@@ -1100,10 +1111,13 @@ export function buildHero(scene, res, rig, parent) {
     for (const ch of CH) want[ch] = 0;
     // the sword (melee.js): an attack takes the whole body; the ready / block
     // stance takes it standing, and the upper body walking
-    const bl = s.blade || null,
-      act = bl && bl.act && src["sw_" + bl.act] ? "sw_" + bl.act : null,
-      stance = bl && !act && !onWeb && !s.swimming ? clamp(bl.stance, 0, 1) : 0;
-    if (act) swU[act] = bl.u;
+    // (and bare hands the same, with the fist-fight clips)
+    const bl = s.blade || null, ft = !bl && fists3 ? s.fist : null, fi = bl || ft,
+      name = fi && fi.act ? (bl ? "sw_" : "fi_") + fi.act : null,
+      act = name && src[name] ? name : null,
+      stance = fi && !act && !onWeb && !s.swimming ? clamp(fi.stance, 0, 1) : 0,
+      readyCh = bl ? "ready" : "fi_stance", guardCh = bl ? "guard" : "fi_block";
+    if (act) swU[act] = fi.u;
     const out = !!(bl && bl.out);
     if (sword && out !== swordOut) sword.setEnabled((swordOut = out));
     const landW = act ? 0 : landWeight(), // (landing from a swing goes over everything else)
@@ -1126,11 +1140,15 @@ export function buildHero(scene, res, rig, parent) {
         add("climbdown", (s.climbDown || 0) * (1 - s.air));
       }
       const ground = (1 - s.air) * (1 - climbing),
-        go = Math.min(1, s.move / 0.6) * ground,
+        go = (ft && ft.run ? 1 : Math.min(1, s.move / 0.6)) * ground,
         fast = clamp((s.move - 0.6) / 0.4, 0, 1);
       add("idle", (ground - go) * (1 - stance));
-      if (stance > 0) add(bl.block ? "guard" : "ready", (ground - go) * stance);
-      if (s.slow) {
+      if (stance > 0) add(fi.block ? guardCh : readyCh, (ground - go) * stance);
+      if (ft && ft.run) add("jog", go);
+      else if (s.slow && ft) {
+        // (the legs walk the way you're going, turned under the body: see legYaw)
+        add(s.moveF >= -0.2 ? "walk" : "back", go);
+      } else if (s.slow) {
         // squared up to something: step whichever way we're going
         const sum = Math.abs(s.moveF) + Math.abs(s.moveR) || 1;
         add(s.moveF >= 0 ? "walk" : "back", (go * Math.abs(s.moveF)) / sum);
@@ -1145,7 +1163,7 @@ export function buildHero(scene, res, rig, parent) {
     // front to trailing behind: give them time)
     // (and from one sword move into the next)
     const gentle = ((onWeb || flyT >= 0) && flipT < 0 && landT < 0) || !!act;
-    const k = started ? 1 - Math.exp(-dt * (gentle ? 7 : 13)) : 1;
+    const k = started ? 1 - Math.exp(-dt * (act && ft ? 24 : gentle ? 7 : 13)) : 1; // (fists are quick)
     let sum = 0;
     for (const ch of CH) {
       W[ch] += (want[ch] - W[ch]) * k;
@@ -1160,9 +1178,16 @@ export function buildHero(scene, res, rig, parent) {
     aim2W = snapAim && s.aim2 ? 1 : aim2W + ((s.aim2 ? 1 : 0) - aim2W) * (started ? 1 - Math.exp(-dt * 20) : 1);
     fistL += (s.fistL - fistL) * kf;
     fistR += (s.fistR - fistR) * kf;
-    const walkStance = stance * Math.min(1, s.move / 0.6) * (1 - s.air);
-    over.ready += ((bl && !bl.block ? walkStance : 0) - over.ready) * kf;
-    over.guard += ((bl && bl.block ? walkStance : 0) - over.guard) * kf;
+    const walkStance = stance * (ft && ft.run ? 1 : Math.min(1, s.move / 0.6)) * (1 - s.air);
+    if (ft && ft.run) runPh += dt * 13;
+    for (const ch in over) over[ch] += ((fi && ch === (fi.block ? guardCh : readyCh) ? walkStance : 0) - over[ch]) * kf;
+    let yawT = 0;
+    if (ft && s.slow && walkStance > 0) {
+      yawT = Math.atan2(s.moveR, s.moveF);
+      if (s.moveF < -0.2) yawT -= Math.PI * Math.sign(yawT);
+      yawT = clamp(yawT, -1.15, 1.15) * walkStance;
+    }
+    legYaw += (yawT - legYaw) * (started ? 1 - Math.exp(-dt * 9) : 1);
     follow(melee, s.melee, dt);
     follow(stunt, s.stunt, dt);
     started = true;
@@ -1170,7 +1195,7 @@ export function buildHero(scene, res, rig, parent) {
     // ---- blend the clips
     for (const q of loc) q[0] = q[1] = q[2] = q[3] = 0;
     hipsAt[0] = hipsAt[1] = hipsAt[2] = 0;
-    const stride = s.phase / (2 * Math.PI) - 0.25; // (whole numbers: left foot furthest forward)
+    const stride = (s.phase + runPh) / (2 * Math.PI) - 0.25; // (whole numbers: left foot furthest forward)
     let clipW = 0;
     for (const ch of CH) {
       const c = src[ch];
@@ -1184,7 +1209,11 @@ export function buildHero(scene, res, rig, parent) {
         u = swingAt[ch](c);
       } else if (ch === "ready") {
         u = 0;
-      } else if (ch.startsWith("sw_")) {
+      } else if (ch === "fi_block") {
+        // (held: the arms up round the head, just breathing)
+        play[ch] = (play[ch] + dt * 0.45) % 1;
+        u = 0.5 + 0.35 * Math.sin(play[ch] * 2 * Math.PI);
+      } else if (ch.startsWith("sw_") || (ch.startsWith("fi_") && ch !== "fi_stance")) {
         u = swU[ch] || 0;
       } else if (ch === "jump") {
         u = c.a0 + (c.a1 - c.a0) * clamp((jumpV - s.vy) / (2 * jumpV), 0, 1);
@@ -1220,10 +1249,23 @@ export function buildHero(scene, res, rig, parent) {
         if (w > 0) qmix(loc[i], relaxed[i], w, loc[i]);
       } else for (let j = 0; j < 4; j++) loc[i][j] = relaxed[i][j];
     }
+    carry += ((out && !act && s.onGround && !onWeb && !s.swimming ? 0.75 : 0) - carry) * kf;
+    if (carry > 0.002 && src.idle)
+      for (const i of swordArm) qmix(loc[i], clipRot(src.idle, 0, i, ov), carry * Math.min(1, s.move / 0.6) * (1 - stance), loc[i]);
     for (const ch in over) {
       const w = over[ch], c = src[ch];
       if (w < 0.002 || !c) continue;
-      for (const i of upper) qmix(loc[i], clipRot(c, ch === "ready" ? 0 : play[ch], i, ov), w, loc[i]);
+      const u = ch === "ready" ? 0 : ch === "fi_block" ? 0.5 : play[ch], side = ch === "ready" || ch === "guard";
+      for (const i of upper) {
+        clipRot(c, u, i, ov);
+        // (the sword's stance is side-on: the chest goes by that, not by where
+        // the walking hips point, or the head ends up looking off to the side)
+        if (side && i === spineI) {
+          qmul(clipRot(c, u, 0, qa), ov, qb);
+          qmul(qinv(loc[0], qa), qb, ov);
+        }
+        qmix(loc[i], ov, w, loc[i]);
+      }
     }
     for (let j = 0; j < 3; j++) hipsAt[j] = rest[j] + (clipW > 0 ? (hipsAt[j] / clipW) * (1 - wBody) : 0);
     // the back rounds as both knees come up (tucks, sitting), arches a little as they trail
@@ -1276,6 +1318,11 @@ export function buildHero(scene, res, rig, parent) {
     const swinging = W.hangLeft + W.hangRight + W.flyLeft + W.flyRight + W.flip + W.land > 0.01;
     for (let i = 0; i < nb; i++) {
       const b = bones[i], l = drive[i], pr = b.parent < 0 ? sk.base.q : R[b.parent];
+      if (i === spineI && Math.abs(legYaw) > 0.005) {
+        // (the hips have been turned under it: the body itself hasn't)
+        qmul(hipsQ, loc[i], qb);
+        qmul(qinv(pr, qa), qb, loc[i]);
+      }
       if (l && l.w >= 0.001) qmix(loc[i], qmul(qinv(pr, qa), l.target, qb), l.w, loc[i]);
       if (l && l.kind === "arm") {
         // (never the gun arm: it has to point where you shoot)
@@ -1283,6 +1330,11 @@ export function buildHero(scene, res, rig, parent) {
         for (let j = 0; j < 4; j++) l.last[j] = loc[i][j];
       }
       qmul(pr, loc[i], R[i]);
+      if (!i && Math.abs(legYaw) > 0.005) {
+        for (let j = 0; j < 4; j++) hipsQ[j] = R[0][j];
+        qmul(qaxis(0, 1, 0, -legYaw, qa), hipsQ, R[0]);
+        qmul(qinv(pr, qa), R[0], loc[0]);
+      }
       if (b.parent < 0) for (let j = 0; j < 3; j++) P[i][j] = hipsAt[j];
       else place(sk, i, R, P);
       const q = b.node.rotationQuaternion || (b.node.rotationQuaternion = new BABYLON.Quaternion());
@@ -1350,6 +1402,10 @@ export function buildHero(scene, res, rig, parent) {
     gunMount,
     // the sword's attacks (null: no sword clips, so no sword)
     sword: sword ? swordInfo : null,
+    // the fist-fight clips (null: none, the rig does it): { dur (s), hit, back (0..1), travelAt(u) (m) }
+    fists: fists3
+      ? Object.fromEntries(Object.values(fists3).map((c) => [c.id, { dur: c.dur, hit: c.hit, back: c.back, travelAt: (u) => fistTravel(c.id, u, rest[1] * size) }]))
+      : null,
     palmL: hands[0].palm,
     palmR: hands[1].palm,
     // the right shoulder, for lining up the gun arm

@@ -19,10 +19,11 @@
 // game's space mirrored left-right.
 import {
   Q, qmul, qinv, qnorm, qmix, rotate, qbetween, qeuler, mirror, unit,
-  readSkeleton, toModel, place, readClip, prepareClip, eachFrame, importGlb, plainMaterial,
+  readSkeleton, toModel, place, qaxis, readClip, prepareClip, eachFrame, importGlb, plainMaterial,
 } from "./hero.js";
 import { NPCS, NPC_CLIPS, boneName, clipFor } from "./heroClips.js";
 import { LITE } from "./engine.js";
+import { loadFists, fistsOn } from "./fistClips.js";
 
 // ---------------------------------------------------------------- settings
 // F4 steps through these: how many people get a model, and how close (m) they
@@ -86,6 +87,9 @@ export function buildKind(scene, res, name) {
     });
     for (let f = 0; f < c.n; f++) c.hips[f * 3 + 1] -= low;
   }
+
+  // fist fights: the same moves as the player's
+  const fights = fistsOn(sk);
 
   // ---- size: as tall as the model is (Mixamo's are in centimetres)
   const top = byName.HeadTop_End !== undefined ? sk.P[byName.HeadTop_End][1] : rest[1] * 1.8;
@@ -193,7 +197,7 @@ export function buildKind(scene, res, name) {
   }));
   const P = sk.P, span = (a, b) => Math.hypot(P[a][0] - P[b][0], P[a][1] - P[b][1], P[a][2] - P[b][2]);
   const legLen = (span(byName.LeftUpLeg, byName.LeftLeg) + span(byName.LeftLeg, byName.LeftFoot)) * size;
-  const hand = byName.RightHand;
+  const hand = byName.RightHand, handL = byName.LeftHand;
 
   // what was loaded has done its job (its textures live on in the new material)
   const old = src.material;
@@ -205,7 +209,7 @@ export function buildKind(scene, res, name) {
   const active = bones.map((_, i) => i).filter((i) => !isFinger(bones[i].name) && !/_End$/.test(bones[i].name));
   const loc = bones.map(Q), R = bones.map(Q), Pn = bones.map(() => [0, 0, 0]), at = [0, 0, 0], v = [0, 0, 0];
   const qa = Q(), qb = Q(), look = Q(), half = Q(), turnBack = cols.map((i) => qinv(R0[i], Q()));
-  const handBack = qinv(qmul(limbs[1].fore.turn, sk.R[hand], Q()), Q());
+  const handBack = qinv(qmul(limbs[1].fore.turn, sk.R[hand], Q()), Q()), handBackL = qinv(qmul(limbs[0].fore.turn, sk.R[handL], Q()), Q());
   const feet = [byName.LeftFoot, byName.RightFoot], headBones = [byName.Neck, byName.Head].filter((i) => i !== undefined);
   const ONE = Q(), e = { x: 0, y: 0, z: 0 };
   const euler = (x, z, o) => {
@@ -214,16 +218,18 @@ export function buildKind(scene, res, name) {
     return qeuler(e, o);
   };
 
-  function addClip(c, u, w) {
+  // (wl: another weight for the hips and legs)
+  const lower = bones.map((b, i) => i === 0 || /^(Left|Right)(UpLeg|Leg|Foot|Toe)/.test(b.name)), spineI = byName.Spine, hipsQ = Q();
+  function addClip(c, u, wu, wl = wu) {
     const x = clamp(u, 0, 1) * (c.n - 1), f0 = Math.min(c.n - 2, Math.floor(x)), t = x - f0, rot = c.rot, a0 = f0 * nb * 4;
     for (const i of active) {
-      const q = loc[i], a = a0 + i * 4, b = a + nb * 4;
+      const q = loc[i], a = a0 + i * 4, b = a + nb * 4, w = lower[i] ? wl : wu;
       let d = 0;
       for (let k = 0; k < 4; k++) d += q[k] * (rot[a + k] + (rot[b + k] - rot[a + k]) * t);
       const s = d < 0 ? -w : w;
       for (let k = 0; k < 4; k++) q[k] += (rot[a + k] + (rot[b + k] - rot[a + k]) * t) * s;
     }
-    for (let k = 0; k < 3; k++) at[k] += (c.hips[f0 * 3 + k] + (c.hips[f0 * 3 + 3 + k] - c.hips[f0 * 3 + k]) * t) * w;
+    for (let k = 0; k < 3; k++) at[k] += (c.hips[f0 * 3 + k] + (c.hips[f0 * 3 + 3 + k] - c.hips[f0 * 3 + k]) * t) * wl;
   }
 
   // m: this person's model (see wear), p: the person (people.js).
@@ -234,7 +240,21 @@ export function buildKind(scene, res, name) {
       m.x = p.x;
       m.z = p.z;
     } else if (dt > 0) {
-      const went = ((p.x - m.x) * Math.sin(p.heading) + (p.z - m.z) * Math.cos(p.heading)) / dt;
+      const sn = Math.sin(p.heading), cs = Math.cos(p.heading), vx = p.x - m.x, vz = p.z - m.z;
+      let went = (vx * sn + vz * cs) / dt, yaw = 0;
+      if (p.fight && p.brawl) {
+        // squared up to someone: they step whichever way they're going, the
+        // legs turned under the body
+        const right = (vx * cs - vz * sn) / dt, all = Math.hypot(went, right);
+        if (all > 0.2) {
+          const back = went < -0.25 * all;
+          yaw = Math.atan2(right, went);
+          if (back) yaw -= Math.PI * Math.sign(yaw);
+          yaw = clamp(yaw, -1.15, 1.15);
+          went = back ? -all : all;
+        }
+      }
+      m.yaw += (yaw - m.yaw) * (1 - Math.exp(-dt * 9));
       const now = p.state === "down" || Math.abs(went) > 8 ? 0 : went;
       m.v += (now - m.v) * (1 - Math.exp(-dt * 10));
       m.x = p.x;
@@ -245,8 +265,33 @@ export function buildKind(scene, res, name) {
     m.idle = frac(m.idle + dt / clips.idle.dur);
     for (const i of active) loc[i][0] = loc[i][1] = loc[i][2] = loc[i][3] = 0;
     at[0] = at[1] = at[2] = 0;
-    if (go < 1) addClip(clips.idle, m.idle, 1 - go);
-    for (const { c, w } of gaits) if (go * w > 0) addClip(c, frac(c.t0 + m.phase / c.cycles), go * w);
+    // a fist fight (melee.js): what they're doing over the standing and walking,
+    // each move faded in over the one before. Circling you, their own legs walk.
+    let free = 1, walks = 0;
+    if (fights) {
+      const F = p.fight, L = m.moves, top = L[L.length - 1];
+      if (F && !(top && top.n === F.n)) L.push({ c: fights[F.id], n: F.n, u: F.u, w: m.fresh ? 1 : 0, id: F.id });
+      const kIn = 1 - Math.exp(-dt * (F && /^(stance|block|getup)$/.test(F.id) ? 11 : 24)), kOut = 1 - Math.exp(-dt * 7);
+      L.forEach((l, i) => {
+        if (F && i === L.length - 1) {
+          l.u = F.u;
+          l.w += (1 - l.w) * kIn;
+        } else if (!F) l.w -= l.w * kOut;
+      });
+      while (L.length > 1 && (L[L.length - 1].w > 0.985 || L.length > 4)) L.shift();
+      if (L.length && L[L.length - 1].w < 0.01 && !F) L.length = 0;
+      const stepping = F && (F.id === "stance" || F.id === "block") ? smooth(0.35, 0.9, speed) : 0;
+      m.step += (stepping - m.step) * (1 - Math.exp(-dt * 12));
+      walks = m.step;
+      for (let i = L.length - 1; i >= 0; i--) {
+        const l = L[i], w = l.w * free;
+        if (w > 0.001) addClip(l.c, l.u, w, w * (1 - walks));
+        free -= w;
+      }
+    }
+    const lo = free + (1 - free) * walks;
+    if (go < 1) addClip(clips.idle, m.idle, (1 - go) * free, (1 - go) * lo);
+    for (const { c, w } of gaits) if (go * w > 0) addClip(c, frac(c.t0 + m.phase / c.cycles), go * w * free, go * w * lo);
 
     // coded poses: arms, a kick, crouching, where they're looking
     const down = p.state === "down", k = m.fresh ? 1 : 1 - Math.exp(-dt * 9);
@@ -258,8 +303,8 @@ export function buildKind(scene, res, name) {
     const knee = Math.acos(clamp(1 - low / legLen, 0.05, 1)), kick = p.state === "brawl" && p.bKick ? p.bKick : 0;
     limbs.forEach((l, s) => {
       const ax = p.ax[s];
-      l.arm.w = l.fore.w = m.arms;
-      if (m.arms > 0.001) {
+      l.arm.w = l.fore.w = m.arms * free;
+      if (l.arm.w > 0.001) {
         // (fists: guard up with the elbows bent, straight for a punch, and
         // tucked in tight again when covering up)
         const b = p.state === "brawl"
@@ -270,7 +315,7 @@ export function buildKind(scene, res, name) {
         qmul(qa, euler(-b, 0, qb), qa);
         qmul(mirror(qa, l.fore.target), l.fore.toBone, l.fore.target);
       }
-      const kicking = s === 1 ? clamp(kick * 2, 0, 1) : 0;
+      const kicking = free > 0.5 && s === 1 ? clamp(kick * 2, 0, 1) : 0;
       l.thigh.w = l.shin.w = Math.max(crouch, kicking);
       if (l.thigh.w > 0.001) {
         euler(kicking ? -kick : -knee, 0, qa);
@@ -289,7 +334,12 @@ export function buildKind(scene, res, name) {
     // the skeleton, parents first
     for (const i of active) {
       const b = bones[i], d = drive[i];
-      qmul(b.parent < 0 ? sk.base.q : R[b.parent], qnorm(loc[i]), R[i]);
+      qmul(b.parent < 0 ? sk.base.q : i === spineI ? hipsQ : R[b.parent], qnorm(loc[i]), R[i]);
+      if (!i) {
+        for (let c = 0; c < 4; c++) hipsQ[c] = R[0][c];
+        const turned = m.yaw * walks;
+        if (Math.abs(turned) > 0.005) qmul(qaxis(0, 1, 0, -turned, qa), hipsQ, R[0]);
+      }
       if (d && d.w > 0.001) qmix(R[i], d.target, d.w, R[i]);
       else if (crouch > 0.001 && feet.includes(i)) qmix(R[i], sk.R[i], crouch, R[i]); // (feet flat)
       else if (headBones.includes(i)) qmul(half, R[i], R[i]);
@@ -325,6 +375,12 @@ export function buildKind(scene, res, name) {
     m.hand.position.set(-Pn[hand][0] * size, Pn[hand][1] * size, Pn[hand][2] * size);
     mirror(qmul(R[hand], handBack, qa), qa);
     m.hand.rotationQuaternion.copyFromFloats(qa[0], qa[1], qa[2], qa[3]);
+    if (m.handL) {
+      // (only those who asked for it: boxing.js's gloves)
+      m.handL.position.set(-Pn[handL][0] * size, Pn[handL][1] * size, Pn[handL][2] * size);
+      mirror(qmul(R[handL], handBackL, qa), qa);
+      m.handL.rotationQuaternion.copyFromFloats(qa[0], qa[1], qa[2], qa[3]);
+    }
     // (people.js bobs the simple figures as they walk: the clips already do)
     m.hand.position.y -= p.bob || 0;
     m.copy.position.y = -(p.bob || 0);
@@ -348,7 +404,7 @@ export function buildKind(scene, res, name) {
     m.copy.parent = m.hand.parent = p.root;
     // (already walking, if they are, so the swap doesn't show)
     const v = p.state === "down" ? 0 : p.state === "cross" && p.cross && p.cross.phase === "go" ? p.walk : p.speed;
-    Object.assign(m, { x: undefined, z: undefined, v, phase: Math.random(), idle: Math.random(), arms: 0, bend: 0.2, fresh: true });
+    Object.assign(m, { x: undefined, z: undefined, v, phase: Math.random(), idle: Math.random(), yaw: 0, step: 0, moves: [], arms: 0, bend: 0.2, fresh: true });
     m.copy.setEnabled(true);
     return m;
   }
@@ -358,7 +414,7 @@ export function buildKind(scene, res, name) {
     free.push(m.row);
   }
   const kind = {
-    name, mesh, tall, gaits, pose, wear, takeOff, cols, data, width,
+    name, mesh, tall, gaits, boneNames: cols.map((i) => bones[i].name), joint: (n) => (n in byName ? [-sk.P[byName[n]][0] * size, sk.P[byName[n]][1] * size, sk.P[byName[n]][2] * size] : [0, 0, 0]), fights: !!fights, pose, wear, takeOff, cols, data, width,
     triangles: vd.indices.length / 3,
     used: 0,
     upload: () => tex.update(data),
@@ -429,6 +485,7 @@ export async function loadCrowd(scene, opts) {
     console.info("No Mixamo people: this graphics card can't read the textures they need.");
     return 0;
   }
+  await loadFists();
   const made = await Promise.all(NPCS.map(async (name) => {
     const url = `models/${name}.glb`;
     let res = null, kind = null;
@@ -505,6 +562,7 @@ function choose(pos, camera) {
       else {
         const behind = (at.x - cam.x) * ahead.x + (at.y - cam.y) * ahead.y + (at.z - cam.z) * ahead.z < -1;
         d += (behind ? 12 : 0) - (p.model ? 4 : 0);
+        if (p.brawl || p.koT != null) d -= 100; // (whoever's fighting you, first of all)
       }
     }
     if (d < Infinity) cands.push({ p, i, d });

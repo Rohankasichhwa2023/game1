@@ -13,7 +13,7 @@
 //                brake pedals, boost, horn; in a plane: thrust + / −, brake, boost; on a horse,
 //                broom or dragon, in the water: what those need), and small
 //                ones up top: the map, the first-person view, the sound, the
-//                time of day, and ⋯ for the rest (fight style, storm, the
+//                time of day, and ⋯ for the rest (storm, the
 //                controls, the frame rate)
 //   anywhere     a key shown on screen (<kbd>E</kbd> Take the car, <kbd>C</kbd>
 //                continue, <kbd>1</kbd> a choice ...) can be tapped: it presses
@@ -191,7 +191,6 @@ const SMALL = [
 ];
 // the ⋯ menu: [label, note, what]
 const MENU = [
-  ["Fight style", "fists", "tap:KeyG"],
   ["Reload", "gun", "tap:KeyR"],
   ["Storm", "in the Isles", "tap:KeyO"],
   ["Controls", "", "help"],
@@ -212,6 +211,9 @@ function acts(m) {
   if (v === "dragon") return { fire: ["Fire", "fire"], alt: ["Down", "KeyC"], jump: ["Up", "Space"], tool: ["Roar", "KeyR"] };
   if (v === "train") return { fire: null, alt: null, jump: null, tool: null };
   if (v) return { fire: null, alt: null, jump: ["Up", "Space"], tool: null };
+  if (m.box) return m.box === "menu"
+    ? { fire: null, alt: null, jump: null, tool: null }
+    : { fire: ["Punch", "fire"], alt: ["Guard", "alt"], jump: ["Slip", "tap:Space"], tool: ["Hook", "tap:KeyQ"] };
   if (m.swim === "dive") return { fire: ["Fast", "ShiftLeft"], alt: ["Down", "KeyC"], jump: ["Up", "Space"], tool: null };
   if (m.swim) return { fire: null, alt: null, jump: [m.swim === "deep" ? "Dive" : "Climb", "Space"], tool: null };
   return {
@@ -516,7 +518,7 @@ function actOf(id) {
   if (id === "use") return "use";
   const arrow = ARROWS.find((x) => "a" + x[0] === id);
   if (arrow) return arrow[2];
-  if (id === "gun") return "tap:KeyG";
+  if (id === "gun") return mode().box ? "tap:KeyC" : "tap:KeyG";
   const s = SMALL.find((x) => x[0] === id);
   if (s) return s[2];
   const a = acts(mode())[id];
@@ -610,6 +612,11 @@ function tick() {
   const k = useKey();
   label("use", useWord(k) || (k === "KeyE" ? (m.veh ? "Exit" : "E") : k.replace(/^Key|^Digit/, "")));
   // the gun in your hand, and what's left in it (tap: the next gun)
+  if (m.box) {
+    label("use", m.box === "fight" ? "Upper" : "");
+    label("gun", m.box === "fight" ? "Body" : "");
+    return;
+  }
   label("gun", m.gun && !m.veh && !m.swim && m.weapon === "gun" ? `${m.gun}\n${m.ammo}` : "");
   btn.use.classList.toggle("lit", !!(promptEl && promptEl.offsetParent !== null));
 }
@@ -822,13 +829,13 @@ const HELP = `<div class="p"><h2>Controls<button type="button">Close</button></h
 <b>E</b> does what the prompt at the bottom says (it glows when there's something).</p></div>
 <div><h3>Web shooter</h3><p>Hold <b>Web</b> to swing, let go to fly forward. <b>Zip</b> pulls you to the orange marker. Run into a wall to climb it, <b>Jump</b> to leap off.</p></div>
 <div><h3>Guns</h3><p>The <b>gun button</b> (it shows the gun and what's left in it) goes to the next: pistol, SMG, shotgun, assault rifle, sniper rifle. An empty gun reloads by itself; ⋯ → <b>Reload</b> tops it up. <b>Aim</b> with the sniper rifle looks down its scope.</p></div>
-<div><h3>Fists</h3><p><b>Punch</b> strings combos. Hold <b>Block</b>; tap it when "Counter now" shows. In a fight <b>Jump</b> dodges. ⋯ → <b>Fight style</b>.</p></div>
+<div><h3>Fists</h3><p><b>Punch</b> strings combos. Hold <b>Block</b>; tap it when "Counter now" shows. In a fight <b>Jump</b> dodges.</p></div>
 <div><h3>Cars, boats</h3><p>Turn the <b>steering wheel</b> on the left with your thumb; let go and it straightens. On the right: hold <b>Gas</b>, <b>Brake</b> (held once you've stopped, it backs up), <b>Boost</b> for more speed, <b>Horn</b>. <b>Exit</b> gets out.</p></div>
 <div><h3>Bikes</h3><p>Hold <b>◀</b> / <b>▶</b> on the left to steer. <b>Gas</b>, <b>Brake</b>, <b>Boost</b> and <b>Horn</b> as in a car.</p></div>
 <div><h3>Planes</h3><p>Hold <b>Thrust +</b> / <b>Thrust −</b> for the throttle. On the left: <b>▲</b> nose up, <b>▼</b> nose down, <b>◀</b> <b>▶</b> bank (on the ground: steer). <b>Brake</b>; <b>Boost</b> in a jet. <b>Exit</b> ejects in the air.</p></div>
 <div><h3>Horse</h3><p>The stick rides. Hold <b>Gallop</b>; <b>Jump</b>; <b>Neigh</b>.</p></div>
 <div><h3>Broom, dragon</h3><p>The stick flies; drag to look round. <b>Up</b> / <b>Down</b>. On the dragon <b>Fire</b> and <b>Roar</b>.</p></div>
 <div><h3>In the water</h3><p><b>Dive</b> in deep water, <b>Climb</b> out at a bank. Under water: <b>Up</b> / <b>Down</b>, hold <b>Fast</b>; the stick swims where you look.</p></div>
-<div><h3>Up top</h3><p>🗺 the map (or tap the little one) — drag it, pinch to zoom. 👁 first person. 🔊 sound. ☾ skip time. ⋯ fight style, storm (in the Isles), these controls, frame rate.</p></div>
+<div><h3>Up top</h3><p>🗺 the map (or tap the little one) — drag it, pinch to zoom. 👁 first person. 🔊 sound. ☾ skip time. ⋯ storm (in the Isles), these controls, frame rate.</p></div>
 <div><h3>Keys on screen</h3><p>A key written on screen — <b>E</b>, <b>T</b>, <b>C</b>, <b>1 2 3</b> — can be tapped.</p></div>
 </div></div>`;

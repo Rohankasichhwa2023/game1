@@ -678,6 +678,28 @@ export function knockout(pan = 0) {
   tone({ f: 70, to: 32, peak: 0.6, attack: 0.004, decay: 0.45, pan, at: 0.02 });
   burst({ type: "lowpass", f: 400, peak: 0.4, attack: 0.01, decay: 0.3, pan, at: 0.32 });   // body hits the ground
 }
+// ---- the boxing hall (boxing.js): the bell (n strikes), the count rapped on
+// the canvas, and the crowd going up
+export function ringBell(n = 1) {
+  if (!live()) return;
+  for (let i = 0; i < n; i++) {
+    for (const [f, a, d] of [[988, 0.22, 1.5], [1480, 0.1, 1.0], [2637, 0.09, 0.7], [3960, 0.05, 0.35]]) tone({ f, peak: a, attack: 0.002, decay: d, at: i * 0.32 });
+    burst({ type: "bandpass", f: 3200, q: 2, peak: 0.2, attack: 0.001, decay: 0.04, at: i * 0.32 });
+  }
+}
+export function countKnock() {
+  if (!live()) return;
+  tone({ f: 120, to: 60, peak: 0.45, attack: 0.002, decay: 0.12 });
+  burst({ type: "lowpass", f: 900, peak: 0.35, attack: 0.001, decay: 0.06 });
+}
+export function crowd(k = 0.5) {
+  if (!live()) return;
+  for (const [f, q, p, at] of [[620, 0.9, 0.42, 0], [1150, 1.1, 0.26, 0.06], [1900, 1.4, 0.12, 0.12]])
+    burst({ type: "bandpass", f: f * 0.85, q, peak: p * k, attack: 0.22, decay: 1.2 + 1.3 * k, sweepTo: f * 1.12, at });
+  // (a few whistles over it, when it's big)
+  if (k > 0.6)
+    for (let i = 0; i < 3; i++) tone({ f: 1900 + Math.random() * 700, to: 2700 + Math.random() * 500, peak: 0.022, attack: 0.05, decay: 0.28, at: 0.2 + Math.random() * 0.8, pan: Math.random() * 1.4 - 0.7 });
+}
 export function bump(impact, what = "wall") {
   if (!live()) return;
   const v = clamp((impact - 2) / 4, 0.1, 1);
@@ -1797,6 +1819,16 @@ export function update(dt, s) {
       L.murmur = g;
     }
     L.murmur.gain.setTargetAtTime(inClub ? 0.045 : 0, t, 0.4);
+  }
+  // the boxing crowd: always there, swelling and dropping
+  if (s.crowd || L.hall) {
+    if (!L.hall) {
+      const n = noise(true), b = filt("bandpass", 700, 0.55), g = gain(0);
+      chain(n, b, g, master);
+      n.start();
+      L.hall = g;
+    }
+    L.hall.gain.setTargetAtTime((s.crowd || 0) * (0.05 + 0.018 * Math.sin(t * 0.9) + 0.012 * Math.sin(t * 2.3)), t, 0.5);
   }
   // the busker
   const bk = s.busk ? clamp(1 - s.busk.dist / 32, 0, 1) : 0;

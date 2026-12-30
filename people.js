@@ -22,6 +22,7 @@
 // fight with the player: melee.js moves and poses them, we just animate).
 import { scene, rand, rr, pick, clamp, hex, litMat, colorTemplate, angDiff, terrainH, state as world } from "./engine.js";
 import { edges, pathAt, nearestEdge } from "./roads.js";
+import { fistsLoaded, fistClip, fightPose } from "./fistClips.js";
 import { folkReady, folkPut, folkAt, folkLayer, packLook, FOLK_KINDS, FOLK_JOINTS, FOLK_NEAR } from "./folk.js";
 
 export const peds = [];
@@ -211,6 +212,9 @@ function rigFor(p, d) {
   else if (d < RIG_IN && (rigCount < RIG_MAX || d < 10)) rig(p);
 }
 
+// knocked out in a fist fight: how fast they drop, and how long getting up takes (s)
+export const KO_SPEED = 1.5, GETUP = 1.9;
+
 // ---------------------------------------------------------------- drawing them
 const crQ = new BABYLON.Quaternion(), crM = new BABYLON.Matrix();
 // One person, where they are and how they stand (as animate left them).
@@ -218,7 +222,7 @@ function drawOne(p, near, light) {
   const r = p.root, rot = r.rotation, a = p.ax, z = p.az;
   BABYLON.Quaternion.RotationYawPitchRollToRef(rot.y, rot.x, rot.z, crQ);
   BABYLON.Matrix.ComposeToRef(r.scaling, crQ, r.position, crM);
-  const o = folkPut(p.kind, near, p.col, 0, light, p.legL, p.legR, p.look, p.state === "cower" ? 0.5 : p.nod, -a[0], -z[0], -a[1], z[1]);
+  const o = folkPut(p.kind, near, p.col, 0, light, p.legL, p.legR, p.look, p.state === "cower" ? 0.5 : p.nod, -a[0], -z[0], -a[1], z[1], p.eb ? p.eb[0] : 0, p.eb ? p.eb[1] : 0, !!p.bLegs);
   crM.copyToArray(folkAt.m, o);
 }
 // Everyone to draw this frame (people updated every 2nd / 4th frame keep how
@@ -482,6 +486,7 @@ export function knockDown(p, fx = 0, fz = 0) {
   if (pedHooks.onDown) pedHooks.onDown(p, Math.hypot(fx, fz));
   endSocial(p);
   p.state = "down";
+  p.koT = null;                          // (melee.js sets it: knocked out with bare hands)
   p.timer = rr(3.5, 5.5);
   p.vx = fx; p.vz = fz;
   p.phone.setEnabled(false);
@@ -521,7 +526,7 @@ export function enterBrawl(p) {
 }
 function clearBrawl(p) {
   p.brawl = false;
-  p.bArms = null; p.bLean = p.bTwist = p.bRoll = p.bLift = p.bKick = p.bCrouch = 0;
+  p.bArms = p.bLegs = p.fight = null; p.bLean = p.bTwist = p.bRoll = p.bLift = p.bKick = p.bCrouch = 0;
   p.root.rotation.z = 0;
 }
 // how: "flee" (run off), "annoyed" (shake a fist, then go about their day)
@@ -742,15 +747,28 @@ export function updatePeds(dtFrame, ctx) {
       p.x += p.vx * dt; p.z += p.vz * dt;
       const k = Math.exp(-5 * dt); p.vx *= k; p.vz *= k;
       p.root.position.set(p.x, terrainH(p.x, p.z) + 0.1, p.z);
-      p.root.rotation.x += (-Math.PI / 2 + 0.08 - p.root.rotation.x) * Math.min(1, dt * 10);
+      if (p.koT !== undefined && p.koT !== null && fistsLoaded()) {
+        // knocked out in a fist fight: the fall, out cold, and at last up again
+        const up = p.dead ? 0 : clamp(1 - p.timer / GETUP, 0, 1), rig3 = p.model && p.model.kind.fights;
+        p.koT += dt * KO_SPEED;
+        if (up > 0) fightPose(p, "getup", up);
+        else fightPose(p, "ko", p.koT / fistClip("ko").dur);
+        p.root.position.y = terrainH(p.x, p.z) + (rig3 ? 0 : p.bLift);
+        p.root.rotation.x += ((rig3 ? 0 : p.bLean) - p.root.rotation.x) * (rig3 ? 1 : Math.min(1, dt * 16));
+        p.root.rotation.z = 0;
+        if (!rig3) { poseArms(p, dt, ...p.bArms, 16); p.legL = p.bLegs[0]; p.legR = p.bLegs[1]; }
+      } else {
+        p.root.rotation.x += (-Math.PI / 2 + 0.08 - p.root.rotation.x) * Math.min(1, dt * 10);
+        poseArms(p, dt, -0.4, -0.4, 1.2, 1.2);
+      }
       p.root.rotation.y = p.heading;
-      poseArms(p, dt, -0.4, -0.4, 1.2, 1.2);
       p.look = p.nod = 0;
       if (p.headPivot) p.headPivot.rotation.set(0, 0, 0);
       p.bob = 0;
       if (p.dead) continue;                // killed: stays where they fell
       if (p.timer <= 0) {
         p.root.rotation.x = 0;
+        p.koT = p.fight = p.bLegs = p.bArms = null;
         if (p.persona.brave > 0.75 && onFoot && Math.hypot(pos.x - p.x, pos.z - p.z) < 6) { p.state = "annoyed"; p.timer = rr(2, 3); }
         else startFlee(p, rr(4, 7));
       }
@@ -1039,6 +1057,11 @@ function poseArms(p, dt, axL, axR, azL, azR, rate = 10) {
   const k = Math.min(1, dt * rate);
   p.ax[0] += (axL - p.ax[0]) * k; p.ax[1] += (axR - p.ax[1]) * k;
   p.az[0] += (azL - p.az[0]) * k; p.az[1] += (azR - p.az[1]) * k;
+  if (p.bLegs || p.eb) {                              // the elbows (only a fight bends them: fistClips.js)
+    const e = p.eb || (p.eb = [0, 0]), b = p.bLegs;
+    e[0] += ((b ? b[2] : 0) - e[0]) * k; e[1] += ((b ? b[3] : 0) - e[1]) * k;
+    if (!b && e[0] + e[1] < 0.02) p.eb = null;
+  }
   if (p.arms) {
     p.arms[0].rotation.x = -p.ax[0]; p.arms[0].rotation.z = -p.az[0];
     p.arms[1].rotation.x = -p.ax[1]; p.arms[1].rotation.z = p.az[1];
@@ -1167,6 +1190,7 @@ function animate(p, dt, d) {
   if (p.state === "work" && p.pose === "sit") { p.legL = -1.42; p.legR = -1.5; }
   else if (p.crouch > 0.2) { p.legL = -1.3 * p.crouch / 0.55; p.legR = 0.5; }
   else { p.legL = legSw; p.legR = -legSw; }
+  if (brawl && p.bLegs && !moving) { p.legL = p.bLegs[0]; p.legR = p.bLegs[1]; }
   if (brawl && p.bKick) p.legR = -p.bKick;
   if (p.legs) { p.legs[0].rotation.x = p.legL; p.legs[1].rotation.x = p.legR; }
   const bob = p.bob = moving ? Math.abs(Math.cos(p.phase)) * (run ? 0.07 : 0.04) : 0;

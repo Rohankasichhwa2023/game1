@@ -43,6 +43,8 @@ vec3 fkX(vec3 v, float a) { float c = cos(a), s = sin(a); return vec3(v.x, v.y *
 vec3 fkY(vec3 v, float a) { float c = cos(a), s = sin(a); return vec3(v.x * c + v.z * s, v.y, v.z * c - v.x * s); }
 vec3 fkZ(vec3 v, float a) { float c = cos(a), s = sin(a); return vec3(v.x * c - v.y * s, v.x * s + v.y * c, v.z); }
 vec2 fkAng(float f) { float h = floor(f / 4096.0); return vec2(h, f - h * 4096.0) / ${K.toFixed(5)} - ${TURN.toFixed(1)}; }
+// (an arm: 9 bits forward, 8 out, 7 the elbow)
+vec3 fkArm(float f) { float h = floor(f / 32768.0), r = f - h * 32768.0, o = floor(r / 128.0); return vec3(h / 73.0 - 3.5, o / 63.75 - 2.0, (r - o * 128.0) / 50.0); }
 vec3 fkRgb(float f) { float r = floor(f / 65536.0), g = floor((f - r * 65536.0) / 256.0); return vec3(r, g, f - r * 65536.0 - g * 256.0) / 255.0; }`,
         // (part: 0 / 1 legs, 2 body, 3 / 4 arms, 5 head, times 8, plus the colour;
         // folkPart.y: how firmly it follows that part. Turned z, then x, then y.)
@@ -55,15 +57,21 @@ vec3 fkN = normalUpdated;
 vec3 fkN = vec3(0.0);
 #endif
 if (fkP < 1.5) {
-  vec2 legs = fkAng(folkPose.x);
+  vec2 legs = fkAng(abs(folkPose.x));
   float a = fkP < 0.5 ? legs.x : legs.y;
   // the knee: the trailing leg bends as it comes through, and so does one held out to sit
-  float kb = (a > 0.0 ? a * 0.8 : smoothstep(0.75, 1.3, -a) * 1.35) * (1.0 - smoothstep(-0.44, -0.32, fkV.y));
+  // (not in a kick: the legs' number is negative then)
+  float kb = (a > 0.0 ? a * 0.8 : step(0.0, folkPose.x) * smoothstep(0.75, 1.3, -a) * 1.35) * (1.0 - smoothstep(-0.44, -0.32, fkV.y));
   vec3 kn = vec3(0.0, -0.38, 0.0);
   fkV = fkX(fkX(fkV - kn, kb) + kn, a * fkW);
   fkN = fkX(fkX(fkN, kb), a * fkW);
 } else if (fkP > 2.5 && fkP < 4.5) {
-  vec2 r = fkAng(fkP < 3.5 ? folkPose.z : folkPose.w) * fkW;
+  vec3 r = fkArm(fkP < 3.5 ? folkPose.z : folkPose.w);
+  float eb = -r.z * (1.0 - smoothstep(-0.36, -0.24, fkV.y));
+  vec3 el = vec3(0.0, -0.3, 0.0);
+  r *= fkW;
+  fkV = fkX(fkV - el, eb) + el;
+  fkN = fkX(fkN, eb);
   fkV = fkX(fkZ(fkV, r.y), r.x);
   fkN = fkX(fkZ(fkN, r.y), r.x);
 } else if (fkP > 4.5) {
@@ -153,19 +161,22 @@ export function packLook(c, out = new Float32Array(4), o = 0) {
   return out;
 }
 const ang = (a) => ((a < -TURN ? -TURN : a > TURN ? TURN : a) + TURN) * K + 0.5 | 0;
+const lim = (v, m) => (v < 0 ? 0 : v > m ? m : v + 0.5 | 0);
+const arm = (x, z, e) => lim((x + TURN) * 73, 511) * 32768 + lim((z + 2) * 63.75, 255) * 128 + lim(e * 50, 127);
 const two = (a, b) => ang(a) * 4096 + ang(b);
 // Draw someone: their kind, near or far version, colours (cols at co), extra
 // light on them (0 none, 1 the plaza's screens, 2 a dim room), and their pose:
-// legs, head turn and nod, each arm forward (x) and out (z), as node angles.
+// legs, head turn and nod, each arm forward (x) and out (z), as node angles,
+// and how far each elbow is bent (kick: a leg held out stays straight).
 // Returns where in folkAt.m the caller then writes their matrix.
 export const folkAt = { m: null };
-export function folkPut(kind, near, cols, co, light, legL, legR, look, nod, lx, lz, rx, rz) {
+export function folkPut(kind, near, cols, co, light, legL, legR, look, nod, lx, lz, rx, rz, le = 0, re = 0, kick = false) {
   const B = batches[kind * 2 + (near ? 0 : 1)];
   if (B.n === B.cap) grow(B, B.cap * 2);
   const i = B.n++, o = i * 4, c = B.c, p = B.p;
   c[o] = cols[co] + (light === 1 ? 16777216 : 0); c[o + 1] = cols[co + 1] + (light === 2 ? 16777216 : 0);
   c[o + 2] = cols[co + 2]; c[o + 3] = cols[co + 3];
-  p[o] = two(legL, legR); p[o + 1] = two(look, nod); p[o + 2] = two(lx, lz); p[o + 3] = two(rx, rz);
+  p[o] = kick ? -two(legL, legR) : two(legL, legR); p[o + 1] = two(look, nod); p[o + 2] = arm(lx, lz, le); p[o + 3] = arm(rx, rz, re);
   folkAt.m = B.m;
   return i * 16;
 }

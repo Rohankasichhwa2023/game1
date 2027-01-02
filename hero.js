@@ -27,6 +27,7 @@
 // (x, −y, −z, w) in the other. Quaternions are plain [x, y, z, w] arrays.
 import { CLIPS, SWORD_CLIPS, clipFor, boneName } from "./heroClips.js";
 import { loadFists, fistsOn, fistTravel } from "./fistClips.js";
+import { ENV, physical } from "./env.js";
 
 // ---------------------------------------------------------------- settings
 export const HERO = {
@@ -647,8 +648,15 @@ function plainMaterial(pbr, scene) {
   m.backFaceCulling = pbr.backFaceCulling;
   m.specularColor = new BABYLON.Color3(HERO.shine, HERO.shine, HERO.shine);
   m.specularPower = 32;
+  // (HIGH: skin, cloth, leather and metal each shine their own way. The model has
+  // no such maps: these were made for it, tools/bakeHeroMaps.py)
+  if (ENV && /^Ch06_body1?$/.test(pbr.name)) {
+    heroRough ??= new BABYLON.Texture("models/player-rough.webp", scene, { invertY: false });
+    physical(m, { map: heroRough, from: pbr.name === "Ch06_body1" ? 0.5 : 0, width: 0.5 });
+  }
   return m;
 }
+let heroRough = null;
 
 // A plain longsword (m), held at its middle of its grip (the origin): the
 // blade along +y, its edges along ±x. One mesh, three materials.

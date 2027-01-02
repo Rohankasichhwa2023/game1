@@ -24,6 +24,7 @@ const LEVELS = {
     shadow: { size: 2048, half: 100, min: 0.5 }, taps: null,
     ao: 8, grass: null, trees: 0, land: 1, // land: the isles' ground keeps its detail this much further
     rooms: null,                           // rooms behind the windows (rooms.js): furnished up to, fading from, gone at (m)
+    pbr: false,                            // photographed surfaces, light from all round (env.js), roughness and metalness
     rich: false,                           // the sky, glass, cloth, water and light of the two below
     sharpen: 0,
     grade: 0, vignette: 0,                 // color grading (grade.js): how strong, and how dark the corners go
@@ -44,7 +45,7 @@ const LEVELS = {
     detailPx: 1, detailMin: 600, view: 1.5,
     shadow: { size: 4096, half: 130, min: 0.2 }, taps: [24, 48],
     ao: 16, grass: { span: 64, tufts: 224, side: 11, ahead: 22, blades: 5, thin: 0.02 }, trees: 2, land: 2.2,
-    rooms: [60, 120, 190], rich: true, sharpen: 0.3, grade: 1, vignette: 0.16,
+    rooms: [60, 120, 190], rich: true, pbr: true, sharpen: 0.3, grade: 1, vignette: 0.16,
   },
 };
 export const LEVEL = LEVELS[window.__gfx] ? window.__gfx : "low";

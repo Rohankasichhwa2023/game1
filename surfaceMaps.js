@@ -11,6 +11,12 @@ export const LAYERS = ["asphalt", "paving", "brick", "plaster", "tile", "slate",
 // how wide one repeat is on the ground or wall, in metres
 export const SIZES = [4, 3, 1.8, 5, 2.4, 2.4, 2.4, 2, 1.8, 1.3, 1.1, 0.9, 9];
 
+// On HIGH some of them are photographs of the real thing instead (surfaces/, made
+// by tools/bakeSurfaces.py), and concrete has one of its own, after the wear.
+// Each with how wide its picture is in life (m).
+export const PHOTOS = { asphalt: 2.4, paving: 2.4, brick: 1.8, plaster: 2.2, stone: 3.2, cobble: 1.9, concrete: 2.4 };
+export const MORE = ["concrete"];
+
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 const mod = (a, n) => ((a % n) + n) % n;
@@ -226,8 +232,10 @@ function cracks(S) {
   return c;
 }
 
-export function paintMaps(S, relief = true) {
-  const n = LAYERS.length, col = new Uint8Array(S * S * 4 * n), nrm = relief ? new Uint8Array(S * S * 4 * n) : null;
+// photos: { kind: { col, nrm } } to use instead of painting those; more: with
+// room for the kinds after the wear (MORE)
+export function paintMaps(S, relief = true, photos = null, more = false) {
+  const n = LAYERS.length, all = n + (more ? MORE.length : 0), col = new Uint8Array(S * S * 4 * all), nrm = relief ? new Uint8Array(S * S * 4 * all) : null;
   const h = new Float32Array(S * S), o = { h: 0, r: 0.5, g: 0.5, b: 0.5, k: 0.8 };
   const byte = (x) => clamp(Math.round(x * 255), 0, 255);
   const lean = (at, k) => {
@@ -240,6 +248,7 @@ export function paintMaps(S, relief = true) {
       }
   };
   for (let L = 0; L < n - 1; L++) {
+    if (photos && photos[LAYERS[L]]) continue;
     const G = LAYERS[L] === "grass" ? turf(S) : /^(leaves|needles)$/.test(LAYERS[L]) ? heap(S, LAYERS[L] === "needles") : null, paint = PAINT[LAYERS[L]], at = L * S * S * 4, sum = [0, 0, 0];
     const f = new Float32Array(S * S * 3);
     for (let y = 0; y < S; y++)
@@ -281,12 +290,52 @@ export function paintMaps(S, relief = true) {
       if (nrm) { nrm[p + 2] = 204; nrm[p + 3] = 255; }
     }
   if (nrm) lean(at, 1);
+  for (const k in photos || {}) {
+    const to = (LAYERS.includes(k) ? LAYERS.indexOf(k) : n + MORE.indexOf(k)) * S * S * 4;
+    col.set(photos[k].col, to);
+    nrm.set(photos[k].nrm, to);
+  }
+  // (a photograph that didn't come: concrete is plaster, then)
+  if (more) for (const [i, k] of MORE.entries()) if (!photos || !photos[k]) {
+    const from = LAYERS.indexOf("plaster") * S * S * 4, to = (n + i) * S * S * 4;
+    col.copyWithin(to, from, from + S * S * 4);
+    nrm.copyWithin(to, from, from + S * S * 4);
+  }
   return { col, nrm };
+}
+
+// The photographs, as the painted ones are: a picture's top row is its last (v
+// runs up). One that can't be had is left out, and painted after all.
+async function readPhotos(S) {
+  const out = {};
+  const pixels = async (url, h) => {
+    const r = await fetch(new URL(url, import.meta.url));
+    if (!r.ok) throw new Error(url + ": " + r.status);
+    const b = await createImageBitmap(await r.blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
+    const g = new OffscreenCanvas(S, S * h).getContext("2d", { willReadFrequently: true });
+    g.drawImage(b, 0, 0, S, S * h);
+    b.close();
+    return g.getImageData(0, 0, S, S * h).data;
+  };
+  await Promise.all(Object.keys(PHOTOS).map(async (k) => {
+    try {
+      const [c, r] = await Promise.all([pixels(`./surfaces/${k}.webp`, 1), pixels(`./surfaces/${k}-relief.webp`, 3)]);
+      const col = new Uint8Array(S * S * 4), nrm = new Uint8Array(S * S * 4), part = S * S * 4;
+      for (let y = 0; y < S; y++)
+        for (let x = 0, to = (S - 1 - y) * S * 4, at = y * S * 4; x < S; x++, to += 4, at += 4) {
+          col[to] = c[at]; col[to + 1] = c[at + 1]; col[to + 2] = c[at + 2]; col[to + 3] = 255;
+          nrm[to] = r[at]; nrm[to + 1] = r[part + at]; nrm[to + 2] = r[part * 2 + at]; nrm[to + 3] = 255;
+        }
+      out[k] = { col, nrm };
+    } catch (e) { console.warn("no photograph of", k, "(it's painted instead)", e); }
+  }));
+  return out;
 }
 
 // Run as a worker (surface.js): the maps are painted alongside the rest of the loading.
 if (typeof WorkerGlobalScope !== "undefined" && self instanceof WorkerGlobalScope)
-  self.onmessage = (e) => {
-    const m = paintMaps(e.data.size, e.data.relief);
+  self.onmessage = async (e) => {
+    const { size, relief, photos } = e.data;
+    const m = paintMaps(size, relief, photos ? await readPhotos(size) : null, photos);
     self.postMessage(m, m.nrm ? [m.col.buffer, m.nrm.buffer] : [m.col.buffer]);
   };

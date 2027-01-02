@@ -14,21 +14,24 @@ const NAVY = ["#0e1724", "#111b2a", "#0b1420"];
 // Facades with a `night` style get a much bigger night texture (rep × rep
 // tiles' worth of windows), painted in zones: a block of floors on one stretch
 // of wall shares a lighting theme, so a skyline reads as many differently lit
-// buildings (warm flats, cool-white office floors, blue / pink / green LED
-// glass) instead of one warm pattern repeated on every tower.
+// buildings (warm flats, cool-white office floors, the odd bluish or rosy one)
+// instead of one warm pattern repeated on every tower. Only the windows shine:
+// the wall round them must stay black in these pictures, and no colour strong
+// (the user: walls "painted with light" broke the realism).
 const THEMES = {
   warm: { lit: LIT, p: 0.45 },
   white: { lit: ["#f4f7ff", "#e4edff", "#d8e6ff", "#fffaf0"], p: 0.55, floors: true },
-  glassy: { lit: ["#cfeaff", "#ffffff", "#e6f4ff", "#bfe0ff"], p: 0.75, floors: true, tint: "#0d1a2c" },
-  blue: { lit: ["#4fb4ff", "#6fd0ff", "#3a8cff", "#a6e4ff"], p: 0.55, tint: "#061a44" },
-  pink: { lit: ["#ff5fc8", "#e86bff", "#ff8ad8", "#c48bff"], p: 0.5, tint: "#33083a" },
-  green: { lit: ["#5dffbf", "#7dffd8", "#3ff0a0"], p: 0.5, tint: "#042e22" },
-  amber: { lit: ["#ffb347", "#ff9a3d", "#ffc766"], p: 0.55, floors: true },
-  red: { lit: ["#ff4a4a", "#ff6a5a", "#ff8a6a"], p: 0.45, tint: "#2e0606" },
+  glassy: { lit: ["#dcebf8", "#ffffff", "#eaf3fb", "#d2e4f5"], p: 0.7, floors: true },
+  amber: { lit: ["#ffc477", "#ffb765", "#ffd08c"], p: 0.5, floors: true },
+  // (these only lean toward a colour: televisions, coloured shades, old tubes)
+  blue: { lit: ["#a9c9ea", "#c4daf0", "#e6eef8", "#ffe9c4"], p: 0.45 },
+  pink: { lit: ["#e9c3d6", "#ffd9b8", "#ffe6c2", "#d9bfe0"], p: 0.42 },
+  green: { lit: ["#cfe8d8", "#e6f2e4", "#fff0cf"], p: 0.42 },
+  red: { lit: ["#f2b49a", "#ffd0a0", "#ffe0b4"], p: 0.4 },
 };
-const TOWER_MIX = [["warm", 34], ["white", 18], ["glassy", 10], ["blue", 12], ["pink", 9], ["green", 5], ["amber", 8], ["red", 4]];
-const DECO_MIX = [["warm", 40], ["amber", 20], ["white", 22], ["glassy", 8], ["blue", 5], ["pink", 5]];
-const HOME_MIX = [["warm", 62], ["white", 14], ["amber", 10], ["blue", 8], ["pink", 6]];
+const TOWER_MIX = [["warm", 42], ["white", 24], ["glassy", 12], ["amber", 12], ["blue", 6], ["pink", 2], ["green", 1], ["red", 1]];
+const DECO_MIX = [["warm", 46], ["amber", 22], ["white", 22], ["glassy", 6], ["blue", 3], ["pink", 1]];
+const HOME_MIX = [["warm", 68], ["white", 14], ["amber", 12], ["blue", 4], ["pink", 2]];
 
 // Own RNG for the themed night paint: the shared seeded rand() stream must stay
 // exactly as it was (the whole city layout is drawn from it after this).
@@ -63,7 +66,6 @@ function paintThemedNight(name, style) {
       for (let r0 = 0; r0 < rows; ) {
         const zh = Math.min(rows - r0, 4 + Math.floor(R() * 10));
         const th = theme();
-        if (th.tint) fill(ctx, th.tint, c0 * cw, r0 * ch, style.cols * cw, zh * ch);
         for (let r = r0; r < r0 + zh; r++) {
           // office themes light whole floors at a time; the rest window by window
           const p = th.floors ? (R() < 0.6 ? 0.9 : 0.08) : th.p;

@@ -180,6 +180,7 @@ import { setUnderSky } from "./waterMat.js";
 import { RICH } from "./gfx.js";
 import { buildSky, showSky } from "./sky.js";
 import { skyLook } from "./surface.js";
+import { updateEnv, envState } from "./env.js";
 import { updateGrade, gradeState } from "./grade.js";
 import {
   initRings, rings, ringAt, boxingFrame, boxingDoorPrompt, boxingDoor, enterRing, leaveRing, boxingPrompt, boxingInteract,
@@ -10456,6 +10457,7 @@ function toggleBigMap(force) {
 // ---------------------------------------------------------------- start + debug params
 // ?night=1  ?time=<hours>  ?ride=car|bike  ?b=<enterable>&f=<floor>  ?jump=1  ?at=x,z,yaw  ?pitch= ?dist=
 window.__city = {
+  env: envState,
   boxing: boxTest,
   pit: pitTest,
   plaza: landmarks.times,
@@ -11883,7 +11885,9 @@ engine.runRenderLoop(() => {
     refreshBigMap();
   } // (you and others may be moving)
   // the map covers everything: no need to draw the world behind it (so it's smooth to use)
-  updateGrade(dt, { place: gradePlace(), day: skyLook.day, sunset: skyLook.sunset });
+  const place = gradePlace();
+  updateGrade(dt, { place, day: skyLook.day, sunset: skyLook.sunset });
+  updateEnv(dt, { x: pos.x, y: pos.y, z: pos.z, place, roofs, look: skyLook }); // (HIGH: what metal, glass and stone reflect)
   if (!bigMapOpen) drawWorld();
   perfEnd(homeBusy);
 });

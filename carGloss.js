@@ -15,6 +15,7 @@
 // The sun's own glint is the material's ordinary specular light: that way the
 // soft shadows (shadows.js) put it out in the shade, with the rest of the sun.
 import { scene, engine, sun, hemi, skyLight, clamp } from "./engine.js";
+import { ENV } from "./env.js";
 
 export const GLOSS = { PAINT: 1, GLASS: 2, METAL: 3, VERTEX: 4, LENS: 5 }; // (LENS: a tail lamp, close up only)
 // a kind as a vertex colour's alpha (1: not glossy)
@@ -75,9 +76,36 @@ vec3 csGloss(vec3 c, float kind, vec3 n, vec3 v, vec3 at) {
 }
 `;
 
+// On HIGH: paint, glass and metal as they are, lit by what's really round the
+// car (env.js). Paint is two layers: a metallic coat that mirrors softly, in its
+// own colour, with flakes that glitter in the sun, under a clear one that
+// mirrors sharply (more than in life: colours are mixed here as the screen has
+// them, where faint light counts for less). CARGLOSS_ROUGH: how rough a metal is (hundredths).
+const REAL = `
+varying vec3 vCgAt;
+vec3 csReal(vec3 c, float kind, vec3 n, vec3 v, float rough, float lit) {
+  float nv = clamp(dot(n, v), 0.0, 1.0), f = 1.0 - nv, f5 = 0.9 * f * f * f + 0.1 * f;
+  vec3 r = reflect(-v, n);
+  if (kind < 1.5) {
+    vec3 body = c * (0.72 + 0.2 * nv) + (c * 1.3 + 0.02) * (envSeen(r, 0.45) * 0.55 + envSeen(normalize(n + vec3(0.0, 0.35, 0.0)), 0.8) * 0.4);
+    float off = length(vEyePosition.xyz - vPositionW);
+    if (off < 9.0 && lit > 0.0) {
+      vec3 cell = floor(vCgAt * 620.0);
+      float a = csHash(cell.xy + cell.z * 17.3), b = csHash(cell.yz + cell.x * 31.7);
+      vec3 fn = normalize(n + (vec3(a, b, fract(a * 7.0 + b * 3.0)) - 0.5) * 0.7);
+      body += c * sfCol.rgb * lit * 2.2 * step(0.72, a) * pow(max(dot(fn, normalize(v + sfSun.xyz)), 0.0), 90.0) * (1.0 - smoothstep(3.0, 9.0, off));
+    }
+    return mix(body, envSeen(r, 0.0), 0.21 + 0.75 * f5);
+  }
+  if (kind < 2.5) return mix(c * 0.6, envSeen(r, 0.0), 0.22 + 0.74 * f5);
+  vec2 k = envAB(rough, nv);
+  return c * 0.15 + envSeen(r, rough) * (min(c * 0.6 + 0.6, vec3(1.05)) * k.x + k.y);
+}
+`;
+
 class CarGloss extends BABYLON.MaterialPluginBase {
   constructor(material, kind) {
-    super(material, "CarGloss", 250, { CARGLOSS: false, CARGLOSS_KIND: 0 });
+    super(material, "CarGloss", 250, { CARGLOSS: false, CARGLOSS_KIND: 0, CARGLOSS_ROUGH: 0 });
     this.kind = kind;
     this._enable(true);
   }
@@ -85,6 +113,7 @@ class CarGloss extends BABYLON.MaterialPluginBase {
   prepareDefines(defines) {
     defines.CARGLOSS = true;
     defines.CARGLOSS_KIND = this.kind;
+    defines.CARGLOSS_ROUGH = this._material.specularPower > 150 ? 7 : this._material.specularPower > 80 ? 14 : 26; // (chrome, polished, alloy wheels)
   }
   getUniformBuffersNames(u) { u.push("CarSky"); }
   bindForSubMesh(_ubo, _scene, _engine, subMesh) {
@@ -92,16 +121,22 @@ class CarGloss extends BABYLON.MaterialPluginBase {
     if (subMesh.effect) subMesh.effect.bindUniformBuffer(ubo.getBuffer(), "CarSky");
   }
   getCustomCode(type) {
-    if (type !== "fragment") return null;
+    if (type === "vertex") return ENV ? { CUSTOM_VERTEX_DEFINITIONS: "varying vec3 vCgAt;", CUSTOM_VERTEX_MAIN_END: "vCgAt = position;" } : null;
     return {
-      CUSTOM_FRAGMENT_DEFINITIONS: `#ifdef CARGLOSS\n${GLSL}\n#endif`,
+      CUSTOM_FRAGMENT_DEFINITIONS: `#ifdef CARGLOSS\n${GLSL}\n${ENV ? REAL : ""}\n#endif`,
       CUSTOM_FRAGMENT_BEFORE_FOG: `#ifdef CARGLOSS
 #if CARGLOSS_KIND == 4
 float cgKind = floor((1.0 - vColor.a) * 4.0 + 0.5);
 #else
 float cgKind = float(CARGLOSS_KIND);
 #endif
-if (cgKind > 0.5) color.rgb = csGloss(color.rgb, cgKind, normalize(normalW), viewDirectionW, vPositionW);
+${ENV ? `#ifdef PCSS_LIT
+float cgLit = 1.0 - pcShade;
+#else
+float cgLit = 1.0;
+#endif
+if (cgKind > 0.5 && cgKind < 4.5 && enOn.x > 0.01) color.rgb = csReal(color.rgb, cgKind, normalize(normalW), viewDirectionW, float(CARGLOSS_ROUGH) * 0.01, cgLit);
+else ` : ""}if (cgKind > 0.5) color.rgb = csGloss(color.rgb, cgKind, normalize(normalW), viewDirectionW, vPositionW);
 #endif`,
     };
   }

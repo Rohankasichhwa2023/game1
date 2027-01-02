@@ -24,12 +24,20 @@
 //
 // Phones (lite) get the colours and wear at half the size, without
 // relief or roughness. ?nosurface leaves it all out, for comparing.
+// On HIGH the main ones are photographs of the real thing (surfaceMaps.js
+// PHOTOS), and all of it reflects what's round it (env.js). ?nophoto: painted.
 import { ROOMS, ROOM_GLSL, ROOM_MAIN, ROOM_BARS, roomKind, roomSpan } from "./rooms.js";
-import { LAYERS, SIZES, paintMaps } from "./surfaceMaps.js";
+import { LAYERS, SIZES, PHOTOS, MORE, paintMaps } from "./surfaceMaps.js";
+import { ENV, installEnv } from "./env.js";
 import { GFX, RICH } from "./gfx.js";
 import { SURFU, SKY, skyNoise } from "./skyGlsl.js";
 
 const has = (k) => new RegExp("[?&]" + k + "\\b").test(location.search);
+const PHOTO = !!GFX.pbr && !has("nophoto");
+const KINDS = PHOTO ? [...LAYERS, ...MORE] : LAYERS;
+// how wide a kind's picture is (m), and how much smaller than the painted one
+const wide = KINDS.map((k, i) => (PHOTO && PHOTOS[k]) || SIZES[i]);
+const finer = (k) => (PHOTO && PHOTOS[k] && SIZES[LAYERS.indexOf(k)] ? SIZES[LAYERS.indexOf(k)] / PHOTOS[k] : 1);
 let S = null, on = false, col = null, nrm = null, ubo = null;
 export const surfaceOn = () => on;
 // (MEDIUM, HIGH) the sky overhead and how much it's day: main.js sets them with the time of day
@@ -63,7 +71,7 @@ function facadeKind(name) {
 export function plainKind(name) {
   if (!on) return 0;
   const k = PLAIN[name] || (/^lonPlainM_/.test(name) ? (/_(stock|red|dark)$/.test(name) ? "brick" : "plaster") : null);
-  return k ? LAYERS.indexOf(k) + 1 : 0;
+  return k ? KINDS.indexOf(PHOTO && /Concrete/.test(name) ? "concrete" : k) + 1 : 0;
 }
 
 // ---------------------------------------------------------------- the shader
@@ -78,12 +86,14 @@ vec3 grassTone(vec2 p) {
 }
 `;
 const GLSL = `
+#ifndef ENVSEEN
 ${SURFU}
+#endif
 uniform highp sampler2DArray sfColour;
 #ifndef SURF_LITE
 uniform highp sampler2DArray sfRelief;
 #endif
-const float sfSize[9] = float[9](${SIZES.slice(0, 9).map((x) => x.toFixed(2)).join(", ")});
+const float sfSize[${PHOTO ? KINDS.length : 9}] = float[${PHOTO ? KINDS.length : 9}](${wide.slice(0, PHOTO ? KINDS.length : 9).map((x) => x.toFixed(2)).join(", ")});
 vec3 sfN0 = vec3(0.0, 1.0, 0.0);
 vec3 sfN = vec3(0.0, 1.0, 0.0);
 float sfRough = 1.0;
@@ -94,7 +104,9 @@ ${grassTone}
 // side, each pane hung a hair out of true, so no two show quite the same.
 const PANES = `
 #ifdef SURF_GLASS
+#ifndef ENVSEEN
 ${SKY}
+#endif
 float sfHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 vec3 sfStreet(vec3 r, vec3 at) {
   float l = max(length(r.xz), 0.05), rise = r.y / l;
@@ -147,8 +159,14 @@ if (sfKind > 0.5) {
   vec2 sfLean = (sfR.xy * 2.0 - 1.0) * sfHow.z * 1.25;
   sfRough = sfR.z;
 #endif
-  vec3 sfDirt = vec3(1.0);
-  if (sfKind > 8.5) sfTint *= grassTone(vPositionW.xz);
+${PHOTO ? `  if (sfKind < 1.5) {
+    // (the road again, bigger and turned: coarser stones among the fine, and no repeat to see)
+    vec3 sfMore = vec3(vec2(sfUv.x * 0.8 - sfUv.y * 0.6, sfUv.x * 0.6 + sfUv.y * 0.8) * 0.23, sfL);
+    sfTint *= mix(vec3(1.0), texture(sfColour, sfMore).rgb * 2.0, 0.75);
+    sfLean += (texture(sfRelief, sfMore).xy * 2.0 - 1.0) * sfHow.z * 0.6;
+  }
+` : ""}  vec3 sfDirt = vec3(1.0);
+  if (sfKind > 8.5${PHOTO ? " && sfKind < 9.5" : ""}) sfTint *= grassTone(vPositionW.xz);
   if (!sfWall && sfKind < 1.5) {
     // the road: cracked in some places and not others, and stained
     vec2 sfT = vec2(vPositionW.x * 0.8 - vPositionW.z * 0.6, vPositionW.x * 0.6 + vPositionW.z * 0.8);
@@ -223,7 +241,14 @@ if (sfKind > 0.5) {
   float sfNh = max(dot(sfN, normalize(viewDirectionW + sfSun.xyz)), 0.0);
   float sfF = 0.04 + 0.96 * pow(1.0 - sfNv, 5.0) * (1.0 - sfRough * 0.75);
   color.rgb += sfCol.rgb * min(sfF * (sfP + 2.0) * 0.125 * pow(sfNh, sfP), 0.8) * sfNl * sfLit;
+#ifdef ENVSEEN
+  if (enOn.x > 0.01) {
+    vec2 sfK = envAB(sfRough, clamp(dot(sfN, viewDirectionW), 0.0, 1.0));
+    color.rgb += envSeen(reflect(-viewDirectionW, sfN), sfRough) * (0.04 * sfK.x + sfK.y) * sfMade * enOn.x;
+  }
+#else
   color.rgb = mix(color.rgb, sfSky.rgb, sfF * (1.0 - sfRough) * 0.55 * sfMade);
+#endif
 }
 #endif
 #ifdef SURF_GLASS
@@ -239,6 +264,11 @@ ${ROOMS ? ROOM_BARS : ""}if (sfPane > 0.02) {
   float sgNv = clamp(dot(sgN, viewDirectionW), 0.0, 1.0), sgF = 1.0 - sgNv;
   float sgK = sfPane * (sfGridU.z + (0.96 - sfGridU.z) * sgF * sgF * sgF * sgF * sgF);
   vec3 sgR = reflect(-viewDirectionW, sgN), sgE = sfStreet(sgR, vPositionW);
+#ifdef ENVSEEN
+  // (near you: the street that's really there)
+  float sgReal = enOn.x * (1.0 - smoothstep(25.0, 70.0, sgFar));
+  if (sgReal > 0.01) sgE = mix(sgE, envSeen(sgR, 0.03), sgReal);
+#endif
 #if defined(PCSS_LIT) || defined(PCSS_FLAT)
   float sgLit = 1.0 - pcShade;
 #else
@@ -277,7 +307,7 @@ function makePlugin() {
       defines.SURF_GLASS = !!this.grid;
       defines.SURF_ROOMS = !!this.room;
     }
-    getSamplers(s) { s.push("sfColour", "sfRelief"); if (this.grid) s.push("skyNoise"); }
+    getSamplers(s) { s.push("sfColour", "sfRelief"); if (this.grid && !ENV) s.push("skyNoise"); }
     getUniformBuffersNames(u) { u.push("SurfU"); }
     getUniforms() {
       const u = { ubo: [{ name: "sfHowU", size: 4, type: "vec4" }], fragment: "uniform vec4 sfHowU;" };
@@ -308,7 +338,7 @@ function makePlugin() {
     }
   };
 }
-export const isSurfacePlugin = (p) => p.name === "Surf" || p.name === "Leaf"; // (Leaf: foliage.js)
+export const isSurfacePlugin = (p) => p.name === "Surf" || p.name === "Leaf" || p.name === "Env"; // (Leaf: foliage.js)
 let Surf = null;
 
 // Give a material its maps, if it's one that has any. facade: its painted
@@ -318,7 +348,8 @@ export function dress(m, facade = false) {
   const s = facade ? facadeKind(m.name.replace(/M$/, "")) : SURFACES[m.name];
   if (!s && RICH && facade) { new Surf(m, [0, 0, 0, 0], facade); return m; } // (a glass tower)
   if (!s) return m;
-  new Surf(m, [LAYERS.indexOf(s[0]) + 1, s[1], s[2], s[3] || 0], facade);
+  // (a photograph covers less ground than the painted one it stands in for)
+  new Surf(m, [LAYERS.indexOf(s[0]) + 1, s[1] > 0 ? s[1] * finer(s[0]) : s[1] / finer(s[0]), s[2], s[3] || 0], facade);
   m.__paved = /^(asphalt|paving|cobble)$/.test(s[0]); // (grass.js: nothing grows there)
   return m;
 }
@@ -333,13 +364,13 @@ export function installSurface(o) {
   S = o;
   const eng = o.engine;
   if (has("nosurface") || !eng.supportsUniformBuffers || eng.webGLVersion < 2) return;
-  const N = o.LITE ? 256 : GFX.surf, T = BABYLON.Texture, blank = new Uint8Array(N * N * 4 * LAYERS.length);
+  const N = o.LITE ? 256 : GFX.surf, T = BABYLON.Texture, blank = new Uint8Array(N * N * 4 * KINDS.length);
   // (flat and grey until the maps are ready: they take 2 s to paint, so a
   // worker does it while the city loads)
   const stack = (px, name) => {
     const data = blank.slice();
     new Uint32Array(data.buffer).fill(px);
-    const t = new BABYLON.RawTexture2DArray(data, N, N, LAYERS.length, BABYLON.Engine.TEXTUREFORMAT_RGBA, o.scene, true, false, T.TRILINEAR_SAMPLINGMODE);
+    const t = new BABYLON.RawTexture2DArray(data, N, N, KINDS.length, BABYLON.Engine.TEXTUREFORMAT_RGBA, o.scene, true, false, T.TRILINEAR_SAMPLINGMODE);
     t.name = name;
     t.wrapU = t.wrapV = T.WRAP_ADDRESSMODE;
     t.anisotropicFilteringLevel = o.LITE ? 4 : GFX.aniso;
@@ -348,16 +379,17 @@ export function installSurface(o) {
   col = stack(0xff808080, "surfaceColour");
   if (!o.LITE) nrm = stack(0xffd08080, "surfaceRelief");
   const ready = (m) => { col.update(m.col); if (nrm) nrm.update(m.nrm); };
-  const here = () => ready(paintMaps(N, !o.LITE));
+  const here = () => ready(paintMaps(N, !o.LITE, null, PHOTO));
   try {
     const w = new Worker(new URL("./surfaceMaps.js", import.meta.url), { type: "module" });
     w.onmessage = (e) => { ready(e.data); w.terminate(); };
     w.onerror = () => { w.terminate(); here(); };
-    w.postMessage({ size: N, relief: !o.LITE });
+    w.postMessage({ size: N, relief: !o.LITE, photos: PHOTO });
   } catch { here(); }
   ubo = new BABYLON.UniformBuffer(eng, undefined, true, "SurfU");
   for (const k of ["sfSun", "sfCol", "sfSky", "sfTop"]) ubo.addUniform(k, 4);
   ubo.create();
+  installEnv({ ...o, surf: () => ubo });
   Surf = makePlugin();
   on = true;
   o.scene.onBeforeRenderObservable.add(() => {

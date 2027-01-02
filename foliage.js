@@ -18,6 +18,7 @@ import { scene, LITE } from "./engine.js";
 import { surfaceOn, bindSurface } from "./surface.js";
 import { LAYERS, SIZES } from "./surfaceMaps.js";
 import { RICH } from "./gfx.js";
+import { ENV } from "./env.js";
 
 const at = (k) => LAYERS.indexOf(k).toFixed(1), size = (k) => SIZES[LAYERS.indexOf(k)].toFixed(2);
 const strip = (s) => s.replace(/\/\/.*$/gm, "");
@@ -26,6 +27,7 @@ layout(std140) uniform SurfU {
   vec4 sfSun;
   vec4 sfCol;
   vec4 sfSky;   // (its w: the time)
+${ENV ? "  vec4 sfTop;" : ""}
 };
 `;
 const VARY = (io) => `
@@ -110,7 +112,7 @@ function makePlugin() {
       if (type === "vertex")
         return { CUSTOM_VERTEX_DEFINITIONS: "attribute vec2 uv;\nattribute vec2 uv2;\n" + strip(UBO + VARY("varying")), CUSTOM_VERTEX_UPDATE_WORLDPOS: strip(VERTEX) };
       return {
-        CUSTOM_FRAGMENT_DEFINITIONS: strip(UBO + VARY("varying") + DEFS),
+        CUSTOM_FRAGMENT_DEFINITIONS: strip("#ifndef ENVSEEN\n" + UBO + "\n#endif\n" + VARY("varying") + DEFS),
         CUSTOM_FRAGMENT_UPDATE_DIFFUSE: strip(DIFFUSE),
         CUSTOM_FRAGMENT_BEFORE_FOG: strip(GLOW),
       };

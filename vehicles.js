@@ -31,6 +31,7 @@ import {
   deckAt,
 } from "./engine.js";
 import { gloss, glossAlpha, GLOSS } from "./carGloss.js";
+import { physical } from "./env.js";
 import { carBody } from "./carBody.js";
 import { GFX, coarse } from "./gfx.js";
 import { nightjarParts, wraithParts } from "./garageCars.js";
@@ -2441,6 +2442,8 @@ export function initVehicleTemplates() {
   rimM.specularPower = 64;
   gloss(rimM, GLOSS.METAL);
   darkM = litMat("trimDarkM", hex("#1c1d20"), 0.25);
+  physical(tyreM, { rough: 0.86 }); // (HIGH: rubber, and grained plastic)
+  physical(darkM, { rough: 0.5 });
   glassM = litMat("carGlassM", hex("#14191d"), 0.9); // (tinted: a dark grey, not blue)
   glassM.specularPower = 300;
   gloss(glassM, GLOSS.GLASS);

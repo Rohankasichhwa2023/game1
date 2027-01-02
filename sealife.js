@@ -29,6 +29,7 @@
 // swim: fish and sharks side to side, dolphins and the whale up and down,
 // plants swaying in the current.
 import { scene, clamp, radialTex } from "./engine.js";
+import { GFX, RICH } from "./gfx.js";
 import { perlin, sstep } from "./isleGen.js";
 import { seabedH, waterDepth, inRiver, SURF_Y } from "./underwater.js";
 
@@ -54,7 +55,9 @@ uniform float bendSpeed;
 varying vec3 vPos;
 varying vec3 vN;
 varying vec3 vCol;
+varying vec3 vL;
 void main() {
+  vL = position;
   mat4 W = mat4(world0, world1, world2, world3);
   vec3 p = position;
   float ph = world3.x * 0.37 + world3.z * 0.23 + world3.y * 0.11;
@@ -81,6 +84,7 @@ precision highp float;
 varying vec3 vPos;
 varying vec3 vN;
 varying vec3 vCol;
+varying vec3 vL;
 uniform vec3 camPos;
 uniform float light;
 uniform float torch;
@@ -88,6 +92,15 @@ uniform float surf;
 uniform float time;
 uniform vec3 fogColor;
 uniform vec2 fogRange;
+#ifdef FULL
+float h3(vec3 p) { p = fract(p * vec3(0.1031, 0.1130, 0.0973)); p += dot(p, p.yzx + 33.33); return fract((p.x + p.y) * p.z); }
+float n3(vec3 p) {
+  vec3 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(h3(i), h3(i + vec3(1, 0, 0)), f.x), mix(h3(i + vec3(0, 1, 0)), h3(i + vec3(1, 1, 0)), f.x), f.y),
+             mix(mix(h3(i + vec3(0, 0, 1)), h3(i + vec3(1, 0, 1)), f.x), mix(h3(i + vec3(0, 1, 1)), h3(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+}
+#endif
 float caust(vec2 p, float t) {
   float a = sin(p.x * 1.7 + sin(p.y * 1.3 + t * 1.1) * 1.6 + t * 0.8);
   float b = sin(p.y * 1.9 + sin(p.x * 1.1 - t * 0.9) * 1.7 - t * 0.7);
@@ -100,14 +113,40 @@ void main() {
   float dist = length(camPos - vPos);
   float lam = 0.42 + 0.58 * clamp(n.y * 0.7 + 0.3, 0.0, 1.0);
   vec3 col;
+  vec3 base = vCol;
+#ifdef FULL
+  vec3 toCam = (camPos - vPos) / max(dist, 0.001);
+  float near = clamp(1.0 - dist / 30.0, 0.0, 1.0), shine = 0.0;
+#ifdef PLANT
+  // leaves: veined and blotched, and the light from above comes through them
+  base *= 0.82 + 0.3 * n3(vL * vec3(14.0, 60.0, 14.0)) * near + 0.14 * n3(vL * vec3(90.0, 260.0, 90.0)) * near;
+  lam = mix(lam, 1.05, 0.45) + 0.3 * pow(clamp(-toCam.y * 0.5 + 0.5, 0.0, 1.0), 2.0);
+  shine = 0.10 * pow(1.0 - abs(dot(n, toCam)), 3.0);
+#endif
+#ifdef SKIN
+  // skin and scales: faint mottling, a wet sheen along the back
+  base *= 0.9 + 0.2 * n3(vL * vec3(26.0, 26.0, 18.0)) + 0.1 * (n3(vL * 120.0) - 0.5) * near;
+  shine = (0.05 + 0.3 * pow(clamp(dot(n, normalize(toCam + vec3(0.1, 1.0, 0.15))), 0.0, 1.0), 24.0)) * clamp(n.y + 0.5, 0.0, 1.0);
+#endif
+#ifdef STONE
+  // rock and coral: a rough, pitted face
+  float g0 = n3(vL * 34.0), g1 = n3(vL * 85.0);
+  n = normalize(n + (vec3(n3(vL * 34.0 + 7.3), g0, n3(vL * 34.0 + 19.1)) - 0.5) * 0.7 * near);
+  lam = 0.42 + 0.58 * clamp(n.y * 0.7 + 0.3, 0.0, 1.0);
+  base *= 1.0 + near * (0.32 * (g0 - 0.5) + 0.25 * (g1 - 0.5));
+#endif
+#endif
   if (vPos.y < surf) {
-    col = vCol * lam * light * mix(0.3, 1.0, exp(vPos.y * 0.045));
+    col = base * lam * light * mix(0.3, 1.0, exp(vPos.y * 0.045));
     col += vec3(0.5, 0.75, 0.7) * caust(vPos.xz * 0.45, time * 1.3) * light * exp(vPos.y * 0.09) * 0.45 * max(n.y, 0.0);
   } else {
     // out in the air (a leap, a whale's back): the sunlight
-    col = vCol * (0.35 + 0.65 * clamp(n.y * 0.6 + 0.45, 0.0, 1.0)) * (0.12 + 0.88 * light);
+    col = base * (0.35 + 0.65 * clamp(n.y * 0.6 + 0.45, 0.0, 1.0)) * (0.12 + 0.88 * light);
   }
-  col += vCol * torch * 0.55 * clamp(1.0 - dist / 30.0, 0.0, 1.0);
+#ifdef FULL
+  col += vec3(0.6, 0.85, 0.9) * shine * (light + torch * near);
+#endif
+  col += base * torch * 0.55 * clamp(1.0 - dist / 30.0, 0.0, 1.0);
   float f = clamp((fogRange.y - dist) / max(fogRange.y - fogRange.x, 1.0), 0.0, 1.0);
   gl_FragColor = vec4(mix(fogColor, col, f), 1.0);
 }`;
@@ -119,7 +158,10 @@ function lifeMat(name, { mode = 0, amp = 0, freq = 1, speed = 1, tinted = false 
   const m = new BABYLON.ShaderMaterial(name, scene, { vertex: "seaLife", fragment: "seaLife" }, {
     attributes,
     uniforms: ["viewProjection", "time", "bendMode", "bendAmp", "bendFreq", "bendSpeed", "camPos", "light", "torch", "surf", "fogColor", "fogRange"],
-    defines: tinted ? ["#define TINTED"] : [],
+    defines: [
+      ...(tinted ? ["#define TINTED"] : []),
+      ...(RICH ? ["#define FULL", mode === 2 && !tinted ? "#define PLANT" : mode < 2 && amp > 0 ? "#define SKIN" : "#define STONE"] : []),
+    ],
   });
   m.backFaceCulling = false;
   m.setFloat("bendMode", mode);
@@ -131,6 +173,24 @@ function lifeMat(name, { mode = 0, amp = 0, freq = 1, speed = 1, tinted = false 
 }
 
 // ---------------------------------------------------------------- geometry
+// (MEDIUM and HIGH) a body's stations with `n` steps between each two, on a
+// smooth curve through them all
+function smoothProfile(pr, n) {
+  if (pr.length < 3) return pr;
+  const out = [], at = (i, k) => pr[clamp(i, 0, pr.length - 1)][k] || 0;
+  for (let i = 0; i < pr.length - 1; i++)
+    for (let s = 0; s < n; s++) {
+      const t = s / n;
+      out.push([0, 1, 2, 3].map((k) => {
+        const a = at(i - 1, k), b = at(i, k), c = at(i + 1, k), d = at(i + 2, k);
+        if (k === 0) return b + (c - b) * t;
+        const v = 0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (3 * b - a - 3 * c + d) * t * t * t);
+        return k === 3 ? v : Math.max(Math.min(b, c) * 0.9, v);
+      }));
+    }
+  out.push(pr[pr.length - 1]);
+  return out;
+}
 // A little builder: rings swept along z (bodies), flat polygons (fins,
 // leaves), boxes and spheres; every vertex has a colour and a bend weight.
 class Geo {
@@ -150,6 +210,7 @@ class Geo {
   // a body: rings at each profile station [z, half width, half height, y offset];
   // colour(ny, z) → [r, g, b, bend]
   body(profile, segs, colour) {
+    if (RICH) (profile = smoothProfile(profile, GFX.tess * 2)), (segs = Math.round(segs * GFX.tess * 1.4));
     const rings = [];
     for (const [z, w, h, yo = 0] of profile) {
       const ring = [];
@@ -183,13 +244,14 @@ class Geo {
     const pl = Math.hypot(px, py, pz);
     px /= pl; pz /= pl; py /= pl;
     const qx = uy * pz - uz * py, qy = uz * px - ux * pz, qz = ux * py - uy * px;
-    const ring = (o, r, c) => [0, 1, 2, 3].map((k) => {
-      const an = (k / 4) * Math.PI * 2, ca = Math.cos(an) * r, sa = Math.sin(an) * r;
+    const N = RICH ? 8 : 4;
+    const ring = (o, r, c) => Array.from({ length: N }, (_, k) => {
+      const an = (k / N) * Math.PI * 2, ca = Math.cos(an) * r, sa = Math.sin(an) * r;
       return this.v(o[0] + px * ca + qx * sa, o[1] + py * ca + qy * sa, o[2] + pz * ca + qz * sa, c);
     });
     const A = ring(a, r0, c0), B = ring(b, r1, c1);
-    for (let k = 0; k < 4; k++) {
-      const k1 = (k + 1) % 4;
+    for (let k = 0; k < N; k++) {
+      const k1 = (k + 1) % N;
       this.tri(A[k], B[k1], A[k1]);
       this.tri(A[k], B[k], B[k1]);
     }
@@ -197,7 +259,7 @@ class Geo {
   }
   // a lumpy ball (rocks, brain coral): an icosphere pushed in and out
   lump(r, sq, rough, c, seed = 1) {
-    const s = BABYLON.MeshBuilder.CreateIcoSphere("tmp", { radius: 1, subdivisions: 2 }, scene);
+    const s = BABYLON.MeshBuilder.CreateIcoSphere("tmp", RICH ? { radius: 1, subdivisions: GFX.tess * 4, flat: false } : { radius: 1, subdivisions: 2 }, scene);
     const p = s.getVerticesData(BABYLON.VertexBuffer.PositionKind), ix = s.getIndices();
     s.dispose();
     const base = this.pos.length / 3;
@@ -275,7 +337,33 @@ const shade = (ny, base, belly = 0) => [base * (0.78 + 0.22 * ny), ny < -0.2 ? b
 function buildTemplates() {
   const T = {};
   // kelp: two crossed ribbons, 1 tall (scaled to the depth), olive to gold-green
-  {
+  if (RICH) {
+    // (the whole plant: a thin stalk, and long wavy blades all the way up it,
+    // each from its float, trailing up and out)
+    const g = new Geo(), JO = 12, BL = Math.round(15 * GFX.tess), SEG = 7;
+    const way = (t) => [0.03 * Math.sin(t * 9), t, 0.03 * Math.sin(t * 7 + 1)];
+    const ink = (t, k) => [(0.24 + 0.2 * t) * k, (0.27 + 0.2 * t) * k, (0.07 + 0.06 * t) * k, Math.pow(t, 1.3)];
+    for (let s = 0; s < JO; s++) {
+      const a = s / JO * 0.93, b = (s + 1) / JO * 0.93;
+      g.stalk(way(a), way(b), 0.018 - 0.01 * a, 0.018 - 0.01 * b, ink(a, 0.7), ink(b, 0.7));
+    }
+    for (let b = 0; b < BL; b++) {
+      const t0 = 0.07 + 0.88 * (b / (BL - 1)), an = b * 2.4, o = way(Math.min(t0, 0.93)), k = 0.85 + 0.3 * ((b * 7) % 5) / 5;
+      const len = (0.3 + 0.16 * ((b * 3) % 4) / 4) * (1 - 0.35 * t0), rise = 0.05 + 0.05 * t0, wide = 0.042 + 0.014 * ((b * 5) % 3);
+      const ox = Math.cos(an), oz = Math.sin(an);
+      let prev = null;
+      for (let s = 0; s <= SEG; s++) {
+        const u = s / SEG, out = len * Math.sin(u * 1.5) * 0.95, y = o[1] + rise * u * (0.5 + u), curl = 0.016 * Math.sin(u * 11 + b);
+        const w = wide * Math.pow(Math.sin(Math.PI * Math.min(0.985, 0.06 + u * 0.93)), 0.7), c = ink(Math.min(1, y), k * (0.85 + 0.3 * u)), mid = ink(Math.min(1, y), k * 0.72);
+        const x = o[0] + ox * out - oz * curl, z = o[2] + oz * out + ox * curl, ruff = 0.004 * Math.sin(u * 19 + b * 2);
+        const row = [g.v(x + oz * w, y + ruff, z - ox * w, c), g.v(x, y - 0.003, z, mid), g.v(x - oz * w, y - ruff, z + ox * w, c)];
+        if (prev) for (const q of [0, 1]) { g.tri(prev[q], row[q], prev[q + 1]); g.tri(prev[q + 1], row[q], row[q + 1]); }
+        prev = row;
+      }
+    }
+    T.kelp = g.mesh("seaKelp");
+    T.kelp.material = lifeMat("seaKelpM", { mode: 2, amp: 0.12, freq: 1.6, speed: 0.9 });
+  } else {
     const g = new Geo(), SEG = 10;
     for (const rot of [0, Math.PI / 2]) {
       const cx = Math.cos(rot), cz = Math.sin(rot);
@@ -294,11 +382,23 @@ function buildTemplates() {
   // seagrass: a tuft of thin blades
   {
     const g = new Geo();
-    for (let b = 0; b < 9; b++) {
+    const NB = RICH ? Math.round(9 * GFX.tess) : 9;
+    for (let b = 0; b < NB; b++) {
       const a = (b / 9) * Math.PI * 2 + b, r = 0.05 + 0.12 * ((b * 7) % 5) / 5, h = 0.45 + 0.4 * ((b * 3) % 4) / 4, lean = 0.15;
       const x = Math.cos(a) * r, z = Math.sin(a) * r, tx = x + Math.cos(a) * lean, tz = z + Math.sin(a) * lean;
       const px = -Math.sin(a) * 0.025, pz = Math.cos(a) * 0.025;
       const c0 = [0.2, 0.36, 0.14, 0], c1 = [0.36, 0.55, 0.22, 1];
+      if (RICH) {
+        // (a long ribbon, bending over at the top)
+        let prev = null;
+        for (let s = 0; s <= 5; s++) {
+          const u = s / 5, o = lean * u * u * 1.5, w = 0.8 * (1 - Math.pow(u, 3) * 0.95), c = c0.map((v, k) => v + (c1[k] - v) * u);
+          const X = x + Math.cos(a) * o, Z = z + Math.sin(a) * o, row = [g.v(X - px * w, h * u, Z - pz * w, c), g.v(X + px * w, h * u, Z + pz * w, c)];
+          if (prev) { g.tri(prev[0], row[0], prev[1]); g.tri(prev[1], row[0], row[1]); }
+          prev = row;
+        }
+        continue;
+      }
       g.poly([[x - px, 0, z - pz], [x + px, 0, z + pz], [tx, h, tz]], (p) => (p[1] > 0 ? c1 : c0));
     }
     T.grass = g.mesh("seaGrass");
@@ -334,7 +434,16 @@ function buildTemplates() {
   }
   // sea fan: a flat, lacy fan on a short stalk (tinted), swaying a little
   {
-    const g = new Geo(), N = 9;
+    const g = new Geo(), N = RICH ? 0 : 9;
+    if (RICH) {
+      // (a lace of fine twigs, forking and forking again, all in one plane)
+      const twig = (x, y, an, len, r, d) => {
+        const X = x + Math.sin(an) * len, Y = y + Math.cos(an) * len, c = (q) => [0.7 + 0.45 * q, 0.03, 0, q * 0.6];
+        g.stalk([x, y, 0.012 * Math.sin(y * 30)], [X, Y, 0.012 * Math.sin(Y * 30)], r, r * 0.78, c(y), c(Y));
+        if (d > 0) for (const s of [-1, 1]) twig(X, Y, an * 0.97 + s * (0.3 + 0.05 * Math.sin(X * 40 + d)), len * 0.86, r * 0.76, d - 1);
+      };
+      for (let k = -2; k <= 2; k++) twig(0, 0.12, k * 0.48, 0.135, 0.0125, GFX.tess > 1.5 ? 4 : 3);
+    }
     for (let k = 0; k < N; k++) {
       const a0 = -1.1 + (k / N) * 2.2, a1 = -1.1 + ((k + 1) / N) * 2.2;
       const p = (a, r) => [Math.sin(a) * r, 0.12 + Math.cos(a) * r, 0];
@@ -348,10 +457,11 @@ function buildTemplates() {
   {
     const g = new Geo();
     for (const [x, z, h, r] of [[0, 0, 0.75, 0.09], [0.15, 0.06, 0.52, 0.07], [-0.1, 0.13, 0.4, 0.07], [0.05, -0.15, 0.6, 0.08]]) {
+      const n0 = g.pos.length / 3;
       g.body([[0, r, r, 0], [h * 0.98, r * 1.1, r * 1.1, 0]].map(([zz, w, hh]) => [zz, w, hh, 0]), 7, (ny, zz) => [0.75 + 0.35 * (zz / h), 0, 0, 0]);
       // (laid along z by body(): stood upright below)
       const n = g.pos.length / 3;
-      for (let i = n - 14; i < n; i++) {
+      for (let i = n0; i < n; i++) {
         const y = g.pos[i * 3 + 2], zz = g.pos[i * 3 + 1];
         g.pos[i * 3] += x;
         g.pos[i * 3 + 1] = y;

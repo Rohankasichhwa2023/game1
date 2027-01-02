@@ -164,9 +164,39 @@ export function leafyTree(name, o, bark, green, green2) {
   let seed = (o.seed || 1) + 977;
   const R = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   const tall = o.tall || 0.8, mid = [0, o.trunk + (o.height - o.trunk) * 0.35, 0], H = o.height - o.trunk;
+  // (o.sprays, on MEDIUM and HIGH: so many sprays of leaves round each clump,
+  // flat pieces standing out every way, and a smaller, darker ball inside. Their
+  // random numbers are their own, so the tree is the same shape)
+  let seed2 = (o.seed || 1) + 5003;
+  const Q = () => (seed2 = (seed2 * 16807) % 2147483647) / 2147483647;
   tips.forEach((t, k) => {
     // (a bit bigger than a plain ball would be: its edge is nibbled away, but not on phones)
-    const r = o.leaf * (0.85 + R() * 0.3) * (LITE ? 1.02 : 1.24), tone = 0.93 + R() * 0.14;
+    let r = o.leaf * (0.85 + R() * 0.3) * (LITE ? 1.02 : 1.24);
+    const tone = 0.93 + R() * 0.14;
+    if (o.sprays) {
+      const away = norm(sub(t, mid));
+      for (let n = 0; n < o.sprays; n++) {
+        // (evenly round the ball, a little shaken)
+        const y = 1 - (2 * (n + 0.5)) / o.sprays, a = n * 2.39996 + Q() * 0.9, q = Math.sqrt(1 - y * y), out = [q * Math.cos(a), y, q * Math.sin(a)];
+        const c = [t[0] + out[0] * r * 0.62, t[1] + out[1] * r * 0.62 * tall, t[2] + out[2] * r * 0.62];
+        // it lies across the way it stands out, tipped about a good deal
+        const face = norm([out[0] + (Q() - 0.5) * 1.3, out[1] * 0.8 + 0.25 + (Q() - 0.5) * 1.1, out[2] + (Q() - 0.5) * 1.3]), [u, v] = frame(face);
+        const size = r * (0.5 + Q() * 0.24), turn = Q() * TAU, at = g.pos.length / 3, sides = o.spraySides || 5;
+        const put = (p, rag) => {
+          const w = norm(sub(p, t)), far = Math.min(1, Math.hypot(p[0] / (o.width / 2), (p[1] - mid[1]) / (H * 0.6), p[2] / (o.width / 2)));
+          const lit = (0.50 + 0.38 * far + 0.28 * (w[1] * 0.5 + 0.5)) * tone * (0.92 + Q() * 0.16);
+          g.pos.push(...p); g.nrm.push(...norm(along(along(w, away, 0.6), face, 0.35)));
+          way.push(face); kind.push(LEAVES + rag); col.push(G[(k + n) % 2].map((x) => x * lit));
+        };
+        put(along(c, face, size * 0.16), 0.3); // (cupped)
+        for (let i = 0; i < sides; i++) {
+          const b = turn + (i / sides) * TAU, d = size * (0.85 + Q() * 0.3);
+          put(along(along(c, u, Math.cos(b) * d), v, Math.sin(b) * d), 0.86);
+        }
+        for (let i = 0; i < sides; i++) tri(g, at, at + 1 + i, at + 1 + ((i + 1) % sides), face);
+      }
+      r *= 0.74;
+    }
     addClump(g, t, r, tall, mid, R);
     for (let i = col.length; i < g.pos.length / 3; i++) {
       const p = [0, 1, 2].map((j) => g.pos[i * 3 + j]), w = norm([(p[0] - t[0]) / r, (p[1] - t[1]) / (r * tall), (p[2] - t[2]) / r]);

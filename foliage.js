@@ -17,6 +17,7 @@
 import { scene, LITE } from "./engine.js";
 import { surfaceOn, bindSurface } from "./surface.js";
 import { LAYERS, SIZES } from "./surfaceMaps.js";
+import { RICH } from "./gfx.js";
 
 const at = (k) => LAYERS.indexOf(k).toFixed(1), size = (k) => SIZES[LAYERS.indexOf(k)].toFixed(2);
 const strip = (s) => s.replace(/\/\/.*$/gm, "");
@@ -79,6 +80,8 @@ sfN0 = normalW;
   baseColor.rgb *= mix(lfC.rgb * 2.0, vec3(1.0), smoothstep(90.0, 150.0, lfFar));
   }
   baseColor.rgb *= mix(vec3(1.0), mix(vec3(0.86, 0.95, 0.92), vec3(1.16, 1.05, 0.88), vLfWay.w), lfLeaf);
+${RICH ? `// (the greens of real leaves: duller, some a little yellow)
+  if (lfLeaf > 0.5) baseColor.rgb = mix(vec3(dot(baseColor.rgb, vec3(0.3, 0.59, 0.11))), baseColor.rgb, 0.72) * vec3(0.94, 0.86, 0.84);` : ""}
 }
 `;
 // sun coming through the leaves, seen from their shady side

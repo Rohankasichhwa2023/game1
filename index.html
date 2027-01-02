@@ -1771,6 +1771,223 @@
             }
         }
 
+        /* the graphics level: Low, Medium or High (on the first screen) */
+        .gfx {
+            display: flex;
+            align-items: center;
+            gap: 16px;
+            letter-spacing: 0;
+            text-shadow: none;
+        }
+
+        .gfx[hidden] {
+            display: none;
+        }
+
+        .gfx .gfx-name {
+            font-size: 12px;
+            font-weight: 700;
+            letter-spacing: 3px;
+            text-transform: uppercase;
+            color: #e9c27a;
+        }
+
+        .gfx .gfx-set {
+            display: flex;
+            padding: 4px;
+            border-radius: 99px;
+            background: rgba(255, 255, 255, .07);
+            border: 1px solid rgba(255, 255, 255, .12);
+        }
+
+        .gfx button {
+            min-width: 92px;
+            padding: 9px 18px;
+            border: 0;
+            border-radius: 99px;
+            background: none;
+            color: rgba(255, 255, 255, .72);
+            font-family: inherit;
+            font-size: 14px;
+            font-weight: 700;
+            line-height: 1;
+            cursor: pointer;
+            transition: background .15s, color .15s;
+        }
+
+        .gfx button:hover,
+        .gfx button:focus-visible {
+            background: rgba(255, 255, 255, .12);
+            color: #fff;
+            outline: none;
+        }
+
+        .gfx button[aria-checked="true"] {
+            background: #e9c27a;
+            color: #1b1408;
+        }
+
+        .gfx .gfx-about {
+            width: 330px;
+            font-size: 13px;
+            font-weight: 500;
+            line-height: 1.35;
+            text-align: left;
+            color: rgba(255, 255, 255, .7);
+        }
+
+        #worldPick .gfx {
+            animation: wpIn .8s cubic-bezier(.2, .8, .2, 1) .4s backwards;
+        }
+
+        /* (back here after changing it: no entrance a second time) */
+        #worldPick.still * {
+            animation-delay: 0s !important;
+            animation-duration: .01s !important;
+        }
+
+        /* the pause menu (Esc: pause.js). The game stays in sight beside it,
+           without what's written over it. */
+        html.paused body > *:not(#pause),
+        html.paused body > *:not(#pause) * {
+            animation-play-state: paused !important;
+        }
+
+        html.paused body > *:not(#pause):not(canvas#renderCanvas),
+        html.paused body > *:not(#pause):not(canvas#renderCanvas) * {
+            visibility: hidden !important;
+        }
+
+        #pause {
+            position: fixed;
+            inset: 0;
+            z-index: 9000;
+            display: flex;
+            align-items: center;
+            overflow: auto;
+            background: linear-gradient(90deg, rgba(5, 9, 18, .82), rgba(5, 9, 18, .6) 36%, rgba(5, 9, 18, .22) 70%);
+            color: #fff;
+            font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+        }
+
+        #pause section {
+            width: min(470px, 100vw);
+            margin: auto 0;
+            padding: 32px 24px 32px clamp(24px, 7vw, 110px);
+            box-sizing: content-box;
+        }
+
+        #pause h2 {
+            margin: 0 0 34px;
+            font-size: 46px;
+            font-weight: 800;
+            line-height: 1;
+            letter-spacing: -.5px;
+        }
+
+        #pause h3 {
+            margin: 0 0 10px;
+            font-size: 15px;
+            font-weight: 700;
+            color: #e9c27a;
+        }
+
+        #pause .p-row {
+            margin-bottom: 26px;
+        }
+
+        #pause .gfx-set {
+            display: flex;
+            padding: 4px;
+            border-radius: 99px;
+            background: rgba(255, 255, 255, .09);
+            border: 1px solid rgba(255, 255, 255, .14);
+        }
+
+        #pause button {
+            border: 0;
+            border-radius: 99px;
+            color: #fff;
+            font: 700 15px/1 system-ui, -apple-system, "Segoe UI", sans-serif;
+            cursor: pointer;
+            transition: background .15s, color .15s;
+        }
+
+        #pause .gfx-set button {
+            flex: 1;
+            padding: 12px 10px;
+            background: none;
+            color: rgba(255, 255, 255, .78);
+        }
+
+        #pause .gfx-set button:hover {
+            background: rgba(255, 255, 255, .13);
+            color: #fff;
+        }
+
+        #pause .gfx-set button[aria-checked="true"] {
+            background: #e9c27a;
+            color: #1b1408;
+        }
+
+        #pause button:focus-visible {
+            outline: 3px solid #fff;
+            outline-offset: 2px;
+        }
+
+        #pause p {
+            margin: 10px 0 0;
+            min-height: 40px;
+            font-size: 14px;
+            line-height: 1.4;
+            color: rgba(255, 255, 255, .78);
+        }
+
+        #pause .p-note {
+            margin: 0 0 12px;
+            color: #fff;
+        }
+
+        #pause .p-end {
+            display: flex;
+            gap: 12px;
+        }
+
+        #pause .p-end button {
+            padding: 16px 30px;
+            background: #fff;
+            color: #10151f;
+        }
+
+        #pause .p-end button:hover {
+            background: #dfe5ee;
+        }
+
+        #pause #pApply {
+            background: #e9c27a;
+            color: #1b1408;
+        }
+
+        #pause #pApply:hover {
+            background: #f3d295;
+        }
+
+        #pause button[hidden] {
+            display: none;
+        }
+
+        @media (max-width: 900px) {
+            #worldPick .gfx {
+                flex-wrap: wrap;
+                justify-content: center;
+            }
+
+            #worldPick .gfx-about {
+                width: 100%;
+                text-align: center;
+            }
+        }
+
         #clickToPlay {
             left: 50%;
             top: 24px;
@@ -1791,7 +2008,7 @@
     </div>
 
     <canvas id="minimap" class="hud" width="230" height="230"></canvas>
-    <div id="hint" class="hud"><b>Tab</b> controls &nbsp;·&nbsp; <b>M</b> map</div>
+    <div id="hint" class="hud"><b>Tab</b> controls &nbsp;·&nbsp; <b>M</b> map<span id="hintGfx" hidden> &nbsp;·&nbsp; <b>Esc</b> pause</span></div>
 
     <!-- directions: which way to go next, and how far is left (navhud.js) -->
     <div id="navChip" class="hud">
@@ -1965,6 +2182,8 @@
                             <dd>Soft shadows: high / low / off</dd>
                             <dt><kbd>F6</kbd></dt>
                             <dd>Picture effects: high / low / off</dd>
+                            <dt><kbd>Esc</kbd></dt>
+                            <dd>Pause: change the view and the graphics (<kbd>F7</kbd> too)</dd>
                             <dt><kbd>E</kbd></dt>
                             <dd>Ride Ravensvik's dragon (stand beside it) · get down / jump off. It flies to the other worlds too: through the sea mist to the city, north over the pass to the Himalayas</dd>
                             <dt><kbd>Space</kbd> <kbd>Shift</kbd></dt>
@@ -2355,6 +2574,8 @@
                 </button>
             </div>
             <!-- how they join up -->
+            <!-- the graphics level (loading.js fills it in) -->
+            <div class="gfx" id="gfxPick" hidden></div>
             <div class="wp-routes">
                 <span class="wp-node" style="--c:#9ccbff"><svg viewBox="0 0 24 24" fill="currentColor">
                         <path d="M2 20L9 7l4 6 3-4 6 11z" />

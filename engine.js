@@ -9,6 +9,7 @@
 // front) and emit rotated world geometry + rotated colliders.
 
 import { terrainH } from "./terrain.js";
+import { GFX, pixelRatio } from "./gfx.js";
 import { installSurface, isSurfacePlugin, dress, dressPlain, plainKind } from "./surface.js";
 import { installPost, canvasSmooths } from "./post.js";
 import { installShadows, isShadowPlugin, shadowCaster, shadowsPicked, setShadowStatics } from "./shadows.js";
@@ -31,6 +32,9 @@ export const canvas = document.getElementById("renderCanvas");
 export const engine = new BABYLON.Engine(canvas, canvasSmooths(LITE), { stencil: false });
 // (lite: pictures loaded from files — the models' skins — are shrunk to 512 at most)
 if (LITE) engine.getCaps().maxTextureSize = Math.min(engine.getCaps().maxTextureSize, 512);
+// (MEDIUM, HIGH: every pixel the screen has, or more: gfx.js. perf.js divides it)
+export const baseScaling = () => 1 / pixelRatio();
+if (GFX.pixels) engine.setHardwareScalingLevel(baseScaling());
 export const scene = new BABYLON.Scene(engine);
 scene.skipPointerMovePicking = true;
 
@@ -64,6 +68,11 @@ export function releaseMaterials() {
 holdMaterials();
 
 export const SKY = new C3(0.62, 0.78, 0.93);
+// The sky's light as if it were LOW: 0.3 at night to 0.78 by day, which a few
+// things go by. (MEDIUM, HIGH: the sun does more of the lighting and the sky
+// less: main.js applyTimeOfDay. Indoors it's whatever was set there.)
+export const dayLight = { set: -1, as: 0 };
+export const skyLight = () => (hemi.intensity === dayLight.set ? dayLight.as : hemi.intensity);
 export const NIGHT_SKY = new C3(0.035, 0.05, 0.1);
 scene.clearColor = new BABYLON.Color4(SKY.r, SKY.g, SKY.b, 1);
 scene.ambientColor = new C3(0.25, 0.25, 0.27);
@@ -92,7 +101,7 @@ sun.specular = new C3(0.25, 0.25, 0.25);
 export const camera = new BABYLON.FreeCamera("cam", new V3(0, 5, -10), scene);
 camera.fov = 1.0;
 camera.minZ = 0.12;
-camera.maxZ = 3200;
+camera.maxZ = GFX.rich ? 6500 : 3200; // (and main.js setRealm)
 camera.inputs.clear();
 // (now: it adds itself to every material made from here on)
 installShadows({ scene, engine, sun, hemi, camera, LITE });
@@ -187,8 +196,9 @@ export function indoor(m) {
   return m;
 }
 export function canvasTex(name, w, draw, mips = true, h = w) {
-  // (lite: half size — the drawing is scaled, so it still draws at w × h)
-  const k = LITE && w * h > 128 * 128 ? 0.5 : 1;
+  // (lite: half size, better graphics: bigger — the drawing is scaled, so it
+  // still draws at w × h)
+  const k = LITE ? (w * h > 128 * 128 ? 0.5 : 1) : Math.max(1, Math.min(GFX.tex, 2048 / Math.max(w, h)));
   const cw = Math.max(1, Math.round(w * k)), ch = Math.max(1, Math.round(h * k));
   const t = new BABYLON.DynamicTexture(
     name,
@@ -201,7 +211,7 @@ export function canvasTex(name, w, draw, mips = true, h = w) {
   draw(ctx, w, h);
   t.update();
   t.wrapU = t.wrapV = BABYLON.Texture.WRAP_ADDRESSMODE;
-  t.anisotropicFilteringLevel = LITE ? 4 : 8;
+  t.anisotropicFilteringLevel = LITE ? 4 : GFX.aniso;
   if (LITE) releaseCanvas(t);
   return t;
 }
@@ -1208,10 +1218,11 @@ function thinPlainPlan(tpl) {
   }
   return { G: plainGroup("thin", key, mm.subMaterials[tpl.subMeshes[0].materialIndex]), col, spec, ranges, n, ni: tpl.getTotalIndices() };
 }
-function thinMesh(tpl, buf, s, name) {
+// (look: another mesh to draw these copies with: a tree's full shape, near you)
+function thinMesh(tpl, buf, s, name, look = tpl) {
   // (its size for distance culling: one copy's, not the whole chunk's)
   const tplSize = 2 * tpl.getBoundingInfo().boundingSphere.radius * s;
-  const mesh = tpl.clone(name, null, true, false);
+  const mesh = look.clone(name, null, true, false);
   // own geometry: the instance matrices live in vertex buffers on the
   // geometry, so chunks sharing the template's would overwrite each other
   mesh.makeGeometryUnique();
@@ -1248,7 +1259,7 @@ export function flushStatic() {
   for (const { tpl, m, s, cx, cz } of staticBuckets.values()) {
     const buf = new Float32Array(m.length * 16);
     m.forEach((M, i) => M.copyToArray(buf, i * 16));
-    made.push({ tpl, s, cx, cz, buf, mesh: thinMesh(tpl, buf, s, tpl.name + "_thin") });
+    made.push({ tpl, s, cx, cz, buf, mesh: thinMesh(tpl, buf, s, tpl.name + "_thin", tpl.__nearLook) });
   }
   // Far-off chunks in blocks, as with the accumulators (flushBlock): one
   // more thin-instance mesh per quarter (HL×HL chunks) and per block
@@ -1343,12 +1354,12 @@ export function colorTemplate(name, parts) {
 // glow is seen from much further than the lamp itself.
 // perf.js raises the threshold (setDetailLevel) when frames run long: small
 // far-off things drop out sooner, which is most of what the draw calls are.
-let DETAIL_PX = 2.5;
+let DETAIL_PX = GFX.detailPx;
 const LIGHT_K = 4;
-let DETAIL_MIN = 200;                   // never cull anything nearer than this (m)
+let DETAIL_MIN = GFX.detailMin;                   // never cull anything nearer than this (m)
 export function setDetailLevel(k) {
-  DETAIL_PX = 2.5 * k;
-  DETAIL_MIN = 200 / Math.sqrt(k);
+  DETAIL_PX = GFX.detailPx * k;
+  DETAIL_MIN = GFX.detailMin / Math.sqrt(k);
 }
 {
   let dirty = true;

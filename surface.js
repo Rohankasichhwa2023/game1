@@ -24,11 +24,16 @@
 //
 // Phones (lite) get the colours and wear at half the size, without
 // relief or roughness. ?nosurface leaves it all out, for comparing.
+import { ROOMS, ROOM_GLSL, ROOM_MAIN, ROOM_BARS, roomKind, roomSpan } from "./rooms.js";
 import { LAYERS, SIZES, paintMaps } from "./surfaceMaps.js";
+import { GFX, RICH } from "./gfx.js";
+import { SURFU, SKY, skyNoise } from "./skyGlsl.js";
 
 const has = (k) => new RegExp("[?&]" + k + "\\b").test(location.search);
 let S = null, on = false, col = null, nrm = null, ubo = null;
 export const surfaceOn = () => on;
+// (MEDIUM, HIGH) the sky overhead and how much it's day: main.js sets them with the time of day
+export const skyLook = { top: null, day: 1, sunset: 0 };
 
 // material name → [kind, how it's laid, relief, lanes]
 // how it's laid: > 0: by its own texture coordinates × this; < 0: by the world,
@@ -69,15 +74,11 @@ export const GRASS = "#5b8f40";
 export const grassTone = `
 vec3 grassTone(vec2 p) {
   float a = textureLod(sfColour, vec3(p / 31.0, ${WEAR}), 0.0).b * 0.45 + textureLod(sfColour, vec3(p.yx / 127.0, ${WEAR}), 0.0).b * 0.55;
-  return mix(vec3(0.80, 0.93, 0.78), vec3(1.18, 1.07, 1.0), smoothstep(0.34, 0.66, a));
+  return mix(vec3(0.80, 0.93, 0.78), vec3(1.18, 1.07, 1.0), smoothstep(0.34, 0.66, a))${RICH ? " * vec3(0.98, 0.81, 0.86)" : ""};
 }
 `;
 const GLSL = `
-layout(std140) uniform SurfU {
-  vec4 sfSun;   // toward the sun, its share of the light on flat ground
-  vec4 sfCol;   // the sun's light
-  vec4 sfSky;   // the sky's colour, and the time (s)
-};
+${SURFU}
 uniform highp sampler2DArray sfColour;
 #ifndef SURF_LITE
 uniform highp sampler2DArray sfRelief;
@@ -89,7 +90,33 @@ float sfRough = 1.0;
 float sfMade = 0.0;    // 1 where there's a surface here (0: glass, plain things)
 ${grassTone}
 `;
+// The windows, on MEDIUM and HIGH: they mirror the sky and the street's other
+// side, each pane hung a hair out of true, so no two show quite the same.
+const PANES = `
+#ifdef SURF_GLASS
+${SKY}
+float sfHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+vec3 sfStreet(vec3 r, vec3 at) {
+  float l = max(length(r.xz), 0.05), rise = r.y / l;
+  vec2 to = at.xz + r.xz / l * 26.0, lot = floor(to / 15.0);
+  float a = sfHash(lot), b = sfHash(lot + 41.0), top = (16.0 + 62.0 * a * a - at.y) / 30.0;
+  vec3 wall = mix(vec3(0.42, 0.38, 0.34), vec3(0.50, 0.50, 0.50), b) * (0.45 + 0.35 * a) * (0.1 + 0.9 * sfTop.w);
+  vec2 pane = vec2((to.x + to.y) * 0.3, (at.y + rise * 30.0) * 0.3), f = abs(fract(pane) - 0.5);
+  wall *= 1.0 - 0.45 * smoothstep(0.36, 0.28, f.x) * smoothstep(0.36, 0.26, f.y);
+  vec3 c = mix(wall, skySeen(r), smoothstep(top - 0.02, top + 0.02, rise));
+  vec3 road = mix(sfSky.rgb, vec3(0.5), 0.5) * (0.06 + 0.3 * sfTop.w);
+  return mix(road, c, smoothstep(-0.03, 0.03, rise + at.y / 30.0));
+}
+#endif
+${ROOMS ? ROOM_GLSL : ""}`;
 const MAIN = `
+#ifdef SURF_GLASS
+// (the glass: what isn't wall, and is dark)
+float sfPane = (1.0 - smoothstep(0.55, 0.8, baseColor.a)) * (1.0 - smoothstep(0.30, 0.46, dot(baseColor.rgb, vec3(0.3, 0.59, 0.11))));
+#ifdef SURF_ROOMS
+float sfGlazed = 1.0 - smoothstep(0.27, 0.42, baseColor.a);   // (textures.js marks the panes)
+#endif
+#endif
 #ifdef SURF_VERTEX
 float sfKind = floor((vPlainSpec + 0.5) * 0.5);
 vec4 sfHow = vec4(sfKind, 0.0, 0.8, 0.0);
@@ -150,6 +177,7 @@ if (sfKind > 0.5) {
     }
 #endif
     sfDirt *= 1.0 - 0.62 * sfC * sfNear;
+${RICH ? "    sfDirt *= 1.0 + 0.28 * sfTop.w;   // (under the full sun it's greyer than it is at night)" : ""}
 #ifndef SURF_LITE
     sfLean += (texture(sfRelief, vec3(vPositionW.xz / 9.0, ${WEAR})).xy * 2.0 - 1.0) * sfC1;
 #endif
@@ -198,6 +226,28 @@ if (sfKind > 0.5) {
   color.rgb = mix(color.rgb, sfSky.rgb, sfF * (1.0 - sfRough) * 0.55 * sfMade);
 }
 #endif
+#ifdef SURF_GLASS
+#ifdef SURF_ROOMS
+// (which way along the wall its picture runs)
+vec3 riAcross = vec3(sfN0.z, 0.0, -sfN0.x);
+float riWay = dot(dFdx(vPositionW), riAcross) * dFdx(vMainUV1.x) + dot(dFdy(vPositionW), riAcross) * dFdy(vMainUV1.x) < 0.0 ? -1.0 : 1.0;
+#endif
+${ROOMS ? ROOM_BARS : ""}if (sfPane > 0.02) {
+  vec2 sgId = floor(vMainUV1 * sfGridU.xy), sgW = vec2(sfHash(sgId), sfHash(sgId + 17.0)) - 0.5;
+  float sgFar = length(vEyePosition.xyz - vPositionW);
+  vec3 sgN = normalize(sfN0 + (vec3(sfN0.z, 0.0, -sfN0.x) * (sgW.x + 0.5 * (textureLod(skyNoise, vPositionW.xy * 0.02 + vPositionW.z * 0.02, 2.0).b - 0.5)) + vec3(0.0, sgW.y, 0.0)) * 0.03);
+  float sgNv = clamp(dot(sgN, viewDirectionW), 0.0, 1.0), sgF = 1.0 - sgNv;
+  float sgK = sfPane * (sfGridU.z + (0.96 - sfGridU.z) * sgF * sgF * sgF * sgF * sgF);
+  vec3 sgR = reflect(-viewDirectionW, sgN), sgE = sfStreet(sgR, vPositionW);
+#if defined(PCSS_LIT) || defined(PCSS_FLAT)
+  float sgLit = 1.0 - pcShade;
+#else
+  float sgLit = 1.0;
+#endif
+${ROOMS ? ROOM_MAIN : ""}  sgE += sfCol.rgb * 1.6 * pow(max(dot(sgR, sfSun.xyz), 0.0), 600.0) * sgLit * sfTop.w;
+  color.rgb = color.rgb * (1.0 - sgK * (0.25 + 0.75 * sfTop.w)) + sgE * sgK;
+}
+#endif
 `;
 const strip = (s) => s.replace(/\/\/.*$/gm, "");
 
@@ -205,14 +255,17 @@ function makePlugin() {
   return class Surf extends BABYLON.MaterialPluginBase {
     // how: [kind, laid, relief, lanes], or null: each vertex says (plainM)
     constructor(material, how, mask) {
-      super(material, "Surf", 350, { SURF: false, SURF_VERTEX: false, SURF_FLAT: false, SURF_MASK: false, SURF_UV: false, SURF_LITE: false });
+      super(material, "Surf", 350, { SURF: false, SURF_VERTEX: false, SURF_FLAT: false, SURF_MASK: false, SURF_UV: false, SURF_LITE: false, SURF_GLASS: false, SURF_ROOMS: false });
       this.how = how;
+      this.grid = RICH && mask && mask.cols ? mask : null; // (a facade's windows: so many across and up)
       this.mask = mask;
+      const q = ROOMS && this.grid && mask.pane; // (rooms.js)
+      this.room = q ? [mask.cellW * roomSpan(mask.room), mask.cellH, roomSpan(mask.room), roomKind(mask.room), ...q] : null;
       this._enable(true);
     }
     getClassName() { return "Surf"; }
     prepareDefinesBeforeAttributes(defines) {
-      if (this.how && this.how[1] > 0) { defines._needUVs = true; defines.MAINUV1 = true; }
+      if (this.grid || (this.how && this.how[1] > 0)) { defines._needUVs = true; defines.MAINUV1 = true; }
     }
     prepareDefines(defines) {
       defines.SURF = true;
@@ -221,25 +274,34 @@ function makePlugin() {
       defines.SURF_MASK = !!this.mask;
       defines.SURF_UV = !!(this.how && this.how[1] > 0);
       defines.SURF_LITE = !nrm;
+      defines.SURF_GLASS = !!this.grid;
+      defines.SURF_ROOMS = !!this.room;
     }
-    getSamplers(s) { s.push("sfColour", "sfRelief"); }
+    getSamplers(s) { s.push("sfColour", "sfRelief"); if (this.grid) s.push("skyNoise"); }
     getUniformBuffersNames(u) { u.push("SurfU"); }
     getUniforms() {
-      return { ubo: [{ name: "sfHowU", size: 4, type: "vec4" }], fragment: "uniform vec4 sfHowU;" };
+      const u = { ubo: [{ name: "sfHowU", size: 4, type: "vec4" }], fragment: "uniform vec4 sfHowU;" };
+      if (RICH) { u.ubo.push({ name: "sfGridU", size: 4, type: "vec4" }); u.fragment += "\nuniform vec4 sfGridU;"; }
+      if (ROOMS) { u.ubo.push({ name: "sfRoomU", size: 4, type: "vec4" }, { name: "sfPaneU", size: 4, type: "vec4" }); u.fragment += "\nuniform vec4 sfRoomU;\nuniform vec4 sfPaneU;"; }
+      return u;
     }
     bindForSubMesh(u, _scene, _engine, subMesh) {
       const h = this.how;
       if (h) u.updateFloat4("sfHowU", h[0], h[1], h[2], h[3]);
+      if (this.grid) u.updateFloat4("sfGridU", this.grid.cols, this.grid.rows, h && h[0] ? 0.16 : this.room ? 0.24 : 0.36, this.mask.night ? 1 / this.mask.night.rep : 1);
+      const r = this.room;
+      if (r) { u.updateFloat4("sfRoomU", r[0], r[1], r[2], r[3]); u.updateFloat4("sfPaneU", r[4], r[5], r[6], r[7]); }
       const e = subMesh.effect;
       if (!e) return;
       e.bindUniformBuffer(ubo.getBuffer(), "SurfU"); // (as shadows.js bindShadows)
       e.setTexture("sfColour", col);
       if (nrm) e.setTexture("sfRelief", nrm);
+      if (this.grid) e.setTexture("skyNoise", skyNoise(S.scene));
     }
     getCustomCode(type) {
       if (type === "vertex") return null;
       return {
-        CUSTOM_FRAGMENT_DEFINITIONS: strip(GLSL),
+        CUSTOM_FRAGMENT_DEFINITIONS: strip(GLSL + (RICH ? PANES : "")),
         CUSTOM_FRAGMENT_UPDATE_DIFFUSE: strip(MAIN),
         CUSTOM_FRAGMENT_BEFORE_FOG: strip(SHINE),
       };
@@ -250,10 +312,11 @@ export const isSurfacePlugin = (p) => p.name === "Surf" || p.name === "Leaf"; //
 let Surf = null;
 
 // Give a material its maps, if it's one that has any. facade: its painted
-// texture says what's wall (alpha).
+// texture says what's wall (alpha); { cols, rows }: how many windows it shows.
 export function dress(m, facade = false) {
   if (!on) return m;
   const s = facade ? facadeKind(m.name.replace(/M$/, "")) : SURFACES[m.name];
+  if (!s && RICH && facade) { new Surf(m, [0, 0, 0, 0], facade); return m; } // (a glass tower)
   if (!s) return m;
   new Surf(m, [LAYERS.indexOf(s[0]) + 1, s[1], s[2], s[3] || 0], facade);
   m.__paved = /^(asphalt|paving|cobble)$/.test(s[0]); // (grass.js: nothing grows there)
@@ -270,7 +333,7 @@ export function installSurface(o) {
   S = o;
   const eng = o.engine;
   if (has("nosurface") || !eng.supportsUniformBuffers || eng.webGLVersion < 2) return;
-  const N = o.LITE ? 256 : 512, T = BABYLON.Texture, blank = new Uint8Array(N * N * 4 * LAYERS.length);
+  const N = o.LITE ? 256 : GFX.surf, T = BABYLON.Texture, blank = new Uint8Array(N * N * 4 * LAYERS.length);
   // (flat and grey until the maps are ready: they take 2 s to paint, so a
   // worker does it while the city loads)
   const stack = (px, name) => {
@@ -279,7 +342,7 @@ export function installSurface(o) {
     const t = new BABYLON.RawTexture2DArray(data, N, N, LAYERS.length, BABYLON.Engine.TEXTUREFORMAT_RGBA, o.scene, true, false, T.TRILINEAR_SAMPLINGMODE);
     t.name = name;
     t.wrapU = t.wrapV = T.WRAP_ADDRESSMODE;
-    t.anisotropicFilteringLevel = o.LITE ? 4 : 8;
+    t.anisotropicFilteringLevel = o.LITE ? 4 : GFX.aniso;
     return t;
   };
   col = stack(0xff808080, "surfaceColour");
@@ -293,7 +356,7 @@ export function installSurface(o) {
     w.postMessage({ size: N, relief: !o.LITE });
   } catch { here(); }
   ubo = new BABYLON.UniformBuffer(eng, undefined, true, "SurfU");
-  for (const k of ["sfSun", "sfCol", "sfSky"]) ubo.addUniform(k, 4);
+  for (const k of ["sfSun", "sfCol", "sfSky", "sfTop"]) ubo.addUniform(k, 4);
   ubo.create();
   Surf = makePlugin();
   on = true;
@@ -303,6 +366,8 @@ export function installSurface(o) {
     ubo.updateFloat4("sfSun", -d.x / l, -d.y / l, -d.z / l, up / (up + hemi.intensity + 0.001));
     ubo.updateFloat4("sfCol", c.r * I, c.g * I, c.b * I, 0);
     ubo.updateFloat4("sfSky", sky.r, sky.g, sky.b, (performance.now() / 1000) % 3600);
+    const t = skyLook.top;
+    ubo.updateFloat4("sfTop", t ? t.r : sky.r * 0.62, t ? t.g : sky.g * 0.72, t ? t.b : sky.b * 0.9, skyLook.day);
     ubo.update();
   });
 }

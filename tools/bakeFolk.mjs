@@ -1,5 +1,6 @@
 // bakeFolk.mjs — turns the quaternius_cc0-*-character models into the light
-// people the city's crowd is drawn with (folkData.js, read by folk.js).
+// people the city's crowd is drawn with (folkData.js and, in full, folkDataHi.js:
+// both read by folk.js).
 //
 //   npm i meshoptimizer        (anywhere above this file, or set MESHOPT to its path)
 //   node tools/bakeFolk.mjs
@@ -12,7 +13,7 @@ import fs from "node:fs";
 import { pathToFileURL } from "node:url";
 const { MeshoptSimplifier: MS } = await import(process.env.MESHOPT ? pathToFileURL(process.env.MESHOPT).href : "meshoptimizer");
 await MS.ready;
-const NEAR = 1500, FAR = 420;
+const NEAR = 1500, FAR = 420;                     // (and uncut, for the MEDIUM and HIGH graphics: folkDataHi.js)
 // colours: 0 shirt, 1 trousers, 2 skin, 3 hair, 4 jacket (a deeper shade of the
 // shirt), 5 dark (shoes, eyes), 6 pale (collar, cuffs)
 const SHIRT = 0, PANTS = 1, SKIN = 2, HAIR = 3, JACKET = 4, DARK = 5, PALE = 6;
@@ -112,7 +113,7 @@ function bake({ f, c }) {
   for (let i = 0; i < P.length; i++) { attrs[i * 13 + slot[i]] = 1; for (let q = 0; q < 6; q++) attrs[i * 13 + 7 + q] = pw[i][q]; }
   const wts = [...new Array(7).fill(0.02), ...new Array(6).fill(0.04)];
   const cut = (want) => {
-    const [ix, err] = MS.simplifyWithAttributes(new Uint32Array(tris), pos, 3, attrs, 13, wts, null, want * 3, 1, ["Prune"]);
+    const [ix, err] = !want ? [new Uint32Array(tris), 0] : MS.simplifyWithAttributes(new Uint32Array(tris), pos, 3, attrs, 13, wts, null, want * 3, 1, ["Prune"]);
     const out = { p: [], n: [], a: [], w: [], v: [], i: [], piv }, id = new Map();
     // smooth normals over everything at one place
     const nm = new Map(), pk = (v) => [0, 1, 2].map((q) => Math.round(pos[v * 3 + q] * 1e4)).join();
@@ -136,12 +137,14 @@ function bake({ f, c }) {
     return out;
   };
   console.log("  joints", piv.map((q) => q.map((v) => v.toFixed(2)).join(" ")).join(" | "), "palm", joint("Palm.R").map((v) => v.toFixed(2)).join(" "));
-  return [cut(NEAR), cut(FAR)];
+  return [cut(NEAR), cut(FAR), cut(0)];
 }
 // ---- packed: positions 16 bit (2 m each way), normals and weights 8 bit
 const b64 = (a) => Buffer.from(a.buffer).toString("base64");
-const kinds = KINDS.map((K) => bake(K).map((m) => ({
+const all = KINDS.map((K) => bake(K).map((m) => ({
   p: b64(Int16Array.from(m.p, (v) => Math.round((v / 2) * 32767))), n: b64(Int8Array.from(m.n, (v) => Math.round(v * 127))),
   a: b64(Uint8Array.from(m.a)), w: b64(Uint8Array.from(m.w, (v) => Math.round(v * 255))), i: b64(Uint16Array.from(m.i)), piv: m.piv.map((q) => q.map((v) => +v.toFixed(4))),
 })));
+const kinds = all.map((l) => l.slice(0, 2)), full = all.map((l) => l[2]);
 fs.writeFileSync(new URL("../folkData.js", import.meta.url), "// Made by tools/bakeFolk.mjs from models/quaternius_cc0-*-character-*.glb (CC0). Don't edit.\nexport default " + JSON.stringify(kinds) + ";\n");
+fs.writeFileSync(new URL("../folkDataHi.js", import.meta.url), "// The same people as folkData.js, uncut (MEDIUM and HIGH graphics). Made by tools/bakeFolk.mjs. Don't edit.\nexport default " + JSON.stringify(full) + ";\n");

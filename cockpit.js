@@ -9,7 +9,7 @@
 // What it's trimmed in goes by the car you're in (themeOf): its paint, and
 // what sort of car it is. Drawn over the world (the hands' rendering group), so
 // a wall you've nosed into never pokes through the dashboard.
-import { V3, scene, hex, litMat, flatMat, clamp, canvasTex, hemi, LITE } from "./engine.js";
+import { V3, scene, hex, litMat, flatMat, clamp, canvasTex, skyLight, LITE } from "./engine.js";
 import { gloss, GLOSS } from "./carGloss.js";
 
 const B = BABYLON, C3 = B.Color3, Mx = B.Matrix;
@@ -802,7 +802,7 @@ export function makeCockpit(spec, m, group, mask) {
         navTex.update();
       }
       // (the thin line of light: hardly there by day)
-      const night = 1 - clamp((hemi.intensity - 0.3) / 0.4, 0, 1);
+      const night = 1 - clamp((skyLight() - 0.3) / 0.4, 0, 1);
       const g = hex(look.glow), k = 0.35 + 0.65 * night;
       mt.glow.emissiveColor.set(g.r * k, g.g * k, g.b * k);
       // (after dark, what the dials and the screen throw over the cabin)

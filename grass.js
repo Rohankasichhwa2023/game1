@@ -17,15 +17,18 @@
 // Desktop only (phones have the painted grass). ?nograss leaves it out, for
 // comparing. It has its own random numbers, never the world's.
 import { shadowBlock, shadowsOn, bindShadows } from "./shadows.js";
+import { GFX } from "./gfx.js";
 import { surfaceOn, bindSurface, grassTone, GRASS } from "./surface.js";
 
-const SPAN = 40;                 // the square of tufts (m)
-const AHEAD = 13;                // its middle is this far in front of the camera (m)
-const TUFTS = 112;               // tufts along a side
+// (MEDIUM, HIGH: further, and thicker)
+const G = GFX.grass || { span: 40, tufts: 112, side: 7, ahead: 13, blades: 4, thin: 0.035 };
+const SPAN = G.span;             // the square of tufts (m)
+const AHEAD = G.ahead;                // its middle is this far in front of the camera (m)
+const TUFTS = G.tufts;               // tufts along a side
 const BLOCKS = 8, BLOCK = SPAN / BLOCKS;   // blocks of tufts along a side, a block (m)
 const EDGE = SPAN / 2 - BLOCK / 2;         // the grass ends this far from the middle (m)
-const BLADES = 4;                // blades to a tuft
-const TEXEL = 0.5, TILE = 16, SIDE = 7;   // texels to a tile, tiles across the map
+const BLADES = G.blades;                // blades to a tuft
+const TEXEL = 0.5, TILE = 16, SIDE = G.side;   // texels to a tile, tiles across the map
 const N = TILE * SIDE, TM = TILE * TEXEL;
 const BARE = -10000;
 const wrap = (a, n) => ((a % n) + n) % n;
@@ -71,7 +74,7 @@ void main() {
   vec2 off = abs(p - middle.xy) / ${EDGE.toFixed(1)};
   float k = 1.0 - smoothstep(0.7, 1.0, max(off.x, off.y));
   // thinner with distance (thick, below), each tuft shrinking away in its turn
-  float full = clamp(1.25 - length(camPos - vec3(p.x, a.r, p.y)) * 0.035, 0.3, 1.0);
+  float full = clamp(1.25 - length(camPos - vec3(p.x, a.r, p.y)) * ${G.thin}, 0.3, 1.0);
   k *= full >= 1.0 ? 1.0 : clamp((full - position.z) * 8.0, 0.0, 1.0);
   if (k <= 0.0 || min(min(a.r, b.r), min(d.r, e.r)) < ${(BARE / 2).toFixed(1)}) {
     vCol = vec3(0.0); vPos = vec3(0.0);
@@ -197,7 +200,7 @@ function survey(sx, sz) {
     }
 }
 // (how thick the grass is d metres off: the shader's own sum)
-const thick = (d) => Math.max(0.3, Math.min(1, 1.25 - d * 0.035));
+const thick = (d) => Math.max(0.3, Math.min(1, 1.25 - d * G.thin));
 function pickBlocks(c) {
   spans = 0;
   const planes = BABYLON.Frustum.GetPlanes(S.scene.getTransformMatrix());

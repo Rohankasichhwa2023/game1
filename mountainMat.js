@@ -23,6 +23,7 @@
 // They also keep their old colours and uvs: if a graphics driver won't take
 // this shader, the mesh goes over to the plain material it's given with.
 import { scene, sun, hemi, clamp } from "./engine.js";
+import { RICH } from "./gfx.js";
 
 // How much steeper than usual the snow clings: more = whiter mountains, less bare
 // rock. 0 is the least snowy look, 0.07 a little more, 0.15 very snowy. (Used for
@@ -265,6 +266,7 @@ uniform vec2 fogRange;
 uniform vec2 origin;
 uniform vec2 trail[5];
 uniform float coolShade;
+uniform float openSky;    // 1 in the city on MEDIUM and HIGH: seen from afar through the haze
 
 float segDist(vec2 p, vec2 a, vec2 b) {
   vec2 ab = b - a;
@@ -365,6 +367,12 @@ void main() {
   // the air in between, then the scene's fog
   outCol = mix(outCol, airColor, 0.35 * (1.0 - exp(-dist / 5200.0)));
   float f = clamp((fogRange.y - dist) / max(fogRange.y - fogRange.x, 1.0), 0.0, 1.0);
+  if (openSky > 0.5) {
+    // the haze is the sky's own colour there (as gfx.js), and never quite hides them
+    vec3 air = fogColor * mix(vec3(1.0), vec3(0.27, 0.50, 0.75), smoothstep(0.15, 0.7, dot(fogColor, vec3(0.333))) * (1.0 - exp(-3.4 * max((vPos.y - camPos.y) / dist, 0.0))));
+    gl_FragColor = vec4(mix(air, outCol, max(f, 0.34 * smoothstep(60.0, 330.0, vPos.y))), 1.0);
+    return;
+  }
   gl_FragColor = vec4(mix(fogColor, outCol, f), 1.0);
 }`;
 
@@ -396,7 +404,7 @@ export function makeMountainMat(name, { high, origin, trail, fallback }) {
     attributes: ["position", "normal", "aGround", "aCover", "aSky"],
     uniforms: [
       "world", "viewProjection", "camPos", "toSun", "sunCol", "skyAmb", "groundAmb", "skylineW",
-      "fogColor", "airColor", "fogRange", "origin", "trail", "coolShade",
+      "fogColor", "airColor", "fogRange", "origin", "trail", "coolShade", "openSky",
     ],
     samplers: ["rockT", "groundT"],
   });
@@ -476,5 +484,6 @@ export function updateMountains(cam) {
     m.setVector3("skyAmb", new BABYLON.Vector3(hemi.diffuse.r * a, hemi.diffuse.g * a, hemi.diffuse.b * a));
     m.setVector3("groundAmb", new BABYLON.Vector3(hemi.groundColor.r * a, hemi.groundColor.g * a, hemi.groundColor.b * a));
     m.setFloat("coolShade", high ? day : 0);
+    m.setFloat("openSky", RICH && !high && scene.fogDensity > 0.5 && scene.fogEnd > 500 ? 1 : 0);
   }
 }

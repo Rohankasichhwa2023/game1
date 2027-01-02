@@ -191,9 +191,14 @@ function makeSampleEngine(name) {
   return { sample: true, S, R, P: ENGINES[name] || ENGINES.car, src, lp, out, srcs: [src], rpm: 0, alive: true, fadeIn: 0 };
 }
 const live = () => ctx && ctx.state === "running" && !muted;
+let held = false; // (paused: pause.js)
 export function unlock() {
   const a = ensure();
-  if (a && a.state === "suspended") a.resume();
+  if (a && a.state === "suspended" && !held) a.resume();
+}
+export function hold(on) {
+  held = on;
+  if (ctx) on ? ctx.suspend() : ctx.resume();
 }
 export function toggleMute() {
   ensure();

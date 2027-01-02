@@ -22,8 +22,9 @@
 // fight with the player: melee.js moves and poses them, we just animate).
 import { scene, rand, rr, pick, clamp, hex, litMat, colorTemplate, angDiff, terrainH, state as world } from "./engine.js";
 import { edges, pathAt, nearestEdge } from "./roads.js";
+import { GFX, RICH } from "./gfx.js";
 import { fistsLoaded, fistClip, fightPose } from "./fistClips.js";
-import { folkReady, folkPut, folkAt, folkLayer, packLook, FOLK_KINDS, FOLK_JOINTS, FOLK_NEAR } from "./folk.js";
+import { folkReady, folkPut, folkAt, folkLayer, packLook, FOLK_KINDS, FOLK_JOINTS, FOLK_NEAR, folkTier } from "./folk.js";
 
 export const peds = [];
 const MB = BABYLON.MeshBuilder;
@@ -36,7 +37,7 @@ const SHOULDER_Y = 1.47, SHOULDER_X = 0.25;
 // and anything held hang off; handed back past RIG_OUT m. Gunmen and others in
 // their own clothes always have one. Story characters are made of the simple
 // parts below (their hats and glasses are made to fit them).
-const RIG_IN = 30, RIG_OUT = 36, RIG_MAX = 36;
+const [RIG_IN, RIG_OUT, RIG_MAX] = GFX.rig;
 const SKIN_HEX = ["#e0b08c", "#c08462", "#8d5a3c", "#5c3a26"];
 const HAIR_HEX = ["#2a1d14", "#5a3a20", "#b08a50", "#111111", "#7a7a7a"];
 const SHIRT_HEX = ["#c0392b", "#2c3e50", "#ecf0f1", "#27ae60", "#f1c40f", "#8e44ad", "#3d6fa8", "#d35400", "#1d1d1d", "#7f8c8d"];
@@ -87,6 +88,13 @@ function customLook(id, o) {
   leg.position.y = -0.44;
   const legT = colorTemplate(id + "Leg", [{ mesh: leg, mat: litMat(id + "Pants", hex(o.pants)) }]);
   return { torso, head: headT, armT, legT };
+}
+// (MEDIUM, HIGH: story characters are people like the rest, in those colours.
+// Which of folk.js's five each one is:)
+const STORY_KIND = { mac: 3, edith: 1, jay: 3, sofia: 1, vinnie: 4, claude: 4, amelie: 1, bernie: 3, priya: 0, tom: 4, grant: 4, laxmi: 0, kenji: 3 };
+function storyLook(def) {
+  const o = def.look, c = [o.shirt, o.pants, o.skin, o.bald ? o.skin : o.hair].map(hex);
+  return { folk: true, kind: STORY_KIND[def.id] ?? (o.longHair ? 0 : 3), col: packLook(c.flatMap((q) => [q.r, q.g, q.b])) };
 }
 // ... and for folk in their own clothes: just the colours, and which of the
 // characters they are (long hair: one of the women; else one of the men).
@@ -250,7 +258,7 @@ function drawCrowd() {
       const pl = planes[k], nn = pl.normal;
       if (nn.x * q.x + nn.y * (q.y + 0.9) + nn.z * q.z + pl.d <= reach) continue people;
     }
-    drawOne(p, d2 < nr * nr, 0);
+    drawOne(p, folkTier(d2, nr * nr), 0);
   }
 }
 
@@ -299,7 +307,7 @@ export const pedHooks = { onHurt: null, onGun: null, onScare: null, onBarged: nu
 // onDown(p): anyone knocked down (main.js plays the death sound)
 // onNear(p, d): the player has walked right up to someone (casual remark)
 export function spawnCharacter(def, e, s) {
-  const p = makePed(e, customLook("chr_" + def.id, def.look));
+  const p = makePed(e, RICH ? storyLook(def) : customLook("chr_" + def.id, def.look));
   p.char = def;
   p.s = clamp(s, 1, e.len - 1);
   p.walk = def.walkSpeed ?? 1.35; p.speed = 0;

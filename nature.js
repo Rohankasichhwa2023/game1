@@ -8,6 +8,7 @@ import {
 import { leafyTree, pineTree } from "./fractalTree.js";
 import { treeMaterial } from "./foliage.js";
 import { surfaceOn, GRASS } from "./surface.js";
+import { GFX } from "./gfx.js";
 import { makeWaterMat } from "./waterMat.js";
 import { noiseTex, slabTex, cobbleTex } from "./textures.js";
 import { edges, pathAt, roadDist, asphaltDist, districtAt, PARIS, CITY, SHORE_X, reserved, landmarks, lampSpots } from "./roads.js";
@@ -72,14 +73,19 @@ function initTreeTemplates() {
   // clumps of leaves
   const bark = "#6b5a48", mat = treeMaterial("treeM");
   const ready = (m) => { m.material = mat; m.setEnabled(false); return m; };
+  // (MEDIUM, HIGH: a fuller shape of each, which engine.js draws near you)
+  const finer = (t, full) => { ready(full); t.__nearLook = full; };
   const mk = (name, leaf, leaf2, o) => {
     if (LITE) o = { ...o, forks: o.forks.slice(0, 2), leaf: o.leaf * 1.35 };
-    return ready(leafyTree(name, o, bark, leaf, leaf2));
+    const t = ready(leafyTree(name, o, bark, leaf, leaf2));
+    if (GFX.trees) finer(t, leafyTree(name + "Full", { ...o, sides: GFX.trees > 1 ? 12 : 8, sprays: GFX.trees > 1 ? 16 : 8, spraySides: GFX.trees > 1 ? 5 : 4 }, bark, leaf, leaf2));
+    return t;
   };
   T.plane = mk("plane", "#5f8a3a", "#6f9a45", SHAPE.plane);
   T.oak = mk("oak", "#4c7a35", "#5a873d", SHAPE.oak);
   T.street = mk("streetTree", "#689a40", "#78a84b", SHAPE.street);
   T.pine = ready(pineTree("pine", SHAPE.pine, bark, "#2f5f38", "#386b3f"));
+  if (GFX.trees) finer(T.pine, pineTree("pineFull", { ...SHAPE.pine, tiers: GFX.trees > 1 ? 9 : 7, sides: GFX.trees > 1 ? 18 : 12 }, bark, "#2f5f38", "#386b3f"));
 }
 const TRUNK_R = { plane: 0.21, oak: 0.29, street: 0.14, pine: 0.175 }; // (half the girths above)
 export function addTree(x, z, kind, scale = 1) {

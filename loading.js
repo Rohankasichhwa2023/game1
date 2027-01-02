@@ -9,6 +9,56 @@
 // next one fades in over the last (which stays till it's covered), so nothing
 // darkens in between.
 (() => {
+  // ---- the graphics level: LOW, MEDIUM or HIGH (what each one does: gfx.js,
+  // which reads window.__gfx as the game's modules load). Everything's built to
+  // suit it, so changing it loads the page again. Phones are always LOW.
+  const GFX_KEY = "gfxLevel", LEVELS = ["low", "medium", "high"];
+  const ABOUT = {
+    low: "Fastest. Lighter models, for everyday laptops.",
+    medium: "Fuller models, finer textures and real reflections. Needs a good laptop.",
+    high: "Everything at its best, near and far, and never turned down. Needs a strong graphics card.",
+  };
+  const Q = location.search, asked = (Q.match(/[?&]gfx=(\w+)/) || [])[1];
+  const phone = !/[?&]lite=0\b/.test(Q) &&
+    (/[?&]lite(=1)?(&|$)/.test(Q) || (matchMedia("(pointer: coarse)").matches && navigator.maxTouchPoints > 0)); // (as engine.js's LITE)
+  const stored = (box, k, v) => { try { return v === undefined ? box.getItem(k) : v === null ? box.removeItem(k) : box.setItem(k, v); } catch { return null; } };
+  const isLevel = (l) => LEVELS.includes(l);
+  const saved = stored(localStorage, GFX_KEY);
+  window.__gfx = phone ? "low" : isLevel(asked) ? asked : isLevel(saved) ? saved : "low";
+  const swap = (level) => {
+    stored(localStorage, GFX_KEY, level);
+    const u = new URL(location.href);
+    u.searchParams.delete("gfx"); // (the pick wins over the address)
+    if (u.href === location.href) location.reload();
+    else location.replace(u.href);
+  };
+  // The three buttons, in `box`. `onPick(level)` when one's chosen.
+  function chooser(box, at, onPick) {
+    box.innerHTML = `<span class="gfx-name">Graphics</span><div class="gfx-set" role="radiogroup" aria-label="Graphics level"></div><span class="gfx-about" aria-live="polite"></span>`;
+    const set = box.querySelector(".gfx-set"), about = box.querySelector(".gfx-about");
+    const show = (l) => (about.textContent = ABOUT[l]);
+    const mark = (l) => {
+      at = l;
+      for (const b of set.children) {
+        b.setAttribute("aria-checked", String(b.dataset.l === l));
+        b.tabIndex = b.dataset.l === l ? 0 : -1;
+      }
+      show(l);
+    };
+    for (const l of LEVELS) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.dataset.l = l;
+      b.setAttribute("role", "radio");
+      b.textContent = l[0].toUpperCase() + l.slice(1);
+      b.addEventListener("click", () => { mark(l); onPick(l); });
+      b.addEventListener("pointerenter", () => show(l));
+      b.addEventListener("pointerleave", () => show(at));
+      set.append(b);
+    }
+    mark(at);
+  }
+
   const SLIDE = 6, FADE = 1.2; // (seconds)
   const small = matchMedia("(pointer: coarse)").matches; // (a phone: smaller pictures)
   const src = (n) => `loading/${n}${small ? "-s" : ""}.jpg`;
@@ -91,6 +141,43 @@
     dispatchEvent(new Event("worldpick"));
   };
   for (const b of document.querySelectorAll("#worldPick button")) b.addEventListener("click", () => window.__pickWorld(b.dataset.w));
+
+  // ---- choosing the graphics: on this screen...
+  if (!phone) {
+    const pick = document.getElementById("gfxPick"), STILL = "gfxStill";
+    pick.hidden = document.getElementById("hintGfx").hidden = false;
+    chooser(pick, window.__gfx, (l) => {
+      if (l === window.__gfx || window.__world) return;
+      stored(sessionStorage, STILL, "1");
+      swap(l);
+    });
+    if (stored(sessionStorage, STILL)) {
+      stored(sessionStorage, STILL, null);
+      document.getElementById("worldPick").classList.add("still");
+    }
+    // ...and in the pause menu (Esc or F7: pause.js). It loads the game again and
+    // puts you back where you were (main.js says where: window.__gfxPlace). Your
+    // money and the story are saved as you go.
+    const PLACE = "gfxPlace";
+    window.__graphics = {
+      level: window.__gfx,
+      levels: LEVELS.map((l) => [l, l[0].toUpperCase() + l.slice(1), ABOUT[l]]),
+      apply(l) {
+        const at = window.__gfxPlace?.();
+        if (at) stored(sessionStorage, PLACE, JSON.stringify(at));
+        swap(l);
+      },
+    };
+    // back from a change: straight into the same world (main.js reads the rest)
+    const back = stored(sessionStorage, PLACE);
+    if (back) {
+      stored(sessionStorage, PLACE, null);
+      try {
+        window.__gfxBack = JSON.parse(back);
+        window.__pickWorld(window.__gfxBack.world);
+      } catch { /* (the cards, then) */ }
+    }
+  }
 
   // the pictures, fetched while you choose: each world's first two, then the rest
   const all = Object.values(SETS);

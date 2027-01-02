@@ -29,7 +29,8 @@
 //
 // (main.js and himalaya.js also read state.viewK, a view-distance factor;
 // it's left at 1, full view: shedding small detail first looks far better.)
-import { scene, engine, setDetailLevel, LITE, state } from "./engine.js";
+import { scene, engine, setDetailLevel, LITE, state, baseScaling } from "./engine.js";
+import { GFX, LEVEL } from "./gfx.js";
 
 let el = null,
   shown = false,
@@ -42,16 +43,18 @@ let el = null,
   winStart = 0;
 
 // governor state
-const GOV = !/[?&]nogov\b/.test(location.search);
+// (on HIGH it never steps in: you asked for everything. On MEDIUM it may only go a
+// little way: a tenth of the resolution, and the smallest far-off things)
+const GOV = LEVEL !== "high" && !/[?&]nogov\b/.test(location.search);
 // (a phone — lite — starts a few steps down, may go further, aims for a steady
 // 30 fps rather than 60, and sees ~2/3 as far: the fog comes in, and so does
 // everything past it)
-const DETAIL_STEPS = LITE ? [1.55, 1.9, 2.3, 2.8, 3.4] : [1, 1.25, 1.55, 1.9, 2.3];   // engine.js detail level
+const DETAIL_STEPS = LITE ? [1.55, 1.9, 2.3, 2.8, 3.4] : LEVEL === "medium" ? [1, 1.25, 1.5] : [1, 1.25, 1.55, 1.9, 2.3];   // engine.js detail level
 if (LITE) {
   setDetailLevel(DETAIL_STEPS[0]);
   state.viewK = 0.65;
-}
-const RES_STEPS = [1, 1.15, 1.3, 1.45];           // hardware scaling (render size ÷)
+} else if (GFX.view !== 1) state.viewK = GFX.view;
+const RES_STEPS = LEVEL === "medium" ? [1, 1.1] : [1, 1.15, 1.3, 1.45];           // hardware scaling (render size ÷)
 let detailI = 0,
   resI = 0,
   slowRun = 0,
@@ -99,7 +102,7 @@ export function togglePerfOverlay() {
 
 export function perfBegin() {
   if (pendingRes !== null) {
-    engine.setHardwareScalingLevel(pendingRes);
+    engine.setHardwareScalingLevel(pendingRes * baseScaling());
     pendingRes = null;
   }
   t0 = performance.now();
@@ -187,7 +190,8 @@ export function perfEnd(paused = false) {
       `${((frames * 1000) / (now - winStart)).toFixed(0)} fps\n` +
       `frame  ${(sumDt / n).toFixed(1)} ms avg · ${worstDt.toFixed(0)} ms worst\n` +
       `cpu    ${(sumWork / n).toFixed(1)} ms\n` +
-      `meshes ${drawn} drawn · ${resI ? "res ÷" + RES_STEPS[resI].toFixed(2) : "full res"} · detail ${DETAIL_STEPS[detailI]}${GOV ? "" : " (governor off)"}`;
+      `meshes ${drawn} drawn · ${resI ? "res ÷" + RES_STEPS[resI].toFixed(2) : "full res"} · detail ${DETAIL_STEPS[detailI]}${GOV ? "" : " (governor off)"}` +
+      (LEVEL === "low" ? "" : `\n${LEVEL.toUpperCase()} graphics · ${engine.getRenderWidth()} × ${engine.getRenderHeight()}`);
     const extra = note && note();
     if (extra) el.textContent += "\n" + extra;
   }

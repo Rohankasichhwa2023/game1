@@ -15,6 +15,7 @@ import { edges, pathAt, districtAt, landmarks } from "./roads.js";
 import { scene, hex, clamp, query, pointIn, canvasTex, terrainH, makeXF, makeSolid, captureSolids, removeSolid, LITE } from "./engine.js";
 import { INSIDE_MASK, RENDER_SHIFT } from "./interiors.js";
 import { folkPut, folkAt, folkReady, folkLayer, packLook, FOLK_KINDS } from "./folk.js";
+import { GFX } from "./gfx.js";
 
 const O = RENDER_SHIFT, MB = BABYLON.MeshBuilder, TN = BABYLON.TransformNode, C3 = BABYLON.Color3;
 export const CLUB = { name: "IRON CORNER", door: null, out: null, ry: 0 };
@@ -556,7 +557,7 @@ export function poseCrowd(dt, list, hype, t, focus, cx, cz, skip) {
     po.lx = lx + (-2.65 - 0.3 * j - lx) * u; po.rx = rx + (-2.7 + 0.35 * j - rx) * (w > 0.86 ? 0 : u);
     po.le = le * (1 - u) + 0.35 * u; po.re = w > 0.86 ? re : re * (1 - u) + 0.3 * u;
     po.lz = -0.06 - 0.28 * u; po.rz = 0.06 + 0.28 * u;
-    const near = (p.x - cx) ** 2 + (p.z - cz) ** 2 < (LITE ? 16 : 42);
+    const near = (p.x - cx) ** 2 + (p.z - cz) ** 2 < (LITE ? 16 : GFX.folk ? GFX.folk[1] * 3 : 42);
     drawFolk(p.kind, p.look, p.x, p.y + 0.13 * j * u, p.z, p.ry + 0.05 * b, po, p.s, near);
   }
 }

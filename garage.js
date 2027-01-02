@@ -2,7 +2,7 @@
 // only Wraith in the world (garageCars.js), always to be found in it.
 //
 // It stands on the grass between the shore road and the beach, just along from
-// where you start: its front open to the road, a window on the bay behind.
+// the Bay viewpoint: its front open to the road, a window on the bay behind.
 // Built once the seeded world is finished, so nothing else moves for it.
 //
 // The pair are ordinary parked vehicles till you take one. Left behind, far

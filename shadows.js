@@ -26,19 +26,20 @@
 //
 // Phones (lite) don't have any of it, unless asked with ?shadows. ?noshadows
 // leaves it out altogether, for comparing.
-const HALF = 100;                      // the map reaches this far from its middle (m)
+import { GFX, keep } from "./gfx.js";
+const HALF = GFX.shadow.half;                      // the map reaches this far from its middle (m)
 const TOWARD = 900, SPAN = 1300;       // it starts this far toward the sun, and is this deep (m)
-const SIZE = 2048;
+const SIZE = GFX.shadow.size;
 const SUN_TAN = 0.03;                  // a shadow's edge is this wide per metre of gap (~3x the real sun: it reads better)
 const PEN_MAX = 3.5;                   // ... up to this (radius, m)
 const RECENTRE = 14;                   // the still map follows the camera in steps of this (m)
 const SUN_STEP = 0.0044;               // ... and the sun in steps of this (radians, 1/4 degree: twice a second)
-const MIN_SIZE = 0.5;                  // still things whose biggest piece is smaller cast nothing (m)
-const STORE = "shadowQuality";
+const MIN_SIZE = GFX.shadow.min;                  // still things whose biggest piece is smaller cast nothing (m)
+const STORE = keep("shadowQuality");
 const QUALITY = [
   { name: "OFF", find: 0, taps: 0 },
   { name: "LOW", find: 8, taps: 10 },
-  { name: "HIGH", find: 14, taps: 24 },
+  { name: "HIGH", find: GFX.taps ? GFX.taps[0] : 14, taps: GFX.taps ? GFX.taps[1] : 24 },
 ];
 
 let S = null;                          // what engine.js handed over
@@ -292,7 +293,7 @@ function place(dx, dy, dz, x, y, z) {
     M[i * 4 + 3] = 0;
   }
   M[12] = 0.5 - m0 / W; M[13] = 0.5 - m1 / W; M[14] = -m2 / SPAN; M[15] = 1;
-  lodCam.position.set(mid[0], mid[1] + 150, mid[2]);
+  lodCam.position.set(mid[0], mid[1] + Math.max(150, GFX.vehMid * 1.5), mid[2]);
   lodCam.computeWorldMatrix(true);
   stillList = null; // (picked in gather, once this frame's meshes are known)
 }

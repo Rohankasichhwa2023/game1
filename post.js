@@ -1,5 +1,6 @@
 // post.js — what's done to the finished picture: ambient occlusion, a little
-// bloom, ACES tone mapping and FXAA. (The haze is the fog's: main.js.)
+// bloom, ACES tone mapping, color grading (grade.js) and FXAA. (The haze is the
+// fog's: main.js.)
 //
 //   installPost(...)     once, by engine.js   (?nopost leaves it all out; never on phones)
 //   cyclePost()          F6: high / low / off
@@ -16,7 +17,9 @@
 //
 // Bloom comes from the picture itself, so what a wall hides doesn't shine
 // through it (as the glow layer's did).
-const STORE = "postQuality";
+import { GFX, keep } from "./gfx.js";
+import { GRADING, GRADE_GLSL, bindGrade } from "./grade.js";
+const STORE = keep("postQuality");
 const NAMES = ["OFF", "LOW", "HIGH"];
 let S = null, on = false, quality = 2, chain = null, attached = [];
 let gl = null, eng = null, cam = null;
@@ -65,13 +68,13 @@ void main() {
   ivec2 c = ivec2(gl_FragCoord.xy) & 3;
   float turn = 6.2832 / 16.0 * float((c.x * 5 + c.y * 4 + (c.x & 1) * 8) & 15);
   float sum = 0.0;
-  for (int i = 0; i < 8; i++) {
-    float t = (float(i) + 0.6) / 8.0, a = float(i) * 2.39996 + turn;
+  for (int i = 0; i < ${GFX.ao}; i++) {
+    float t = (float(i) + 0.6) / ${GFX.ao}.0, a = float(i) * 2.39996 + turn;
     vec3 v = at(p + ivec2(vec2(cos(a), sin(a)) * px * t), size) - P;
     float dd = dot(v, v), in1 = max(0.0, 1.0 - dd / (look.x * look.x));
     sum += in1 * max(0.0, dot(v, N) - 0.012 - 0.0025 * P.z) / sqrt(dd + 0.0004);
   }
-  float o = clamp(1.0 - sum * look.y / 8.0, 0.0, 1.0);
+  float o = clamp(1.0 - sum * look.y / ${GFX.ao}.0, 0.0, 1.0);
   gl_FragColor.r = mix(1.0, o, far);
 }`,
   aoBlur: `precision highp float;
@@ -126,6 +129,9 @@ vec3 fxaa() {
   float nw = luma(texture2D(sceneT, vUV + vec2(-1.0, -1.0) * px).rgb), ne = luma(texture2D(sceneT, vUV + vec2(1.0, -1.0) * px).rgb);
   float sw = luma(texture2D(sceneT, vUV + vec2(-1.0, 1.0) * px).rgb), se = luma(texture2D(sceneT, vUV + vec2(1.0, 1.0) * px).rgb), l = luma(m);
   float lo = min(l, min(min(nw, ne), min(sw, se))), hi = max(l, max(max(nw, ne), max(sw, se)));
+  // (MEDIUM, HIGH: what's finer than its surroundings stands out a little more)
+  float sharp = ${GFX.sharpen ? `clamp((l - (nw + ne + sw + se) * 0.25) * ${GFX.sharpen.toFixed(2)}, -0.03, 0.03)` : "0.0"};
+  m += sharp;
   if (hi - lo < max(0.04, hi * 0.125)) return m;
   vec2 d = vec2(-((nw + ne) - (sw + se)), (nw + sw) - (ne + se));
   float r = 1.0 / (min(abs(d.x), abs(d.y)) + max((nw + ne + sw + se) * 0.03125, 0.0078));
@@ -133,7 +139,7 @@ vec3 fxaa() {
   vec3 a = 0.5 * (texture2D(sceneT, vUV - d / 6.0).rgb + texture2D(sceneT, vUV + d / 6.0).rgb);
   vec3 b = a * 0.5 + 0.25 * (texture2D(sceneT, vUV - d * 0.5).rgb + texture2D(sceneT, vUV + d * 0.5).rgb);
   float lb = luma(b);
-  return lb < lo || lb > hi ? a : b;
+  return (lb < lo || lb > hi ? a : b) + sharp;
 }
 // ACES, the reference curve as fitted by Stephen Hill
 vec3 aces(vec3 c) {
@@ -142,6 +148,7 @@ vec3 aces(vec3 c) {
   c = vec3(dot(c, vec3(1.60475, -0.53108, -0.07367)), dot(c, vec3(-0.10208, 1.10813, -0.00605)), dot(c, vec3(-0.00327, -0.07276, 1.07602)));
   return clamp(c, 0.0, 1.0);
 }
+${GRADING ? GRADE_GLSL : ""}
 void main() {
   vec3 c = fxaa();
   if (mixK.z == 0.0) { gl_FragColor = vec4(c, 1.0); return; }
@@ -159,6 +166,7 @@ void main() {
   float lc = luma(c);
   t = mix(t, min(c * (luma(t) / max(lc, 0.001)), vec3(1.0)), 0.75);
   c = mix(t, c, 0.95 * exp(-lc * lc * 14.0));
+${GRADING ? "  c = grade(c);" : ""}
   // (a grain too fine to see, so skies don't band)
   c += (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0;
   gl_FragColor = vec4(c, 1.0);
@@ -218,6 +226,7 @@ function build() {
     p.externalTextureSamplerBinding = false;
     return p;
   };
+  const GD = GRADING ? ["gdTone", "gdLow", "gdHigh"] : [];
   // (ratio: the size of what a pass reads; it writes at the next one's size)
   const c = {
     ao: pass("ao", "ao", ["lens", "look", "split"], ["depthT", "handsT"], 1, soft),
@@ -226,10 +235,10 @@ function build() {
     // LOW: the scene goes straight into the bright pass
     first: pass("first", "bright", ["step1"], ["sceneT"], 1, soft),
     // OFF, on a canvas that doesn't smooth: FXAA alone
-    plain: pass("plain", "final", ["px", "mixK"], ["sceneT", "aoT"], 1, soft),
+    plain: pass("plain", "final", ["px", "mixK", ...GD], ["sceneT", "aoT"], 1, soft),
     blurH: pass("blurH", "blur", ["step1"], null, 0.25, soft),
     blurV: pass("blurV", "blur", ["step1"], null, 0.25, soft),
-    final: pass("final", "final", ["px", "mixK"], ["sceneT", "aoT"], 0.25, soft),
+    final: pass("final", "final", ["px", "mixK", ...GD], ["sceneT", "aoT"], 0.25, soft),
   };
   const head = () => (quality === 2 ? c.ao : c.first);
   c.ao.onApply = (e) => {
@@ -260,6 +269,7 @@ function build() {
     e.setTextureFromPostProcess("aoT", ao ? c.bright : c.final);
     e.setFloat2("px", 1 / h.width, 1 / h.height);
     e.setFloat3("mixK", ao ? 1 : 0, 0.22, 0.97);
+    if (GRADING) bindGrade(e);
   };
   return c;
 }

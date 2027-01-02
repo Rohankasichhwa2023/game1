@@ -33,6 +33,7 @@
 //             a DefaultRenderingPipeline: bloom, colour grading, vignette.
 //   dragons   two black dragons wheeling over the peaks and fjords (dragon.js).
 //   horses    saddled horses by every village and market square, to ride (horse.js).
+import { GFX } from "./gfx.js";
 import { scene, camera, sun, hemi, glow, hex, V3, C3, clamp, canvasTex, radialTex, addSolidR, state } from "./engine.js";
 import { ISLE } from "./realm.js";
 import * as IG from "./isleGen.js";
@@ -555,7 +556,7 @@ function emis(name, col) {
 const CH = 800,
   NC = (2 * GE) / CH,
   STEPS = [8, 16, 32, 40], // (each must divide 800 (and 400, for the finest) into whole cells)
-  LOD_D = [650, 1700, 3700];
+  LOD_D = [650, 1700, 3700].map((d) => d * GFX.land);
 const chunks = [];
 function setupChunks() {
   for (let cj = 0; cj < NC; cj++)
@@ -1786,7 +1787,7 @@ function vegTemplates() {
     return m;
   };
   for (const m of [trunk(0.22, 0.05, [0.24, 0.17, 0.11]), cone(0.5, 0.44, 0.12, 7, [0.09, 0.19, 0.1]), cone(0.42, 0.34, 0.36, 7, [0.11, 0.22, 0.11]), cone(0.4, 0.22, 0.58, 6, [0.13, 0.25, 0.12])]) m.dispose();
-  layer.pineHi = near(pineTree("islePine", { seed: 9, height: 1, width: 0.46, trunk: 0.14, girth: 0.05, tiers: 5, sides: 6, under: false }, [0.24, 0.17, 0.11], [0.1, 0.21, 0.11], [0.125, 0.245, 0.125]));
+  layer.pineHi = near(pineTree("islePine", { seed: 9, height: 1, width: 0.46, trunk: 0.14, girth: 0.05, tiers: [5, 7, 9][GFX.trees], sides: [6, 10, 16][GFX.trees], under: GFX.trees > 1 }, [0.24, 0.17, 0.11], [0.1, 0.21, 0.11], [0.125, 0.245, 0.125]));
   layer.pineMid = flat([cone(0.88, 0.42, 0.12, 5, [0.1, 0.2, 0.1])]);
   layer.pineLo = flat([cone(0.9, 0.44, 0.1, 4, [0.09, 0.18, 0.09])]);
   const leaf = [0.3, 0.4, 0.13],
@@ -1794,7 +1795,7 @@ function vegTemplates() {
   {
     const was = [trunk(0.55, 0.035, [0.82, 0.8, 0.74], 5), blob(0.22, 0, 0.66, 0, leaf), blob(0.17, 0.09, 0.52, 0.05, leaf2), blob(0.16, -0.08, 0.5, -0.06, leaf)];
     for (const m of was) m.dispose();
-    layer.birchHi = near(leafyTree("isleBirch", { seed: 83, height: 0.92, width: 0.54, trunk: 0.24, girth: 0.036, forks: [3, 2], spread: 0.45, lift: 0.2, leaf: 0.13, tall: 1.5, droop: 0.45, sides: 5 }, [0.82, 0.8, 0.74], leaf, leaf2));
+    layer.birchHi = near(leafyTree("isleBirch", { seed: 83, height: 0.92, width: 0.54, trunk: 0.24, girth: 0.036, forks: [3, 2], spread: 0.45, lift: 0.2, leaf: 0.13, tall: 1.5, droop: 0.45, sides: [5, 7, 10][GFX.trees], sprays: [0, 7, 14][GFX.trees] }, [0.82, 0.8, 0.74], leaf, leaf2));
   }
   layer.birchMid = flat([blob(0.25, 0, 0.6, 0, leaf)]);
   {
@@ -2581,7 +2582,7 @@ export function isleAtmosphere(f, warmth, elev) {
   atmo.warm = w;
   scene.clearColor = new BABYLON.Color4(hor.r, hor.g, hor.b, 1);
   scene.fogColor = hor;
-  const vk = state.viewK ?? 1;
+  const vk = Math.min(1.15, state.viewK ?? 1);
   scene.fogStart = (220 + 380 * f) * vk * (1 - 0.6 * s);
   scene.fogEnd = (3800 + 2600 * f) * vk * (1 - 0.55 * s);
   // (the plain values: updateIsles closes them in while you're in the deep woods)

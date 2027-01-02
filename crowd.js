@@ -23,6 +23,7 @@ import {
 } from "./hero.js";
 import { NPCS, NPC_CLIPS, boneName, clipFor } from "./heroClips.js";
 import { LITE } from "./engine.js";
+import { GFX } from "./gfx.js";
 import { loadFists, fistsOn } from "./fistClips.js";
 
 // ---------------------------------------------------------------- settings
@@ -34,8 +35,9 @@ const LEVELS = [
   { max: 20, near: 35 },
   { max: 30, near: 45 },
 ];
-let level = 1;
-const ROWS = Math.max(...LEVELS.map((l) => l.max));
+if (GFX.crowd > 3) LEVELS.push({ max: 50, near: 60 }); // (HIGH)
+let level = GFX.crowd;
+export const ROWS = Math.max(...LEVELS.map((l) => l.max));
 // How far the elbows bend (rad) in each coded pose. (The simple figures' arms
 // are straight: the hand stays roughly where theirs would be.)
 const BEND = { surrender: 0.7, cower: 1.9, flee: 1.3, dodge: 0.8, annoyed: 1.2, wave: 0.9, watch: 1.3, chat: 1.3, down: 0.3 };

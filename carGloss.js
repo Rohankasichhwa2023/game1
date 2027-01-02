@@ -14,7 +14,7 @@
 //
 // The sun's own glint is the material's ordinary specular light: that way the
 // soft shadows (shadows.js) put it out in the shade, with the rest of the sun.
-import { scene, engine, sun, hemi, clamp } from "./engine.js";
+import { scene, engine, sun, hemi, skyLight, clamp } from "./engine.js";
 
 export const GLOSS = { PAINT: 1, GLASS: 2, METAL: 3, VERTEX: 4, LENS: 5 }; // (LENS: a tail lamp, close up only)
 // a kind as a vertex colour's alpha (1: not glossy)
@@ -121,7 +121,7 @@ function start() {
   ubo.create();
   scene.onBeforeRenderObservable.add(() => {
     // day: 0 night … 1 noon (main.js applyTimeOfDay: the sky's light is 0.3 … 0.78)
-    const day = clamp((hemi.intensity - 0.3) / 0.48, 0, 1), s = scene.clearColor, h = hemi.diffuse, sd = sun.diffuse;
+    const day = clamp((skyLight() - 0.3) / 0.48, 0, 1), s = scene.clearColor, h = hemi.diffuse, sd = sun.diffuse;
     const lum = 0.16 + 0.84 * day;
     // (deeper blue overhead, paler down at the horizon)
     ubo.updateFloat4("csZenith", s.r * 0.62, s.g * 0.72, s.b * 0.9, 0.3 * day);

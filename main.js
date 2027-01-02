@@ -9,6 +9,8 @@ import {
   scene,
   camera,
   hemi,
+  dayLight,
+  skyLight,
   sun,
   glow,
   SKY,
@@ -175,6 +177,10 @@ import { TERRAIN_BOX } from "./terrain.js";
 import { buildBridges, seaAt, deckAt, landSdf, onBridge } from "./water.js";
 import { buildUnderwater, updateUnderwater, underwaterNow, seabedH, waterDepth, wetAt, breathe, SURF_Y } from "./underwater.js";
 import { setUnderSky } from "./waterMat.js";
+import { RICH } from "./gfx.js";
+import { buildSky, showSky } from "./sky.js";
+import { skyLook } from "./surface.js";
+import { updateGrade, gradeState } from "./grade.js";
 import {
   initRings, rings, ringAt, boxingFrame, boxingDoorPrompt, boxingDoor, enterRing, leaveRing, boxingPrompt, boxingInteract,
   boxLive, boxKey, boxButtons, stepBoxing, updateBoxing, boxingAudio, boxingCrowd, boxTimeScale, boxPlayer, boxFist, boxCamera, boxMode, boxTest, pitTest,
@@ -234,6 +240,7 @@ import { spawnPlazaCrowd, updatePlazaCrowd, plazaScare, plazaBurn, plazaCrowdSta
 import { updateTimesSquare } from "./timesSquare.js";
 import { pushCircle as pushOffTrees } from "./isleObstacles.js";
 import * as sfx from "./sound.js";
+import { installPause, pause, paused, pausedRedraw } from "./pause.js";
 import { GUNS, GUN_ORDER, FOREGRIP, STOCK, MODELS as GUN_MODELS, HEADSHOT, buildHandGuns, buildViewGuns } from "./guns.js";
 import {
   kickRecoil,
@@ -576,56 +583,49 @@ const PARIS_START = (() => {
     ],
   };
 })();
-// You start on the grass of Saint-Clair's north shore, just east of the bridge
-// to Kathmandu, looking over the bay: the bridge and the hill town to the left,
-// Midtown's skyline to the right. The bikes stand on the grass to your right,
-// the cars at the kerb of the boulevard behind them (clear of that view).
+// Saint-Clair's north shore, just east of the bridge to Kathmandu, by the garage:
+// where you used to start, still a viewpoint on the map.
+const BAY_VIEW = { x: PARIS.x + 22, z: PARIS.z + 352 };
+// You start in the middle of Midtown: on the pavement of the roundabout's
+// island (clear of the traffic going round it), at its east side, looking west
+// past the column to Broadway's screens. The bikes stand along the kerb to your
+// left, the cars at the kerb of the street behind you.
 const START = (() => {
-  const x = PARIS.x + 22,
-    z = PARIS.z + 352,
-    yaw = 1.23; // about 70° east of north
-  const sn = Math.sin(yaw),
-    cs = Math.cos(yaw);
-  const bike = (key, ahead, right) => ({
-    key,
-    x: x + sn * ahead + cs * right,
-    z: z + cs * ahead - sn * right,
-    h: yaw + Math.PI / 2, // side by side, facing the road
+  const c = landmarks.roundabout,
+    walk = c.r + 3.2, // (the pavement: from c.r + 1 out to the kerb at c.r + 5)
+    a0 = -0.09; // where you stand, round the circle from due east
+  const parked = ["superbike", "bike", "cruiser", "scooter", "dirtbike"].map((key, i) => {
+    const a = a0 - 0.2 - i * 0.1,
+      r = c.r + 3.7;
+    // side by side, facing the road
+    return { key, x: c.x + Math.cos(a) * r, z: c.z + Math.sin(a) * r, h: Math.PI / 2 - a - 0.35 };
   });
-  const parked = [
-    bike("superbike", 1.2, 5),
-    bike("bike", 3.4, 5.6),
-    bike("cruiser", 6.0, 6.2),
-    bike("scooter", 8.6, 6.8),
-    bike("dirtbike", 10.8, 7.3),
-  ];
-  // the nearest bit of the outer boulevard, and its kerb on our side
+  // the street that leaves the roundabout to the east
   let road = null;
   for (const e of edges) {
-    if (e.kind !== "outer") continue;
-    for (let s = 0; s <= e.len; s += 1) {
-      const q = pathAt(e, s, {}),
-        d = Math.hypot(q.x - (x + 4), q.z - (z - 18));
-      if (!road || d < road.d) road = { e, s, d };
+    if (e.district !== "city" || e.kind !== "street") continue;
+    for (const n of [e.a, e.b]) {
+      const d = Math.hypot(n.x - (c.x + c.r + 11), n.z - c.z);
+      if (!road || d < road.d) road = { e, d, out: n === e.a };
     }
   }
   if (road)
     for (const [key, along] of [
-      ["supercar", 4],
-      ["suv", -4],
+      ["supercar", 20],
+      ["suv", 27],
     ]) {
-      const { e } = road,
-        q = pathAt(e, clamp(road.s + along, 0, e.len), {});
-      const side = q.tz * (x - q.x) - q.tx * (z - q.z) >= 0 ? 1 : -1,
+      const { e, out } = road,
+        q = pathAt(e, out ? along : e.len - along, {});
+      const side = out ? 1 : -1, // (on the right, pointing away from the roundabout)
         kerb = (e.w / 2 - 1.15) * side;
       parked.push({
         key,
         x: q.x + q.tz * kerb,
         z: q.z - q.tx * kerb,
-        h: Math.atan2(q.tx * side, q.tz * side), // the way that side's traffic goes
+        h: Math.atan2(q.tx * side, q.tz * side),
       });
     }
-  return { x, z, yaw, parked };
+  return { x: c.x + Math.cos(a0) * walk, z: c.z + Math.sin(a0) * walk, yaw: -1.658, parked };
 })();
 await loadStep(20, "Paving the roads");
 beginStatic(); // static props are batched into thin instances (see engine.js)
@@ -663,7 +663,7 @@ buildAirport();
 mapBuildings.push(...airportMap);
 const MOORINGS = buildDocks([
   { x: KTM.x0 - 45, z: 830 }, // Kathmandu's west shore
-  { x: PARIS.x, z: PARIS.z + 368 }, // Saint-Clair's north shore (nearest the start)
+  { x: PARIS.x, z: PARIS.z + 368 }, // Saint-Clair's north shore
   { x: -150, z: 470 }, // Midtown's north-west corner
 ]);
 await loadStep(80, "Putting it all together");
@@ -1393,11 +1393,13 @@ for (let i = 0; i < 16; i++) {
     sp: rr(0.6, 1.4),
   });
 }
+// (MEDIUM, HIGH: a real sky with clouds of its own, in place of the disc and the puffs)
+const cloudSky = buildSky();
 let cloudDrift = 0;
 function updateSky(dt) {
   cloudDrift += dt * 0.0035; // a slow drift round the sky
   for (const c of clouds) {
-    if (c.m.isEnabled() === !!realm) c.m.setEnabled(!realm); // (the range and the isles have their own clouds)
+    if (c.m.isEnabled() !== (!realm && !cloudSky)) c.m.setEnabled(!realm && !cloudSky); // (the range and the isles have their own clouds)
     const a = c.a + cloudDrift * c.sp;
     c.m.position.set(Math.cos(a) * c.d, c.y, Math.sin(a) * c.d);
   }
@@ -1410,7 +1412,7 @@ function tintSky(f, warmth, elev) {
   sunDisc.position.set(-d.x * 1050 * far, -d.y * 1050 * far, -d.z * 1050 * far);
   sunDisc.scaling.setAll(far);
   const sv = smooth(-0.04, 0.12, elev);
-  sunDisc.setEnabled(sv > 0.01);
+  sunDisc.setEnabled(sv > 0.01 && !(cloudSky && !realm));
   sunDiscMat.alpha = sv;
   sunTex.level = 1;
   sunDiscMat.emissiveColor = lerpC(
@@ -1471,6 +1473,9 @@ const DAY_LENGTH = 720; // 12 real minutes per game day
 let tod = 9.5; // start mid-morning
 const SUNSET = hex("#f4925a"),
   DUSK_LIGHT = hex("#ffbe8a");
+// (MEDIUM, HIGH) the haze at the horizon, the sky overhead, and the light's tints
+const HAZE = hex("#b9cedf"), DAY_TOP = hex("#2f67ad"), DUSK_TOP = hex("#4d6391"), NIGHT_TOP = hex("#05080f"),
+  SKY_TINT = hex("#e2eeff"), BOUNCE = hex("#f2ebe0"), SUN_TINT = hex("#fff3e0");
 const NIGHT_HEMI = hex("#8fa3d6"),
   NIGHT_GROUND = hex("#1c2233"),
   DAY_GROUND = new C3(0.5, 0.5, 0.53);
@@ -1506,7 +1511,9 @@ function applyTimeOfDay() {
   state.night = f < 0.45;
 
   let sky = lerpC(NIGHT_SKY, SKY, f);
-  sky = lerpC(sky, SUNSET, warmth * 0.75 * (0.35 + 0.65 * f));
+  const rich = RICH && !realm && !!cloudSky; // (MEDIUM, HIGH: a real sky: sky.js)
+  if (rich) sky = lerpC(sky, HAZE, 0.5 * f);
+  sky = lerpC(sky, SUNSET, warmth * (rich ? 0.55 : 0.75) * (0.35 + 0.65 * f));
   scene.clearColor = new BABYLON.Color4(sky.r, sky.g, sky.b, 1);
   scene.fogColor = sky;
   setUnderSky(sky); // (what shows through the surface from under the water)
@@ -1529,6 +1536,22 @@ function applyTimeOfDay() {
   sun.direction = new V3(-sx, -sy, -0.35).normalize();
   sun.intensity = 0.5 * smooth(0, 0.25, elev) + 0.06;
   sun.diffuse = lerpC(new C3(1, 1, 1), DUSK_LIGHT, Math.max(0, warmth));
+  skyLook.day = f;
+  skyLook.sunset = warmth;
+  skyLook.top = rich ? lerpC(lerpC(NIGHT_TOP, DAY_TOP, f), DUSK_TOP, warmth * 0.6 * f) : null;
+  dayLight.as = hemi.intensity;
+  if (rich) {
+    // the sun gives more of the light and the sky less (and bluer): shaded
+    // sides and shadows are properly darker than what's in the sun
+    hemi.intensity -= 0.13 * f;
+    sun.intensity += 0.34 * smooth(0, 0.25, elev);
+    hemi.diffuse = hemi.diffuse.multiply(lerpC(C3.White(), SKY_TINT, f));
+    hemi.groundColor = hemi.groundColor.multiply(lerpC(C3.White(), BOUNCE, f));
+    sun.diffuse = sun.diffuse.multiply(SUN_TINT);
+  }
+  dayLight.set = hemi.intensity;
+  showSky(rich);
+  if (RICH) scene.fogDensity = rich ? 1 : 0.1; // (gfx.js)
 
   for (const fm of flatMats) {
     const k = fm.k + (1 - fm.k) * f;
@@ -1647,7 +1670,11 @@ window.addEventListener("keydown", (e) => {
     }
     return;
   }
-  if (e.code === "Escape") controlsEl.classList.remove("show");
+  if (e.code === "Escape" && !e.repeat) {
+    // (what's open closes first: the controls, the map, a conversation)
+    if (controlsEl.classList.contains("show")) controlsEl.classList.remove("show");
+    else if (!bigMapOpen && !inConversation()) return pause();
+  }
   // F3: frame-rate / performance overlay
   if (e.code === "F3") {
     e.preventDefault();
@@ -1727,7 +1754,7 @@ window.addEventListener("keyup", (e) => {
   keys[e.code] = false;
   if (e.code === "KeyR") meleeBlock(!!(fistRight && handToHand()));
 });
-window.addEventListener("blur", () => {
+function letGoKeys() {
   for (const k in keys) keys[k] = false;
   fistRight = false;
   meleeBlock(false);
@@ -1735,7 +1762,8 @@ window.addEventListener("blur", () => {
   aiming = false;
   webHeld = false;
   zipHeld = false;
-});
+}
+window.addEventListener("blur", letGoKeys);
 
 let yaw = 0,
   pitch = 0.12,
@@ -4928,7 +4956,7 @@ function updateUnderwaterView(dt) {
   const c = camera.position;
   const city = !home && !realm;
   const on = city && c.y < SURF_Y && (diving || wetAt(c.x, c.z)); // (diving by the shore, the camera may be back under the land's edge)
-  const light = clamp((hemi.intensity - 0.3) / 0.48, 0, 1);
+  const light = clamp((skyLight() - 0.3) / 0.48, 0, 1);
   _toSun.copyFrom(sun.direction).scaleInPlace(-1).normalize();
   updateUnderwater(dt, camera, on, light, _toSun);
   if (uwWas && !on && !realm && !home) applyTimeOfDay();
@@ -8273,11 +8301,11 @@ function updateViewModel(dt) {
     poseVmArm(a);
   }
 }
-function toggleFirstPerson() {
+function toggleFirstPerson(quiet = false) {
   if (vehicle && vehicle.kind === "bike") {
     // (just for this ride: the next bike starts from the seat again)
     bikeSeat = !bikeSeat;
-    viewToast(bikeSeat);
+    if (!quiet) viewToast(bikeSeat);
     return;
   }
   firstPerson = !firstPerson;
@@ -8286,7 +8314,19 @@ function toggleFirstPerson() {
   } catch (e) {}
   fpLastYaw = yaw;
   fpLastPitch = pitch;
-  viewToast(firstPerson);
+  if (!quiet) viewToast(firstPerson);
+}
+// The pause menu's choice (pause.js): on a bike it's for this ride, as V is.
+const viewIsFirst = () => (vehicle && vehicle.kind === "bike" ? bikeSeat : firstPerson);
+function setView(fp) {
+  if (viewIsFirst() === fp) return;
+  toggleFirstPerson(true);
+  // (seen behind the menu straight away: the camera moved there, nothing else)
+  if (homeBusy || boxLive()) return;
+  setRideView(fpRide() ? vehicle : null);
+  updateCamera(1);
+  updateViewModel(0.016);
+  if (cockpitOn && vehicle) cockpitOn.update(vehicle, 0.016);
 }
 function viewToast(fp) {
   toast(
@@ -10288,7 +10328,8 @@ const MAP_PLACES = [
   ["wheel", "wheel", landmarks.wheel, "Big wheel", "London"],
   ["broadway", "flag", landmarks.times, "Broadway plaza", "Midtown"],
   ["plaza", "flag", landmarks.parisPlaza, "Saint-Clair plaza", "Saint-Clair"],
-  ["start", "flag", START, "Bay viewpoint", "Where you start"],
+  ["start", "flag", START, "Midtown roundabout", "Where you start"],
+  ["bay", "flag", BAY_VIEW, "Bay viewpoint", "Saint-Clair's north shore, by the garage"],
 ]
   .filter((p) => p[2])
   .map(([key, icon, at, name, desc]) => ({
@@ -10430,6 +10471,7 @@ window.__city = {
   shadowState,
   cycleShadows,
   cyclePost,
+  grade: gradeState,
   postState,
   // (for tests: the guns)
   pickGun,
@@ -10497,7 +10539,7 @@ window.__city = {
     return pitch;
   },
 };
-yaw = START.yaw; // look out over the bay
+yaw = START.yaw; // (facing the column and Broadway)
 {
   const q = new URLSearchParams(location.search);
   const bi = q.get("b");
@@ -10536,6 +10578,12 @@ yaw = START.yaw; // look out over the bay
   facing = yaw;
   if (q.get("night")) tod = 22;
   if (q.get("time") !== null) tod = +q.get("time");
+  // back from changing the graphics (F7): where you were, at the same hour
+  const back = window.__gfxBack;
+  if (back && back.world === "city") {
+    tod = back.tod;
+    goBack(back);
+  }
   applyTimeOfDay();
   const ride = q.get("ride");
   if (ride === "car" || ride === "bike") {
@@ -10550,6 +10598,33 @@ camera.position.set(
   pos.y + 2.5,
   pos.z - Math.cos(yaw) * 6,
 );
+
+// Changing the graphics (F7, loading.js) loads the page again: what it needs to
+// put you back. Indoors, it's the spot outside the door; in a vehicle, the
+// nearest street (the car itself is back where it's kept).
+const outAt = new V3().copyFrom(pos); // (where you last stood outdoors: kept by the loop)
+window.__gfxPlace = () => ({
+  world: realm || "city", x: outAt.x, y: outAt.y, z: outAt.z, yaw, tod, ride: !!vehicle,
+});
+function goBack(b) {
+  if (![b.x, b.y, b.z, b.yaw].every(Number.isFinite)) return;
+  let { x, y, z } = b;
+  if (b.ride && b.world === "city") {
+    let best = null, bd = Infinity;
+    for (const n of nodes) {
+      const d = Math.hypot(n.x - x, n.z - z);
+      if (d < bd) [best, bd] = [n, d];
+    }
+    if (!best) return;
+    ({ x, z } = best);
+    y = terrainH(x, z);
+  } else if (b.ride) {
+    y = terrainH(x, z);
+    if (y < 0.5) return; // (out at sea: the village, then)
+  }
+  pos.set(x, Math.max(y, terrainH(x, z)) + 0.05, z);
+  yaw = facing = b.yaw;
+}
 
 // ---------------------------------------------------------------- homes
 // Fade to black, build (or tear down) the interior, swap which layer the
@@ -10939,7 +11014,7 @@ function setRealm(to) {
   mapImg = to ? himMap.canvas : baked;
   // out there it's huge: see further (and the near plane a touch further
   // out, for depth precision over those distances)
-  camera.maxZ = to ? 9000 : 3200;
+  camera.maxZ = to ? 9000 : RICH ? 6500 : 3200;
   return at;
 }
 // Every jump between worlds goes through here: fade to black, the loading
@@ -11479,10 +11554,15 @@ const loadT3 = performance.now();
   }
   if (at) {
     pos.set(at.x, terrainH(at.x, at.z) + 0.05, at.z);
+    yaw = facing = at.yaw;
+    if (window.__gfxBack?.world === w) {
+      tod = window.__gfxBack.tod;
+      goBack(window.__gfxBack); // (the graphics were changed: back where you were)
+      startToast = null;
+    }
     lastPos.copyFrom(pos);
     vy = 0;
     onGround = true;
-    yaw = facing = at.yaw;
     pitch = 0.1;
     camera.minZ = 0.2;
     camera.position.set(pos.x - Math.sin(yaw) * 5, pos.y + 2.5, pos.z - Math.cos(yaw) * 5);
@@ -11520,7 +11600,26 @@ function frameDt() {
 installGrass({ scene, camera, sun, hemi, flatMats, player: pos, landH, landSdf, query, circleHit, isleGrass, isleLight, LITE });
 // (material updates were held through the build, engine.js: flag them all now, before the first frame)
 releaseMaterials();
+installPause({
+  canvas,
+  ready: () => !document.getElementById("loading") && !homeBusy && !bigMapOpen,
+  stop() {
+    letGoKeys();
+    mouseLeft = fistLeft = false;
+    sfx.hold(true);
+  },
+  go: () => sfx.hold(false),
+  firstPerson: viewIsFirst,
+  setView,
+});
 engine.runRenderLoop(() => {
+  if (paused()) {
+    // (nothing's drawn either: the last frame stays on the screen)
+    rafPrev = rafNow;
+    if (pausedRedraw()) drawWorld();
+    perfEnd(true);
+    return;
+  }
   perfBegin();
   const rdt = frameDt();
   const dt = rdt * missionTimeScale() * meleeTimeScale(rdt) * boxTimeScale(rdt);
@@ -11602,6 +11701,7 @@ engine.runRenderLoop(() => {
     if (!vehicle && !homeBusy && !diving) startZip();
   }
 
+  if (!home && !homeBusy) outAt.copyFrom(pos);
   // up the pass north of Swayambhu → the Himalayas; down the trail from base camp → home
   if (
     !homeBusy &&
@@ -11783,12 +11883,22 @@ engine.runRenderLoop(() => {
     refreshBigMap();
   } // (you and others may be moving)
   // the map covers everything: no need to draw the world behind it (so it's smooth to use)
-  if (bigMapOpen) {
-    /* nothing to see */
-  } else if (home) home.academy ? academy.render(renderIndoors) : home.sewer ? scene.render() : renderIndoors();
-  else scene.render();
+  updateGrade(dt, { place: gradePlace(), day: skyLook.day, sunset: skyLook.sunset });
+  if (!bigMapOpen) drawWorld();
   perfEnd(homeBusy);
 });
+// (whose look the picture has: grade.js)
+function gradePlace() {
+  if (home) return home.academy ? "academy" : home.sewer ? "sewer" : home.club ? "club" : home.boxing ? (ringAt().dark ? "cellar" : "ring") : "home";
+  if (diving) return "deep";
+  if (realm) return realm === "isle" && isleStorm() > 0.4 ? "storm" : realm;
+  const d = districtAt(pos.x, pos.z);
+  return d === "swayambhu" ? "kathmandu" : d === "river" ? "london" : d;
+}
+function drawWorld() {
+  if (home) home.academy ? academy.render(renderIndoors) : home.sewer ? scene.render() : renderIndoors();
+  else scene.render();
+}
 
 // Interiors are drawn near (0, 0) (see RENDER_SHIFT in interiors.js) to keep
 // GPU float precision: shift everything visible indoors into that frame for

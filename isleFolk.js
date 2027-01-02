@@ -27,7 +27,8 @@
 import { scene, C3 } from "./engine.js";
 import { ISLE } from "./realm.js";
 import { isleGround } from "./isleGen.js";
-import { buildKind } from "./crowd.js";
+import { buildKind, ROWS } from "./crowd.js";
+import { GFX } from "./gfx.js";
 import { importGlb } from "./hero.js";
 
 // the models: which file, and whether it's a woman (villagers keep to their own)
@@ -40,7 +41,7 @@ const MODELS = [
 ];
 // how many wear a model at once, and within how many metres (each costs a
 // little CPU every frame: in a test, 23 of them doubled the market's frame time)
-const DRESS = { max: 14, near: 35 };
+const DRESS = { max: Math.min(ROWS, Math.round(14 * GFX.isleFolk)), near: 35 * GFX.isleFolk }; // (more on MEDIUM and HIGH)
 
 const MB = BABYLON.MeshBuilder;
 let seed = 3307;

@@ -24,6 +24,7 @@
 //             from its pole, mani stones, a campfire, a sign, the gate home.
 //   world     the gateway itself (Swayambhu's north shore), and a far skyline
 //             of snow peaks behind the hill, seen from all over town.
+import { GFX, RICH } from "./gfx.js";
 import { scene, glow, hex, V3, C3, clamp, litMat, canvasTex, radialTex, addSolidR, colorTemplate, landH, hemi, SWAY, query, circleHit, state } from "./engine.js";
 import { seaAt } from "./water.js";
 import { WORLD, asphaltDist, roadDist } from "./roads.js";
@@ -907,6 +908,7 @@ export function buildHimalayaGateway() {
   passMat.diffuseTexture = detailTex();
   passMat.specularColor = new C3(0.05, 0.05, 0.05);
   passMat.zOffset = -3;
+  if (RICH) m.applyFog = false; // (always drawn: it shows through the haze from all over the city)
   m.material = makeMountainMat("himPassRockM", { high: false, origin: [NPASS.x, NPASS.z0], fallback: passMat });
   m.isPickable = false;
   m.freezeWorldMatrix();
@@ -1213,6 +1215,8 @@ export function buildHimalayaBackdrop() {
       b *= shade * (0.98 + 0.1 * cool) + 0.02;
       // aerial haze: further rows paler and bluer
       const hz = 0.18 + 0.3 * ((d - D0) / (D1 - D0));
+      // (MEDIUM, HIGH: deeper shade in the gullies, under the real sky)
+      if (RICH) { r = Math.pow(r, 1.9) * 1.02; g = Math.pow(g, 1.8) * 1.02; b = Math.pow(b, 1.6) * 1.02; }
       col.push(r + (0.7 - r) * hz, g + (0.78 - g) * hz, b + (0.9 - b) * hz, 1);
     }
   }
@@ -2104,7 +2108,7 @@ export function himAtmosphere(f, warmth) {
   haze = L([haze.r, haze.g, haze.b], [0.98, 0.7, 0.58], w * 0.6);
   scene.clearColor = new BABYLON.Color4(sky.r, sky.g, sky.b, 1);
   scene.fogColor = haze;
-  const vk = state.viewK ?? 1; // (perf.js may pull the view in to hold the frame rate)
+  const vk = Math.min(1.15, state.viewK ?? 1); // (perf.js may pull the view in to hold the frame rate)
   scene.fogStart = (600 + 600 * f) * vk;
   scene.fogEnd = (4800 + 2800 * f) * vk;
   hemi.groundColor = L([0.1, 0.11, 0.16], [0.72, 0.76, 0.84], f);     // light thrown back up off the snow

@@ -32,6 +32,7 @@ import {
 } from "./engine.js";
 import { gloss, glossAlpha, GLOSS } from "./carGloss.js";
 import { carBody } from "./carBody.js";
+import { GFX, coarse } from "./gfx.js";
 import { nightjarParts, wraithParts } from "./garageCars.js";
 import { riverDist, RW } from "./london.js";
 import { ISLE, REALM, MIST } from "./realm.js";
@@ -476,9 +477,10 @@ const burntCache = {};
 //   < LOD_MID   level 1: no spokes / handles / small trim, fewer segments
 //   < LOD_FAR   level 2: body shells, glass, lights and plain wheels only
 //   beyond      not drawn (the fog hides them anyway)
-const LOD_NEAR = 25,
-  LOD_MID = 80,
-  LOD_FAR = 230;
+// (further off on MEDIUM and HIGH: gfx.js)
+const LOD_NEAR = GFX.vehNear,
+  LOD_MID = GFX.vehMid,
+  LOD_FAR = GFX.vehFar;
 let LO = 0; // detail level being built (0 = full)
 
 // Cross-section of a lofted panel at station z: flat bottom with small
@@ -867,7 +869,8 @@ function build(name, M, partsFn, glowIt, lo = 0) {
       add(f, mat);
     },
   };
-  partsFn(P);
+  if (lo) coarse(() => partsFn(P));
+  else partsFn(P);
   LO = 0;
   // The far levels (25 m on) bake each part's colour into its vertices: two
   // materials, lit and lamps, instead of 7–11. Each material is a draw call

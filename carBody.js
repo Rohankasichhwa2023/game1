@@ -9,6 +9,7 @@
 //   cabin  the glass: sides leaning in, a curved windscreen bowed forward
 // Everything that lies on them — roof, pillars, door gaps, stripes — is a patch
 // of the same surface a few mm further out, so it follows every curve.
+import { GFX } from "./gfx.js";
 const V3 = BABYLON.Vector3;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const mix = (a, b, t) => a + (b - a) * t;
@@ -123,8 +124,11 @@ export function carBody(o, P, lo) {
   const patch = (mat, f, us, zs, off = 0) => P.skin(mat, zs.map((z) => us.map((u) => f(u, z, off))));
   const sorted = (a, gap = 0.001) => a.sort((p, q) => p - q).filter((z, i, l) => !i || z - l[i - 1] > gap);
   const N = [0, 1, 2][lo];
-  const end = [[0, 0.3, 0.52, 0.7, 0.84, 0.94, 1], [0, 0.5, 0.8, 1], [0, 0.6, 1]][N];
-  const arch = [9, 5, 3][N];
+  // (HIGH: a full-detail car has twice the points each way, halfway between these)
+  const twice = !lo && GFX.tess >= 2 ? 2 : 1;
+  const fine = (a) => (twice === 1 ? a : a.flatMap((v, i) => (i ? [(a[i - 1] + v) / 2, v] : [v])));
+  const end = fine([[0, 0.3, 0.52, 0.7, 0.84, 0.94, 1], [0, 0.5, 0.8, 1], [0, 0.6, 1]][N]);
+  const arch = [9 * twice, 5, 3][N];
   let shell;
   {
     const zs = [];
@@ -134,24 +138,24 @@ export function carBody(o, P, lo) {
       for (let i = 0; i <= arch; i++) zs.push(w.z - Math.cos((i / arch) * Math.PI) * w.R * 0.999);
       if (!lo) zs.push(w.z - w.R - 0.015, w.z + w.R + 0.015);
     }
-    zs.push(...span(o.zr, o.zf, [8, 3, 2][N]).filter((z) => wheels.every((w) => Math.abs(z - w.z) > w.R + 0.03)));
-    const us = [
+    zs.push(...span(o.zr, o.zf, [8 * twice, 3, 2][N]).filter((z) => wheels.every((w) => Math.abs(z - w.z) > w.R + 0.03)));
+    const us = fine([
       [0, 0.12, 0.35, 0.65, 1, 1.25, 1.5, 1.75, 2, 2.35, 2.7],
       [0, 0.4, 1, 1.5, 2, 2.6],
       [0, 0.4, 1, 2],
-    ][N];
+    ][N]);
     const all = [...us, 3, ...us.map((u) => 6 - u).reverse()];
     // (the nose and tail faces are closed by a crowned end, not a flat plate)
     shell = sorted(zs, lo ? 0.05 : 0.012).map((z) => all.map((u) => lower(u, z)));
     P.skin("body", shell, true, DOME);
   }
   const glassZ = () => {
-    const n = [7, 3, 2][N];
-    return sorted([...span(o.rearBase, o.roofR, n), ...span(o.roofR, o.roofF, [4, 1, 1][N]), ...span(o.roofF, o.wsBase, n)]);
+    const n = [7 * twice, 3, 2][N];
+    return sorted([...span(o.rearBase, o.roofR, n), ...span(o.roofR, o.roofF, [4 * twice, 1, 1][N]), ...span(o.roofF, o.wsBase, n)]);
   };
   const gz = glassZ(), between = (a, b) => sorted([a, ...gz.filter((z) => z > a && z < b), b]);
-  const top = [[2, 2.35, 2.7, 3, 3.3, 3.65, 4], [2, 3, 4], [2, 3, 4]][N];
-  const edge = [[0, 0.35, 0.7, 1, 1.25, 1.5, 1.75], [0, 0.5, 1, 1.5], [0, 1]][N];
+  const top = fine([[2, 2.35, 2.7, 3, 3.3, 3.65, 4], [2, 3, 4], [2, 3, 4]][N]);
+  const edge = fine([[0, 0.35, 0.7, 1, 1.25, 1.5, 1.75], [0, 0.5, 1, 1.5], [0, 1]][N]);
   const other = edge.map((u) => 6 - u).reverse();
   patch("glass", cabin, [...edge, ...top, ...other], gz);
   const skinOff = lo ? 0.015 : 0.011;
@@ -159,15 +163,15 @@ export function carBody(o, P, lo) {
     patch(mat, cabin, us, zs, off);
     patch(mat, cabin, us.map((u) => 6 - u).reverse(), zs, off);
   };
-  const over = [[0.84, 1, 1.25, 1.5, 1.75], [0.84, 1, 1.5], [0.84, 1.3]][N];
+  const over = fine([[0.84, 1, 1.25, 1.5, 1.75], [0.84, 1, 1.5], [0.84, 1.3]][N]);
   // the roof, down to the tops of the side windows
   const rf = o.roofF + 0.02, rb = o.roofR - 0.02;
   patch("body", cabin, [...over, ...top, ...over.map((u) => 6 - u).reverse()], between(rb, rf), skinOff);
   // the pillars beside the windscreen, and the quarters behind the doors
   const pm = o.pillar ?? "body";
-  both(pm, [[0.86, 1, 1.25, 1.5, 1.72], [0.86, 1.3, 1.72], [0.86, 1.72]][N], between(o.roofF - 0.01, o.wsBase - 0.03));
+  both(pm, fine([[0.86, 1, 1.25, 1.5, 1.72], [0.86, 1.3, 1.72], [0.86, 1.72]][N]), between(o.roofF - 0.01, o.wsBase - 0.03));
   const cz = o.roofR + (o.cW ?? 0.16) - 0.08;
-  if (o.cargo == null) both(pm, [[0, 0.5, 1, 1.25, 1.5, 1.78], [0, 1, 1.4, 1.78], [0, 1, 1.78]][N], between(o.rearBase + 0.02, cz));
+  if (o.cargo == null) both(pm, fine([[0, 0.5, 1, 1.25, 1.5, 1.78], [0, 1, 1.4, 1.78], [0, 1, 1.78]][N]), between(o.rearBase + 0.02, cz));
   // a panel van: no windows behind the cab
   else patch("body", cabin, [...edge, ...top, ...other], between(o.rearBase, o.cargo), skinOff);
   if (o.bPillar != null && lo < 2) both("dark", [0, 0.5, 0.92], [o.bPillar - 0.045, o.bPillar + 0.045], 0.007);

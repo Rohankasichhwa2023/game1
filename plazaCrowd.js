@@ -23,7 +23,8 @@
 //   * Nothing here uses the shared seeded rand(), so the city stays the same.
 import { scene, engine, terrainH, query, circleHit, state as world } from "./engine.js";
 import { asphaltDist, roadDist } from "./roads.js";
-import { folkReady, folkPut, folkAt, packLook, FOLK_KINDS, FOLK_NEAR } from "./folk.js";
+import { folkReady, folkPut, folkAt, packLook, FOLK_KINDS, FOLK_NEAR, folkTier } from "./folk.js";
+import { LEVEL } from "./gfx.js";
 
 const MAX = 900; // people at full quality
 const MIN = 220; // never fewer than this
@@ -276,7 +277,7 @@ function draw(camera) {
     }
     const s = SC[i], c = Math.cos(H[i]) * s, sn = Math.sin(H[i]) * s, sw = SW[i];
     // (one with a phone holds it up at the screens)
-    const o = folkPut(i % FOLK_KINDS, d2 < nr2, LOOK, i * 4, light, sw, -sw, 0, 0, -sw * 0.8, -0.06, ST[i] === PHOTO ? -1.45 : sw * 0.8, 0.06), m = folkAt.m;
+    const o = folkPut(i % FOLK_KINDS, folkTier(d2, nr2), LOOK, i * 4, light, sw, -sw, 0, 0, -sw * 0.8, -0.06, ST[i] === PHOTO ? -1.45 : sw * 0.8, 0.06), m = folkAt.m;
     m[o] = c; m[o + 1] = 0; m[o + 2] = -sn; m[o + 3] = 0;
     m[o + 4] = 0; m[o + 5] = s; m[o + 6] = 0; m[o + 7] = 0;
     m[o + 8] = sn; m[o + 9] = 0; m[o + 10] = c; m[o + 11] = 0;
@@ -302,7 +303,7 @@ export function updatePlazaCrowd(dt, ctx) {
   adaptT -= dt;
   if (adaptT <= 0) {
     adaptT = 1.5;
-    if (fpsAvg < 40 && nActive > MIN) setCount(Math.max(MIN, Math.floor(nActive * 0.85)));
+    if (fpsAvg < 40 && nActive > MIN && LEVEL !== "high") setCount(Math.max(MIN, Math.floor(nActive * 0.85)));
     else if (fpsAvg > 56 && nActive < N) setCount(Math.min(N, Math.ceil(nActive * 1.1) + 5));
   }
 

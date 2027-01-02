@@ -834,6 +834,9 @@ const sph = (d, x, y, z, sx = 1, sy = 1, sz = 1, slice = 1) => { const m = MB.Cr
 
 function dressUp(c) {
   const p = c.p, d = c.def;
+  // (MEDIUM, HIGH: they've proper bodies (people.js storyLook), a little
+  // different in shape from the simple ones these things were made to fit)
+  const on = (parent, x, y, z) => { if (!p.folk) return parent; const n = new BABYLON.TransformNode("chrFit", scene); n.parent = parent; n.position.set(x, y, z); return n; };
   if (d.hat) {
     const [t, col] = d.hat;
     const parts = {
@@ -844,13 +847,13 @@ function dressUp(c) {
       sunhat: [[cyl(0.46, 0.46, 0.02, 0, 0.21, 0, 0, 0, 20), col], [cyl(0.22, 0.25, 0.13, 0, 0.27, 0), col], [cyl(0.255, 0.255, 0.03, 0, 0.23, 0), "#e8d7a0"]],
       paper: [[box(0.27, 0.09, 0.2, 0, 0.27, 0), col]],
     }[t];
-    if (parts) mergeTo(parts, p.headPivot, "chrHat");
+    if (parts) mergeTo(parts, on(p.headPivot, 0, 0.045, 0.022), "chrHat");
   }
-  if (d.glasses) mergeTo([[box(0.19, 0.035, 0.02, 0, 0.13, 0.115), "#151515"]], p.headPivot, "chrGlasses");
-  if (d.apron) mergeTo([[box(0.36, 0.62, 0.03, 0, 1.0, 0.15), d.apron]], p.root, "chrApron");
-  if (d.backpack) mergeTo([[box(0.34, 0.42, 0.18, 0, 1.25, -0.22), d.backpack]], p.root, "chrPack");
+  if (d.glasses) mergeTo([[box(0.19, 0.035, 0.02, 0, 0.13, 0.115), "#151515"]], on(p.headPivot, 0, 0.035, 0.035), "chrGlasses");
+  if (d.apron) mergeTo([[box(0.36, 0.62, 0.03, 0, 1.0, 0.15), d.apron]], on(p.root, 0, 0, -0.045), "chrApron");
+  if (d.backpack) mergeTo([[box(0.34, 0.42, 0.18, 0, 1.25, -0.22), d.backpack]], on(p.root, 0, 0, -0.04), "chrPack");
   // held items, switched on by pose
-  const hand = p.arms[1];
+  const hand = on(p.arms[1], 0, 0.07, 0.04);
   const H = (parts, parent = hand) => { const m = mergeTo(parts, parent, "chrItem"); m.setEnabled(false); return m; };
   c.items = {
     cup: H([[cyl(0.085, 0.07, 0.12, 0, -0.66, 0.05), "#f4f1ea"], [cyl(0.088, 0.088, 0.03, 0, -0.62, 0.05), "#6b4a2a"]]),

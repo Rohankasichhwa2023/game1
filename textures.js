@@ -3,6 +3,7 @@
 // interior variant with the same window layout), roofs, ground and paving.
 import { scene, rand, rr, pick, canvasTex, makeAcc, C3 } from "./engine.js";
 import { dress, surfaceOn } from "./surface.js";
+import { ROOMS } from "./rooms.js";
 
 export const facadeList = [];
 const LIT = ["#ffd27a", "#ffe3a3", "#f6c66a", "#fff0c8", "#ffcf8a"];
@@ -81,14 +82,28 @@ function paintThemedNight(name, style) {
 // Window glass colour for a draw mode.
 function glass(mode, dayList, litP = 0.34) {
   if (mode === "night" && nightCell) return nightCell();
-  if (mode === "day") return pick(dayList);
+  if (mode === "day") { paneNext = true; return pick(dayList); }
   if (mode === "night") return rand() < litP ? pick(LIT) : "#060a10";
   if (mode === "inner") return pick(SKYC);
   return pick(NAVY);
 }
 const trim = (mode, t) => (mode === "night" ? "#000" : mode === "day" ? t : "#f4f2ee");
 const bg = (mode, c) => (mode === "night" ? "#000" : mode === "day" ? c : "#e6e1d8");
-function fill(ctx, c, x, y, w, h) { ctx.fillStyle = c; ctx.fillRect(x, y, w, h); }
+function fill(ctx, c, x, y, w, h) {
+  ctx.fillStyle = c; ctx.fillRect(x, y, w, h);
+  if (paneNext) { paneNext = false; notePane(ctx, x, y, w, h); }
+}
+// The panes of a facade, as it's painted: what the glass looks like when it's
+// put in. Whatever of it is still the same when the painting's done has no bar
+// or railing across it (markWalls: alpha 64; rooms.js looks in through it).
+let paneNext = false, panes = null;
+function notePane(ctx, x, y, w, h) {
+  if (!panes) return;
+  const k = ctx.canvas.width / panes.S, X = Math.round(x * k), Y = Math.round(y * k), W = Math.round(w * k), H = Math.round(h * k);
+  const { cw, ch } = panes, cx = x - Math.floor(x / cw + 1e-6) * cw, cy = y - Math.floor(y / ch + 1e-6) * ch;
+  panes.where = panes.where || [cx / cw, 1 - (cy + h) / ch, (cx + w) / cw, 1 - cy / ch]; // (left, bottom, right, top of its cell)
+  panes.push({ X, Y, W, H, was: ctx.getImageData(X, Y, W, H).data });
+}
 function speckle(ctx, S, n, light, dark, a0, a1, w0, w1, h = 2) {
   for (let i = 0; i < n; i++) {
     ctx.fillStyle = `rgba(${rand() < 0.5 ? dark : light},${rr(a0, a1)})`;
@@ -101,10 +116,16 @@ function speckle(ctx, S, n, light, dark, a0, a1, w0, w1, h = 2) {
 // the picture's alpha channel (nothing else reads it): surface.js puts brick or
 // plaster on the wall only.
 const pixels = (ctx) => ctx.getImageData(0, 0, ctx.canvas.width, ctx.canvas.height);
-function markWalls(ctx, bare) {
+function markWalls(ctx, bare, glazed, slack) {
   const im = pixels(ctx), a = im.data, b = bare.data;
   for (let i = 0; i < a.length; i += 4)
     if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 6) a[i + 3] = 128;
+  for (const { X, Y, W, H, was } of glazed || [])
+    for (let y = 0; y < H; y++)
+      for (let x = 0; x < W; x++) {
+        const i = ((Y + y) * im.width + X + x) * 4, j = (y * W + x) * 4;
+        if (Math.abs(a[i] - was[j]) + Math.abs(a[i + 1] - was[j + 1]) + Math.abs(a[i + 2] - was[j + 2]) < slack) a[i + 3] = 64;
+      }
   CanvasRenderingContext2D.prototype.putImageData.call(ctx, im, 0, 0); // (past scaledCtx's own)
 }
 function makeFacade(name, style, withInner = false) {
@@ -113,9 +134,11 @@ function makeFacade(name, style, withInner = false) {
     const cw = S / cols, ch = S / rows;
     style.bg(ctx, S, mode, cw, ch);
     const bare = mode === "day" && surfaceOn() ? pixels(ctx) : null;
+    if (bare && ROOMS) { panes = []; panes.S = S; panes.cw = cw; panes.ch = ch; }
     for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) style.cell(ctx, c * cw, r * ch, cw, ch, mode, c, r);
     if (style.post) style.post(ctx, S, mode, cw, ch);
-    if (bare) markWalls(ctx, bare);
+    if (bare) { markWalls(ctx, bare, panes, name === "glass" ? 90 : 24); if (panes) style.pane = panes.where; }
+    panes = null; paneNext = false;
   };
   const SZ = style.size || 512;
   const tex = canvasTex(name, SZ, paint("day"));
@@ -137,7 +160,8 @@ function makeFacade(name, style, withInner = false) {
   const sp = style.spec ?? 0.04;
   mat.specularColor = new C3(sp, sp, sp);
   mat.specularPower = 48;
-  dress(mat, true);
+  style.room = name;
+  dress(mat, style);
   const tileW = cols * style.cellW, tileH = rows * style.cellH;
   const f = { name, style, mat, nightTex, out: makeAcc(name + "Out", mat, tileW, tileH) };
   if (withInner) {
@@ -279,6 +303,7 @@ export function createFacades() {
         const g = ctx.createLinearGradient(0, gy, 0, gy + gh);
         g.addColorStop(0, "#26303a"); g.addColorStop(1, "#5a4a36");
         fill(ctx, g, gx, gy, gw, gh);
+        notePane(ctx, gx, gy, gw, gh);
         if (c === 1) fill(ctx, "#3b2a1e", x + cw * 0.38, gy + gh * 0.1, cw * 0.24, gh * 0.9);
       } else fill(ctx, glass(m, []), gx, gy, gw, gh);
     },
@@ -461,6 +486,7 @@ function createLondonFacades() {
         const g = ctx.createLinearGradient(0, gy, 0, gy + gh);
         g.addColorStop(0, "#28313a"); g.addColorStop(1, "#4d3f30");
         fill(ctx, g, gx, gy, gw, gh);
+        notePane(ctx, gx, gy, gw, gh);
         ctx.fillStyle = paint;
         for (const f of [1 / 3, 2 / 3]) ctx.fillRect(gx + gw * f - 2, gy, 4, gh * 0.72);
         ctx.fillRect(gx, gy + gh * 0.24, gw, 3);
@@ -634,6 +660,7 @@ function createKathmanduFacades() {
       if (m === "night") { fill(ctx, rand() < 0.4 ? pick(LIT) : "#060a10", wx, wy, ww, wh); return; }
       fill(ctx, "#e4e1d8", wx - 10, wy - 10, ww + 20, wh + 20);
       fill(ctx, "#2f3a40", wx, wy, ww, wh);
+      notePane(ctx, wx, wy, ww, wh);
       ctx.fillStyle = "#f7f6f2";
       for (let k = 1; k < 4; k++) ctx.fillRect(wx + (ww * k) / 4 - 2, wy, 4, wh);
       for (let k = 1; k < 5; k++) ctx.fillRect(wx, wy + (wh * k) / 5 - 2, ww, 4);
